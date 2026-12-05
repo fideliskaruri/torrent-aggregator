@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { CircleUser, Eye, LogOut, MoreHorizontal, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -20,15 +19,16 @@ import {
   navActiveHref,
   navFor,
 } from "@/lib/navigation";
-import { NavPendingBadge } from "./nav-pending-badge";
 import { setPreviewAsRequester, useCapabilities } from "@/lib/capabilities";
 import { signOut } from "@/lib/sign-out";
-import { useHeaderStatus } from "./use-header-status";
+import { useSessionInfo } from "@/lib/session";
 
 export function MobileNav() {
   const pathname = useLocation().pathname;
   const caps = useCapabilities();
-  const { email, showAccount, requestsBadge } = useHeaderStatus(caps.canReviewRequests);
+  const { via, email } = useSessionInfo();
+  // Only a Cloudflare Access session has an account to show or sign out of.
+  const showAccount = via === "tunnel" && Boolean(email);
   const PRIMARY_TABS = navFor(MOBILE_PRIMARY_NAV, caps);
   const MORE_ITEMS = navFor(MOBILE_MORE_NAV, caps);
   // The owner's preview switch lives in More, so More shows whenever it has either.
@@ -82,9 +82,8 @@ export function MobileNav() {
 
         <nav ref={moreNavRef} className="px-2 pb-1" aria-label="Secondary">
           <ul className="flex flex-col gap-0.5">
-            {MORE_ITEMS.map(({ href, label, icon: Icon, badge: badgeKind }) => {
+            {MORE_ITEMS.map(({ href, label, icon: Icon }) => {
               const active = href === activeMoreHref;
-              const itemBadge = badgeKind === "pending-requests" ? requestsBadge : null;
               return (
                 <li key={href}>
                   <Link
@@ -103,9 +102,6 @@ export function MobileNav() {
                       strokeWidth={active ? 2.25 : 1.75}
                     />
                     {label}
-                    {itemBadge ? (
-                      <NavPendingBadge count={itemBadge} data-nav-requests-pending className="ml-auto" />
-                    ) : null}
                   </Link>
                 </li>
               );
@@ -225,16 +221,6 @@ export function MobileNav() {
                   )}
                   strokeWidth={moreTabActive ? 2.25 : 1.75}
                 />
-                {requestsBadge ? (
-                  <Badge
-                    variant="solid"
-                    data-nav-more-pending
-                    aria-label={`${requestsBadge} pending requests`}
-                    className="absolute top-0.5 translate-x-3.5 ring-2 ring-background min-w-5 rounded-full px-1.5 text-[12px] font-semibold tabular-nums"
-                  >
-                    {requestsBadge}
-                  </Badge>
-                ) : null}
                 <span className="sr-only">More</span>
               </button>
             </SheetTrigger>

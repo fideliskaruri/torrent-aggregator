@@ -51,7 +51,7 @@ export function SearchOverlay() {
   return <SearchOverlayDialog request={request} onClose={dismiss} />;
 }
 
-function SearchOverlayDialog({ request, onClose }: { request: SearchOverlayRequest; onClose: () => void }) {
+export function SearchOverlayDialog({ request, onClose }: { request: SearchOverlayRequest; onClose: () => void }) {
   const search = useTitleSearch({ query: request.query, category: request.category });
   const controller = useSearchOverlayController(search, request, onClose);
   const display = searchDisplayFor({

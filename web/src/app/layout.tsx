@@ -4,12 +4,10 @@ import { MobileNav } from "@/components/layout/mobile-nav";
 import { UpdateBanner } from "@/components/layout/update-banner";
 import { ConnectionBanner } from "@/components/layout/connection-banner";
 import { KeyboardRoot } from "@/components/layout/keyboard-root";
-import { AuthSessionProvider } from "@/components/providers/session-provider";
 import { DownloadSetupProvider } from "@/components/setup/download-setup";
 import { UiPreferencesProvider } from "@/components/providers/ui-preferences";
 import { Toaster } from "@/components/ui/sonner";
 import { ReleasePickerHost } from "@/components/releases/release-picker-host";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { FeaturesProvider } from "@/lib/features";
 import { SessionProvider } from "@/lib/session";
@@ -17,8 +15,6 @@ import { PreviewBanner } from "@/components/layout/preview-banner";
 import { ContextPanelsProvider } from "@/components/layout/context-panels";
 import { ContextPanelHost } from "@/components/layout/context-panel-host";
 import { useRouteDocumentTitle } from "@/hooks/use-document-title";
-import "@fontsource-variable/geist";
-import "@fontsource-variable/geist-mono";
 import "./fonts.css";
 import "./globals.css";
 
@@ -39,8 +35,6 @@ export default function RootLayout() {
   return (
     <>
       <ScrollRestoration getKey={scrollKey} />
-      <TooltipProvider delayDuration={300}>
-      <AuthSessionProvider>
         <SessionProvider>
         <FeaturesProvider>
         <UiPreferencesProvider>
@@ -101,8 +95,6 @@ export default function RootLayout() {
         </UiPreferencesProvider>
         </FeaturesProvider>
         </SessionProvider>
-      </AuthSessionProvider>
-      </TooltipProvider>
     </>
   );
 }

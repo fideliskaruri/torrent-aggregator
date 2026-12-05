@@ -15,7 +15,8 @@ import { signOut } from "@/lib/sign-out";
 import { HEADER_SEARCH_HREF, navActive } from "@/lib/navigation";
 import { setPreviewAsRequester, useCapabilities } from "@/lib/capabilities";
 import { useContextPanels } from "./context-panels";
-import { openSearchOverlay } from "@/components/search/search-overlay";
+import { openSearchOverlay } from "@/components/search/search-overlay-event";
+import { preloadSearchOverlay } from "./keyboard-root";
 import { cn } from "@/lib/utils";
 
 export function HeaderActions({
@@ -59,6 +60,8 @@ export function HeaderActions({
         <Link
           to={HEADER_SEARCH_HREF}
           onClick={onSearchClick}
+          onMouseEnter={preloadSearchOverlay}
+          onFocus={preloadSearchOverlay}
           aria-current={searchActive ? "page" : undefined}
           aria-label="Search"
           data-header-search

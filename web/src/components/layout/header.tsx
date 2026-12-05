@@ -11,7 +11,7 @@ import { HeaderActions } from "./header-actions";
 import { HeaderBrand } from "./header-brand";
 import { HeaderDesktopNav } from "./header-desktop-nav";
 import { HEADER_FOLD, useHeaderFold } from "./use-header-fold";
-import { useHeaderStatus } from "./use-header-status";
+import { useSessionInfo } from "@/lib/session";
 
 export function Header() {
   const pathname = useLocation().pathname;
@@ -22,9 +22,10 @@ export function Header() {
   const dividerHref = fullRow[dividerIndex]?.href ?? null;
   const navRow = fullRow.filter((item) => item.href !== NOTIFICATIONS_HREF);
   const activeHref = navActiveHref(fullRow, pathname);
-  const { email, showAccount, requestsBadge } = useHeaderStatus(caps.canReviewRequests);
+  const { via, email } = useSessionInfo();
+  const showAccount = via === "tunnel" && Boolean(email);
   const { rowRef, navRef, fold } = useHeaderFold(
-    `${navRow.map((item) => item.href).join(",")}|${requestsBadge ?? ""}|${caps.canPreview}|${showAccount}`,
+    `${navRow.map((item) => item.href).join(",")}|${caps.canPreview}|${showAccount}`,
     HEADER_FOLD.overflow + navRow.length - 1,
   );
 
@@ -47,7 +48,6 @@ export function Header() {
           inlineItems={inlineItems}
           moreItems={moreItems}
           navRef={navRef}
-          requestsBadge={requestsBadge}
           tightLinks={fold >= HEADER_FOLD.tightLinks}
         />
         <HeaderActions

@@ -40,7 +40,7 @@ export function formatSpeed(bytesPerSec: number | null | undefined): string | nu
 }
 
 /** Elapsed/remaining time as a compact duration: "45s", "12m", "6d 16h". */
-export function formatDuration(seconds: number | null | undefined): string | null {
+function formatDuration(seconds: number | null | undefined): string | null {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
   if (seconds < 60) return `${Math.round(seconds)}s`;
 
@@ -228,26 +228,4 @@ export function formatWhen(
 
   // short: long month, US-ish order used on the title hero.
   return formatLongCalendar(parts.year, parts.month, parts.day);
-}
-
-/**
- * Compact day-group label for activity/notification feeds.
- * "Today" / "Yesterday" / "Mar 12" / "Mar 12, 2025". Hydration-safe.
- */
-export function formatDayGroupLabel(
-  input: Date | string | null | undefined,
-  now: Date = new Date(),
-): string {
-  const parts = parseCalendarDate(input);
-  if (!parts) return "Earlier";
-
-  const todayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayKey = `${yesterday.getFullYear()}-${yesterday.getMonth() + 1}-${yesterday.getDate()}`;
-  const key = `${parts.year}-${parts.month}-${parts.day}`;
-
-  if (key === todayKey) return "Today";
-  if (key === yesterdayKey) return "Yesterday";
-  return formatShortCalendar(parts.year, parts.month, parts.day, now);
 }

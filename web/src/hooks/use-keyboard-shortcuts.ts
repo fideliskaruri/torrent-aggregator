@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { SEARCH_HREF } from "@/lib/navigation";
-import { openSearchOverlay } from "@/components/search/search-overlay";
+import { openSearchOverlay } from "@/components/search/search-overlay-event";
 import { hasActiveModal } from "@/components/layout/context-panels";
 
 /**
