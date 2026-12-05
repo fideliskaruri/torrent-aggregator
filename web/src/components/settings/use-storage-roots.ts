@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listStorageRoots, type StorageRoot } from "@/lib/api/storage";
+import { useVisiblePoll } from "@/hooks/use-visible-poll";
+import { useSseConnected } from "@/lib/live-events";
 import { toast } from "@/lib/toast";
 
 const POLL_MS = 10_000;
@@ -16,6 +18,7 @@ export function useStorageRoots() {
   const inFlight = useRef<Promise<void> | null>(null);
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(true);
+  const sseConnected = useSseConnected();
 
   const refresh = useCallback(() => {
     if (!mounted.current) return Promise.resolve();
@@ -46,15 +49,16 @@ export function useStorageRoots() {
   useEffect(() => {
     mounted.current = true;
     void refresh();
-    const timer = window.setInterval(() => void refresh(), POLL_MS);
     return () => {
       mounted.current = false;
-      window.clearInterval(timer);
       controller.current?.abort();
       controller.current = null;
       inFlight.current = null;
     };
   }, [refresh]);
+
+  // Fallback polling only runs when SSE is disconnected.
+  useVisiblePoll(() => refresh(), { intervalMs: POLL_MS, paused: sseConnected });
 
   const run = useCallback(
     async (work: () => Promise<unknown>) => {
