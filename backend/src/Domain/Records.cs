@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TorrentFlow.Domain;
 
@@ -826,19 +827,14 @@ public sealed record SchedulerSettings(bool Enabled, int IntervalMinutes, int Ac
     int BackgroundScopes, int BackgroundAdapters, int ProbeConcurrency, int BackgroundProbes);
 public sealed record JellyfinPathMapping(string From, string To);
 public sealed record JellyfinUserMapping(string TorrentFlowUserId, string JellyfinUserId);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record JellyfinSettings(string? ServerUrl, SecretReference? Credential, string? UserId)
 {
     public string? PublicUrl { get; init; }
     public ImmutableArray<JellyfinPathMapping> PathMappings { get; init; } = [];
     public ImmutableArray<string> WatchUserIds { get; init; } = [];
-    public bool SyncLibraries { get; init; } = true;
-    public int SuggestNextEpisodes { get; init; } = 2;
-    public ImmutableArray<string> SubtitleLanguages { get; init; } = [];
-    public bool SubtitleProviderMissing { get; init; }
     public ImmutableArray<JellyfinUserMapping> UserMappings { get; init; } = [];
     public string? ServerId { get; init; }
-    public ImmutableDictionary<string, string> LibraryOverrides { get; init; } =
-        ImmutableDictionary<string, string>.Empty;
 }
 
 public sealed record JellyfinJobRow : StoreRow
