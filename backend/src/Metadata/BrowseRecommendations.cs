@@ -78,20 +78,69 @@ internal sealed partial class Browse
         return stored.IsEmpty ? null : new("because", "Because you're watching " + title, stored);
     }
 
-    private async Task<List<WorkSnapshot>> TmdbRecommendationsAsync(string id, WorkKind kind, CancellationToken ct)
+    // This transient read preserves provider facts; it is not another recommendation store.
+    private sealed record RecommendationRead(ImmutableArray<WorkSnapshot> Works, string? Provider,
+        bool Supported, bool Complete, bool Stale, Failure? Failure);
+
+    private async Task<RecommendationRead> TmdbRecommendationReadAsync(string id, WorkKind kind, CancellationToken ct)
     {
         var answer = await tmdb.GetAsync("/" + JsonFacts.Kind(kind) + "/" + id + "/recommendations",
             "", ct, ttl: TimeSpan.FromDays(1));
-        return (answer.Json?.Obj("results").Items() ?? []).Select(media =>
-        {
-            var b = new WorkBuilder(new("tmdb", media.Text("id")!, JsonFacts.Kind(kind)));
-            Catalog.MapTmdb(b, media, kind);
-            b.Work = b.Work with { RefreshedAt = null };
-            return b.Build();
-        }).ToList();
+        return ParseRecommendations("tmdb", kind, answer);
     }
 
-    internal async Task<MetadataExtras?> ExtrasAsync(MetadataQuery query, int? season, CancellationToken cancellationToken, Func<MetadataQuery, CancellationToken, Task<MetadataResult>> resolve, Func<ImmutableArray<string>, CancellationToken, Task<BrowseRail?>> recommend)
+    private async Task<List<WorkSnapshot>> TmdbRecommendationsAsync(string id, WorkKind kind, CancellationToken ct) =>
+        [.. (await TmdbRecommendationReadAsync(id, kind, ct)).Works];
+
+    private async Task<RecommendationRead> ProviderRecommendationsAsync(WorkSnapshot seed, CancellationToken ct)
+    {
+        var link = seed.Links.FirstOrDefault(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified);
+        if (seed.Work.Anime != true && link is not null && await tmdb.EnabledAsync(ct))
+            return await TmdbRecommendationReadAsync(link.ExternalId, seed.Work.Kind, ct);
+        if (seed.Links.FirstOrDefault(l => l.Provider == "anilist" && l.Status == LinkStatus.Verified) is { } anime)
+            return ParseRecommendations("anilist", seed.Work.Kind, await anilist.RecommendationsAsync(anime.ExternalId, ct));
+        return new([], null, false, true, false, null);
+    }
+
+    private static RecommendationRead ParseRecommendations(string provider, WorkKind kind, ProviderAnswer answer)
+    {
+        var failure = answer.Failure;
+        if (provider == "anilist" && answer.Json?.Obj("errors").Items().Any() == true && failure is null)
+            failure = new("invalid_recommendations", "The catalog could not complete its recommendations. Try again.", null, false);
+        var container = provider == "tmdb" ? answer.Json : answer.Json?.Obj("data").Obj("Media").Obj("recommendations");
+        var property = provider == "tmdb" ? "results" : "nodes";
+        var valid = container is { ValueKind: JsonValueKind.Object } root &&
+            root.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array;
+        if (!valid)
+            return new([], provider, true, false, answer.Stale, failure ??
+                new Failure("invalid_recommendations", "The catalog did not return usable recommendations. Try again.", null, false));
+        var rows = ImmutableArray.CreateBuilder<WorkSnapshot>();
+        var malformed = false;
+        foreach (var node in container!.Value.GetProperty(property).EnumerateArray())
+        {
+            var media = provider == "tmdb" ? node : node.Obj("mediaRecommendation");
+            var id = media.ValueKind == JsonValueKind.Object ? media.Text("id") : null;
+            var named = provider == "tmdb" ? media.Text(kind == WorkKind.Film ? "title" : "name") :
+                media.Obj("title").Text("english") ?? media.Obj("title").Text("romaji") ?? media.Obj("title").Text("native");
+            if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(named)) { malformed = true; continue; }
+            var builder = new WorkBuilder(new(provider, id, provider == "tmdb" ? JsonFacts.Kind(kind) : null));
+            if (provider == "tmdb") Catalog.MapTmdb(builder, media, kind);
+            else Catalog.MapAnime(builder, media);
+            builder.Work = builder.Work with { RefreshedAt = null };
+            rows.Add(builder.Build());
+        }
+        if (malformed && failure is null)
+            failure = new("invalid_recommendations", "Some catalog recommendations could not be read. Try again.", null, false);
+        return new(rows.ToImmutable(), provider, true, answer.Complete && !malformed && failure is null,
+            answer.Stale, failure);
+    }
+
+    private async Task<ImmutableArray<WorkSnapshot>> StoreRecommendationsAsync(IEnumerable<WorkSnapshot> rows,
+        ImmutableArray<string> seedWorkIds, int limit, CancellationToken ct) =>
+        [.. (await Catalog.PersistListingsAsync(dbs, rows.Where(w => !string.IsNullOrWhiteSpace(w.Work.PosterUrl))
+            .DistinctBy(w => w.Work.WorkKey), ct)).Where(w => !seedWorkIds.Contains(w.Work.Id)).DistinctBy(w => w.Work.Id).Take(limit)];
+
+    internal async Task<MetadataExtras?> ExtrasAsync(MetadataQuery query, int? season, CancellationToken cancellationToken, Func<MetadataQuery, CancellationToken, Task<MetadataResult>> resolve)
     {
         var result = await resolve(query, cancellationToken);
         if (result.Work is not { } work) return null;
@@ -100,9 +149,9 @@ internal sealed partial class Browse
         int? votes = null;
         string? certification = null;
         WorkSnapshot? partOf = null;
-        var recommendations = await recommend([work.Work.Id], cancellationToken);
-        ImmutableArray<WorkSnapshot> similar = recommendations is null ? [] :
-            [.. recommendations.Works.Take(12)];
+        // Title similarity is provider-backed only. Home's generic fallback is a different task.
+        var recommendations = await ProviderRecommendationsAsync(work, cancellationToken);
+        var similar = await StoreRecommendationsAsync(recommendations.Works, [work.Work.Id], 12, cancellationToken);
         if (primary?.Provider == "tmdb")
         {
             var detail = await tmdb.DetailAsync(primary.ExternalId, work.Work.Kind, cancellationToken, false);
@@ -128,7 +177,14 @@ internal sealed partial class Browse
         var home = new[] { work.Work.DigitalAt, work.Work.PhysicalAt }.OfType<DateTimeOffset>().Order().Cast<DateTimeOffset?>().FirstOrDefault();
         var theatrical = InCinemas(work, now);
         return new(work, season is { } number ? work.Seasons.FirstOrDefault(s => s.Number == number)?.Id : null,
-            similar, partOf, votes, certification, result.Complete, theatrical, home > now ? home : null, now);
+            similar, partOf, votes, certification, result.Complete, theatrical, home > now ? home : null, now)
+        {
+            SimilarProvider = recommendations.Provider,
+            SimilarSupported = recommendations.Supported,
+            SimilarComplete = recommendations.Complete,
+            SimilarStale = recommendations.Stale,
+            SimilarFailure = recommendations.Failure,
+        };
     }
 
     public async Task<BrowseRail?> RecommendAsync(ImmutableArray<string> seedWorkIds, CancellationToken cancellationToken)
@@ -138,23 +194,8 @@ internal sealed partial class Browse
         {
             var seed = await Catalog.SnapshotAsync(dbs, id, cancellationToken);
             if (seed is null) continue;
-            var link = seed.Links.FirstOrDefault(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified);
-            if (seed.Work.Anime != true && link is not null && await tmdb.EnabledAsync(cancellationToken))
-            {
-                rows.AddRange(await TmdbRecommendationsAsync(link.ExternalId, seed.Work.Kind, cancellationToken));
-            }
-            else if (seed.Links.FirstOrDefault(l => l.Provider == "anilist" && l.Status == LinkStatus.Verified) is { } anime)
-            {
-                var answer = await anilist.RecommendationsAsync(anime.ExternalId, cancellationToken);
-                foreach (var media in (answer.Json?.Obj("data").Obj("Media").Obj("recommendations").Obj("nodes").Items() ?? [])
-                    .Select(n => n.Obj("mediaRecommendation")).Where(n => n.ValueKind == JsonValueKind.Object))
-                {
-                    var b = new WorkBuilder(new("anilist", media.Text("id")!, null));
-                    Catalog.MapAnime(b, media);
-                    b.Work = b.Work with { RefreshedAt = null };
-                    rows.Add(b.Build());
-                }
-            }
+            var recommendation = await ProviderRecommendationsAsync(seed, cancellationToken);
+            if (recommendation.Supported) rows.AddRange(recommendation.Works);
             else
             {
                 var browse = await BrowseAsync(new(seed.Work.Anime == true ? "anime" :
@@ -164,9 +205,7 @@ internal sealed partial class Browse
                     .OrderByDescending(w => w.Work.Genres.Intersect(seed.Work.Genres).Count()).Take(20));
             }
         }
-        var stored = (await Catalog.PersistListingsAsync(dbs, rows.Where(w => !string.IsNullOrWhiteSpace(w.Work.PosterUrl))
-            .DistinctBy(w => w.Work.WorkKey), cancellationToken))
-            .Where(w => !seedWorkIds.Contains(w.Work.Id)).Take(20).ToImmutableArray();
+        var stored = await StoreRecommendationsAsync(rows, seedWorkIds, 20, cancellationToken);
         var first = seedWorkIds.IsEmpty ? null : await Catalog.SnapshotAsync(dbs, seedWorkIds[0], cancellationToken);
         var title = first?.Names.FirstOrDefault(n => n.Label == NameLabel.English)?.Value ?? first?.Names.FirstOrDefault()?.Value;
         return stored.IsEmpty ? null : new("because", "Because you're watching " + title, stored);

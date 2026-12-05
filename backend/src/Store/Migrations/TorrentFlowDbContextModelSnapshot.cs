@@ -1950,6 +1950,11 @@ namespace TorrentFlow.Store.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("AutomaticPlacementAllowed")
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true)
+                        .HasColumnName("automaticPlacementAllowed");
+
                     b.Property<string>("CreatedAt")
                         .IsRequired()
                         .HasColumnType("TEXT")
@@ -2083,6 +2088,14 @@ namespace TorrentFlow.Store.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("createdBy");
 
+                    b.Property<string>("DestinationDirectory")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("destinationDirectory");
+
+                    b.Property<string>("DestinationRootId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("destinationRootId");
+
                     b.Property<bool>("DownloadNow")
                         .HasColumnType("INTEGER")
                         .HasColumnName("downloadNow");
@@ -2194,6 +2207,8 @@ namespace TorrentFlow.Store.Migrations
                     b.HasIndex("ReplaceMediaFileId");
 
                     b.HasIndex(new[] { "BatchId" }, "IX_Target_batchId_all");
+
+                    b.HasIndex(new[] { "DestinationRootId" }, "IX_Target_destinationRootId_all");
 
                     b.HasIndex(new[] { "ChosenReleaseHash" }, "IX_Target_chosenReleaseHash_all");
 

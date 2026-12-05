@@ -140,6 +140,8 @@ public sealed record TargetRow : StoreRow
 {
     public required string WorkId { get; init; }
     public string? EpisodeId { get; init; }
+    public string? DestinationRootId { get; init; }
+    public string? DestinationDirectory { get; init; }
     public required TargetKind Kind { get; init; }
     public required TargetState State { get; init; }
     public TargetState? ResumeState { get; init; }
@@ -409,6 +411,7 @@ public sealed record StorageRootRow : StoreRow
     public required LibraryFolders LibraryFolders { get; init; }
     public required string VolumeSerial { get; init; }
     public required int Priority { get; init; }
+    public bool AutomaticPlacementAllowed { get; init; } = true;
     public required long ReserveBytes { get; init; }
     public long? MaxAllocatedBytes { get; init; }
     public required bool Enabled { get; init; }
@@ -542,7 +545,7 @@ public sealed record WorkSnapshot(WorkRow Work, ImmutableArray<WorkNameRow> Name
 public sealed record Actor(string UserId, UserRole Role, bool TrustedLocal, bool Container);
 public sealed record Failure(string Code, string Message, DateTimeOffset? RetryAt, bool NeedsOwner);
 public sealed record Policy(int? ResolutionFloor, int? PreferredResolution, string? AudioLanguage,
-    long? MaxBytes, string? RootOverrideId);
+    long? MaxBytes, string? RootOverrideId, string? DestinationDirectory = null);
 public sealed record TargetScope(string WorkId, ImmutableArray<string> EpisodeIds, bool Film);
 public sealed record OwnedItem(string WorkId, string? EpisodeId, ImmutableArray<MediaFileRow> Videos);
 public sealed record MetadataQuery(ProviderId? Identity, string? Title, int? Year, WorkKind Kind);
@@ -556,7 +559,15 @@ public sealed record BrowseResult(ImmutableArray<BrowseRail> Rails, bool Stale);
 public sealed record MetadataExtras(WorkSnapshot Work, string? SeasonId,
     ImmutableArray<WorkSnapshot> Similar, WorkSnapshot? PartOf, int? VoteCount,
     string? Certification, bool Resolved, bool InTheatricalWindow,
-    DateTimeOffset? NextHomeReleaseAt, DateTimeOffset GeneratedAt);
+    DateTimeOffset? NextHomeReleaseAt, DateTimeOffset GeneratedAt)
+{
+    // Read facts from the recommendation provider, independent of episode/detail resolution.
+    public string? SimilarProvider { get; init; }
+    public bool SimilarSupported { get; init; } = true;
+    public bool SimilarComplete { get; init; } = true;
+    public bool SimilarStale { get; init; }
+    public Failure? SimilarFailure { get; init; }
+}
 public sealed record LinkCommand(string WorkId, string LinkId, bool Reject, long ExpectedWorkVersion);
 public sealed record RawRelease(string Name, string Hash, long? Bytes, int? ListedSeeders,
     int? ListedLeechers, string SourceId, string? SourceItemId, string? Magnet, string? TorrentUri,
@@ -699,7 +710,7 @@ public sealed record PlacementInput(WorkSnapshot? Work, ImmutableArray<TargetRow
     ImmutableArray<TorrentFile> Files, ImmutableArray<StorageRootRow> Roots,
     ImmutableArray<OwnedItem> Owned, string? ExplicitRootId, string? ExplicitDirectory, LibraryKind? ExplicitKind);
 public sealed record PlacementResult(ImmutableArray<DownloadFileRow> Files, string? RootId,
-    long ReservedBytes, ImmutableArray<WorkFolderRow> Folders, Failure? Failure);
+    long ReservedBytes, ImmutableArray<WorkFolderRow> Folders, Failure? Failure, string? ItemDirectory = null);
 public sealed record LibraryChanges(ImmutableArray<MediaFileRow> Media,
     ImmutableArray<DownloadFileRow> DownloadFiles, ImmutableArray<StorageRootRow> Roots,
     ImmutableArray<WorkFolderRow> Folders, ImmutableArray<FileOperationRow> Operations,

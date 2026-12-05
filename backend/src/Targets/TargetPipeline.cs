@@ -13,7 +13,8 @@ using TorrentFlow.Store;
 namespace TorrentFlow.Targets;
 
 public sealed record AcquireInput(string WorkKey, int? Season = null, int? Episode = null,
-    int? Quality = null);
+    int? Quality = null, string? DestinationDirectory = null, long? NewLocationMaxBytes = null,
+    string? DestinationRootId = null);
 public sealed record TargetActionReply(bool Accepted, int Queued, int Owned,
     ImmutableArray<string> TargetIds, string Message);
 public sealed record TargetSnapshot(ImmutableArray<TargetRow> Targets,

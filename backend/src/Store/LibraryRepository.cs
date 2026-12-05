@@ -13,6 +13,17 @@ public sealed partial class LibraryRepository : ILibraryDownloadRepository
     public async Task<ImmutableArray<StorageRootRow>> RootsAsync(CancellationToken ct) =>
         [.. await db.StorageRoots.AsNoTracking().OrderBy(row => row.Priority).ThenBy(row => row.Id).ToListAsync(ct)];
 
+    public Task<WorkPreferenceRow?> PreferenceAsync(string workId, CancellationToken ct) =>
+        db.WorkPreferences.AsNoTracking().SingleOrDefaultAsync(row => row.WorkId == workId, ct);
+
+    public async Task<ImmutableDictionary<string, long>> StoredBytesByRootAsync(CancellationToken ct) =>
+        (await db.MediaFiles.AsNoTracking().Where(m => m.RootId != null && m.Status != FilePresence.Missing)
+            .GroupBy(m => m.RootId!).Select(g => new { Root = g.Key, Bytes = g.Sum(m => m.Bytes) })
+            .ToListAsync(ct)).ToImmutableDictionary(x => x.Root, x => x.Bytes);
+
+    public Task<MediaFileRow?> MediaFileAsync(string id, CancellationToken ct) =>
+        db.MediaFiles.AsNoTracking().SingleOrDefaultAsync(file => file.Id == id, ct);
+
     public async Task<ImmutableArray<MediaFileRow>> MediaAsync(string? workId, CancellationToken ct) =>
         [.. await db.MediaFiles.AsNoTracking().Where(row => workId == null || row.WorkId == workId)
             .OrderBy(row => row.Id).ToListAsync(ct)];
@@ -49,7 +60,12 @@ public sealed partial class LibraryRepository : ILibraryDownloadRepository
         try
         {
             if (await db.MediaFiles.AnyAsync(row => row.RootId == id, ct) ||
-                await db.Downloads.AnyAsync(row => row.RootId == id && row.FinishedAt == null, ct)) return false;
+                await db.Downloads.AnyAsync(row => row.RootId == id && row.FinishedAt == null, ct) ||
+                await db.Targets.AnyAsync(row => row.DestinationRootId == id &&
+                    row.State != TargetState.Done && row.State != TargetState.Removed, ct)) return false;
+            var pendingPolicies = await db.ScopeIntents.AsNoTracking()
+                .Where(row => row.State == ScopeIntentState.Pending).Select(row => row.Policy).ToArrayAsync(ct);
+            if (pendingPolicies.Any(policy => policy.RootOverrideId == id)) return false;
             var entity = await db.StorageRoots.SingleOrDefaultAsync(row => row.Id == id, ct);
             if (entity is null || entity.Version != expectedVersion) return false;
             var folders = await db.WorkFolders.Where(row => row.RootId == id).ToListAsync(ct);
@@ -66,7 +82,7 @@ public sealed partial class LibraryRepository : ILibraryDownloadRepository
                 path.StartsWith(rootPath.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
             if (operations.Any(o => Inside(o.SourcePath) || Inside(o.DestinationPath))) return false;
             db.StorageRoots.Remove(entity);
-            var remainingRoots = await db.StorageRoots.Where(row => row.Id != id)
+            var remainingRoots = await db.StorageRoots.Where(row => row.Id != id && row.AutomaticPlacementAllowed)
                 .OrderBy(row => row.Priority).ThenBy(row => row.Id).ToListAsync(ct);
             for (var priority = 0; priority < remainingRoots.Count; priority++)
             {
@@ -89,7 +105,7 @@ public sealed partial class LibraryRepository : ILibraryDownloadRepository
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
-            var roots = await db.StorageRoots.ToListAsync(ct);
+            var roots = await db.StorageRoots.Where(row => row.AutomaticPlacementAllowed).ToListAsync(ct);
             if (ids.Length != roots.Count || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length ||
                 ids.Any(id => roots.All(root => root.Id != id))) return false;
             var now = DateTimeOffset.UtcNow;

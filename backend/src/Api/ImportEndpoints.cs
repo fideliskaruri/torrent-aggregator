@@ -116,11 +116,11 @@ internal static class ImportEndpoints
             TargetPipeline targets, CancellationToken ct) =>
         {
             if (input.Ids is null || input.Ids.Length == 0)
-                return Results.BadRequest(new { message = "Send every storage location id once, in the order you want." });
-            var roots = await library.RootsAsync(ct);
+                return Results.BadRequest(new { message = "Send every automatic storage location id once, in the order you want." });
+            var roots = (await library.RootsAsync(ct)).Where(root => root.AutomaticPlacementAllowed).ToArray();
             if (input.Ids.Length != roots.Length || input.Ids.Distinct(StringComparer.Ordinal).Count() != input.Ids.Length ||
                 input.Ids.Any(id => roots.All(root => root.Id != id)))
-                return Results.BadRequest(new { message = "The order must include every storage location id exactly once. Reload the list and try again." });
+                return Results.BadRequest(new { message = "The order must include every automatic storage location id exactly once. Reload the list and try again." });
             if (!await library.ReorderRootsAsync([.. input.Ids], ct))
                 return Results.Conflict(new { message = "The storage locations changed while saving. Reload and try again." });
             await targets.WakeStorageWaitsAsync(ct);
@@ -195,7 +195,7 @@ internal static class ImportEndpoints
         var missing = media.Count(m => m.RootId == root.Id && m.Status == FilePresence.Missing);
         var state = !root.Enabled ? "off" : root.ReviewRequired ? "review" : !online ? "offline" :
             free is { } available && Math.Max(0, available - reserve) < 1_000_000_000L ? "full" : "online";
-        return new { root.Id, root.Path, root.Kinds, root.Priority, root.Enabled, online,
+        return new { root.Id, root.Path, root.Kinds, root.Priority, root.Enabled, root.AutomaticPlacementAllowed, online,
             root.ReviewRequired, root.LastCheckedAt, root.LastError, root.Version, totalBytes = total,
             freeBytes = free, committedBytes = committed, maxAllocatedBytes = root.MaxAllocatedBytes,
             usedBytes = used, reserveBytes = reserve, reserveSetting = root.ReserveBytes, status = state, missingCount = missing,

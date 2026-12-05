@@ -19,6 +19,7 @@ public static class StoreModule
         services.AddScoped(sp => new StoreDatabase(sp.GetRequiredService<TorrentFlowDbContext>()));
         services.AddScoped(sp => new TargetStore(sp.GetRequiredService<TorrentFlowDbContext>(),
             sp.GetRequiredService<ITargetEvents>()));
+        services.AddSingleton<IJellyfinJobWakeup, JellyfinJobWakeup>();
         services.AddSingleton<ITargetEvents, TargetEvents>();
         services.AddScoped<NotificationRepository>(sp => new NotificationRepository(sp.GetRequiredService<TorrentFlowDbContext>()));
         services.AddScoped<ILibraryRepository>(sp => new LibraryRepository(sp.GetRequiredService<TorrentFlowDbContext>()));

@@ -40,37 +40,33 @@ internal static class JellyfinEndpoints
         Adapter = adapter;
         group.MapGet("/jellyfin", async (TorrentFlowDbContext db, CancellationToken ct) =>
             await Status(db, directory, ct));
+        group.MapPost("/jellyfin/check", async (TorrentFlowDbContext db, CancellationToken ct) =>
+            await Status(db, directory, ct, force: true));
         group.MapPut("/jellyfin", async (TorrentFlowDbContext db, JsonElement body, CancellationToken ct) =>
         {
-            await Gate.WaitAsync(ct);
+            var baseline = await db.Settings.AsNoTracking().SingleAsync(setting => setting.Id == "jellyfin", ct);
+            var old = SettingsCatalog.Read<JellyfinSettings>(baseline);
+            var server = JellyfinWatchState.ValidateUrl(body.GetProperty("serverUrl").GetString());
+            var userId = body.GetProperty("userId").GetString()?.Trim();
+            if (string.IsNullOrWhiteSpace(userId) || userId.Length > 200 || userId.Any(char.IsControl))
+                throw new ArgumentException("Choose a Jellyfin user.");
+            var key = body.TryGetProperty("apiKey", out var input) ? input.GetString()?.Trim() :
+                SameServer(old.ServerUrl, server) ? SecretFiles.Read(directory, old.Credential) : null;
+            if (string.IsNullOrWhiteSpace(key) || key.Length > 4096 || key.Any(char.IsControl))
+                throw new ArgumentException("Enter a usable Jellyfin API key for this server.");
             try
             {
-                var row = await db.Settings.SingleAsync(setting => setting.Id == "jellyfin", ct);
-                var old = SettingsCatalog.Read<JellyfinSettings>(row);
-                var server = JellyfinWatchState.ValidateUrl(body.GetProperty("serverUrl").GetString());
-                var user = body.GetProperty("userId").GetString()?.Trim();
-                if (string.IsNullOrWhiteSpace(user) || user.Length > 200 || user.Any(char.IsControl))
-                    throw new ArgumentException("Choose a Jellyfin user.");
-                var credential = old.Credential;
-                if (body.TryGetProperty("apiKey", out var input))
-                {
-                    var key = input.GetString()?.Trim();
-                    if (string.IsNullOrWhiteSpace(key) || key.Length > 4096 || key.Any(char.IsControl))
-                        throw new ArgumentException("Enter a usable Jellyfin API key.");
-                    credential = SecretFiles.Save(directory, key);
-                }
-                if (credential is null) throw new ArgumentException("Enter a Jellyfin API key.");
-                var userMappings = old.UserMappings;
-                if (userMappings.IsEmpty)
-                {
-                    var owner = await db.Users.AsNoTracking().SingleAsync(item => item.Role == UserRole.Owner, ct);
-                    userMappings = [new JellyfinUserMapping(owner.Id, user)];
-                }
-                var settings = old with { ServerUrl = server, Credential = credential, UserId = user, UserMappings = userMappings };
-                await Save(db, row, settings, sync, ct);
-                return await Status(db, directory, ct);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(10));
+                var user = await Client.GetCurrentUser(server, key, deadline.Token);
+                if (user?.Id != userId) user = await Client.GetUser(server, key, userId, deadline.Token);
+                if (user is null || user.Id != userId || user.IsDisabled)
+                    return Results.Json(new { message = "Jellyfin did not allow this user. Check the API key and user ID." }, statusCode: 401);
+                return await CommitConnection(db, baseline, server, key, user.Id, null, directory, sync, ct);
             }
-            finally { Gate.Release(); }
+            catch (JellyfinException ex) { return ConnectionFailure(ex); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { return Results.Json(new { message = "Jellyfin did not answer while checking this account. Try again." }, statusCode: 503); }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
         group.MapDelete("/jellyfin", async (TorrentFlowDbContext db, CancellationToken ct) =>
         {
@@ -79,9 +75,10 @@ internal static class JellyfinEndpoints
             {
                 var row = await db.Settings.SingleAsync(setting => setting.Id == "jellyfin", ct);
                 await Save(db, row, new JellyfinSettings(null, null, null), sync, ct);
-                return await Status(db, directory, ct);
             }
+            catch (JellyfinSettingsConflictException) { return SettingsConflict(); }
             finally { Gate.Release(); }
+            return await Status(db, directory, ct);
         });
         group.MapPost("/jellyfin/signin", async (TorrentFlowDbContext db, JsonElement body, CancellationToken ct) =>
         {
@@ -92,29 +89,16 @@ internal static class JellyfinEndpoints
             if (string.IsNullOrWhiteSpace(username) || username.Length > 200 || username.Any(char.IsControl) ||
                 string.IsNullOrEmpty(password) || password.Length > 4096 || password.Any(char.IsControl))
                 return Results.BadRequest(new { message = "Enter your Jellyfin username and password." });
+            var baseline = await db.Settings.AsNoTracking().SingleAsync(setting => setting.Id == "jellyfin", ct);
             try
             {
                 var authentication = await Client.AuthenticateByName(server, username, password, ct);
-                var row = await db.Settings.SingleAsync(setting => setting.Id == "jellyfin", ct);
-                var old = SettingsCatalog.Read<JellyfinSettings>(row);
-                var owner = await db.Users.AsNoTracking().SingleAsync(user => user.Role == UserRole.Owner, ct);
-                var settings = old with
-                {
-                    ServerUrl = server,
-                    Credential = SecretFiles.Save(directory, authentication.AccessToken),
-                    UserId = authentication.User.Id,
-                    ServerId = authentication.ServerId,
-                    UserMappings = old.UserMappings.IsEmpty
-                        ? [new JellyfinUserMapping(owner.Id, authentication.User.Id)]
-                        : old.UserMappings,
-                };
-                await Save(db, row, settings, sync, ct);
-                return await Status(db, directory, ct);
+                if (authentication.User.IsDisabled)
+                    return Results.Json(new { message = "This Jellyfin account is disabled. Choose an enabled account." }, statusCode: 401);
+                return await CommitConnection(db, baseline, server, authentication.AccessToken,
+                    authentication.User.Id, authentication.ServerId, directory, sync, ct);
             }
-            catch (JellyfinException ex)
-            {
-                return Results.Json(new { message = ex.Message }, statusCode: ex.Kind == JellyfinErrorKind.Unauthorized ? 401 : 503);
-            }
+            catch (JellyfinException ex) { return ConnectionFailure(ex); }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
         group.MapGet("/jellyfin/users", async (TorrentFlowDbContext db, CancellationToken ct) =>
         {
@@ -136,6 +120,7 @@ internal static class JellyfinEndpoints
         });
         group.MapPatch("/jellyfin/options", async (TorrentFlowDbContext db, JsonElement body, CancellationToken ct) =>
         {
+            await Gate.WaitAsync(ct);
             try
             {
                 var row = await db.Settings.SingleAsync(setting => setting.Id == "jellyfin", ct);
@@ -158,12 +143,14 @@ internal static class JellyfinEndpoints
                 var validation = row with { Value = JsonSerializer.SerializeToElement(settings) };
                 SettingsCatalog.Validate(validation);
                 await Save(db, row, settings, sync, ct);
-                return await Status(db, directory, ct);
             }
+            catch (JellyfinSettingsConflictException) { return SettingsConflict(); }
             catch (Exception ex) when (ex is ArgumentException or JsonException or InvalidOperationException or KeyNotFoundException)
             {
                 return Results.BadRequest(new { message = ex.Message });
             }
+            finally { Gate.Release(); }
+            return await Status(db, directory, ct);
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16384));
         group.MapGet("/jellyfin/mappings/suggest", async (TorrentFlowDbContext db, CancellationToken ct) =>
         {
@@ -350,11 +337,12 @@ internal static class JellyfinEndpoints
         return new("ok", combined.ToImmutable());
     }
 
-    private static async Task<IResult> Status(TorrentFlowDbContext db, string directory, CancellationToken ct)
+    private static async Task<IResult> Status(TorrentFlowDbContext db, string directory, CancellationToken ct,
+        bool force = false)
     {
         var settings = await Settings(db, ct);
         var credential = SecretFiles.Read(directory, settings.Credential);
-        var connection = await CheckConnection(settings, credential, ct);
+        var connection = await CheckConnection(settings, credential, ct, force);
         var userName = connection.User?.Name;
         var isAdmin = connection.User?.IsAdmin ?? false;
         var people = await db.Users.AsNoTracking().OrderBy(user => user.Role == UserRole.Owner ? 0 : 1)
@@ -390,29 +378,33 @@ internal static class JellyfinEndpoints
         });
     }
 
-    private static async Task<ConnectionStatus> CheckConnection(JellyfinSettings settings, string? token, CancellationToken ct)
+    private static async Task<ConnectionStatus> CheckConnection(JellyfinSettings settings, string? token, CancellationToken ct,
+        bool force = false)
     {
         if (settings.ServerUrl is null || token is null)
             return new("notConfigured", null, null);
-        var key = settings.ServerUrl + "|" + settings.Credential?.FileId + "|" + settings.Credential?.Revision;
+        var key = settings.ServerUrl + "|" + settings.Credential?.FileId + "|" + settings.Credential?.Revision + "|" + settings.UserId;
         var cached = statusCache;
-        if (cached is not null && cached.Key == key && cached.ExpiresAt > DateTimeOffset.UtcNow)
+        if (!force && cached is not null && cached.Key == key && cached.ExpiresAt > DateTimeOffset.UtcNow)
             return cached.Status;
         await StatusGate.WaitAsync(ct);
         try
         {
             cached = statusCache;
-            if (cached is not null && cached.Key == key && cached.ExpiresAt > DateTimeOffset.UtcNow)
+            if (!force && cached is not null && cached.Key == key && cached.ExpiresAt > DateTimeOffset.UtcNow)
                 return cached.Status;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+            // Cold servers may need more than one short request to verify the saved account.
+            // Keep the combined public-info/user probe bounded, including response bodies.
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
             ConnectionStatus status;
             try
             {
                 var publicInfo = await Client.GetPublicSystemInfo(settings.ServerUrl, timeout.Token);
                 var user = await CurrentUser(settings, token, timeout.Token);
                 var serverName = publicInfo.TryGetProperty("ServerName", out var name) ? name.GetString() : null;
-                status = new("ok", user, serverName);
+                // Public server info proves reachability, not that the saved account works.
+                status = new(user is { IsDisabled: false } ? "ok" : "unauthorized", user, serverName);
             }
             catch (JellyfinException ex)
             {
@@ -515,6 +507,61 @@ internal static class JellyfinEndpoints
     private static async Task<JellyfinSettings> Settings(TorrentFlowDbContext db, CancellationToken ct) =>
         SettingsCatalog.Read<JellyfinSettings>(await db.Settings.AsNoTracking().SingleAsync(setting => setting.Id == "jellyfin", ct));
 
+    private static IResult ConnectionFailure(JellyfinException error) => Results.Json(new { message = error.Message },
+        statusCode: error.Kind == JellyfinErrorKind.Unauthorized ? 401 : 503);
+
+    private static IResult SettingsConflict() => Results.Json(new
+    {
+        message = "Jellyfin settings changed. Review the current connection and try again.",
+    }, statusCode: 409);
+
+    private static bool SameServer(string? previous, string next)
+    {
+        if (previous is null || !Uri.TryCreate(previous, UriKind.Absolute, out var first)) return false;
+        var second = new Uri(next, UriKind.Absolute);
+        return Uri.Compare(first, second, UriComponents.SchemeAndServer, UriFormat.UriEscaped,
+            StringComparison.OrdinalIgnoreCase) == 0 &&
+            string.Equals(first.AbsolutePath.TrimEnd('/'), second.AbsolutePath.TrimEnd('/'), StringComparison.Ordinal);
+    }
+
+    private static async Task<IResult> CommitConnection(TorrentFlowDbContext db, SettingRow baseline,
+        string server, string token, string userId, string? serverId, string directory,
+        JellyfinLibrarySync sync, CancellationToken ct)
+    {
+        // Authentication runs outside this gate. A newer accepted option/account/disconnect
+        // invalidates this draft through the persisted revision, without another status store.
+        await Gate.WaitAsync(ct);
+        try
+        {
+            var row = await db.Settings.SingleAsync(setting => setting.Id == "jellyfin", ct);
+            if (row.Revision != baseline.Revision) return SettingsConflict();
+            var old = SettingsCatalog.Read<JellyfinSettings>(row);
+            var changedServer = !SameServer(old.ServerUrl, server) ||
+                (old.ServerId is not null && serverId is not null && old.ServerId != serverId);
+            var owner = await db.Users.AsNoTracking().SingleAsync(user => user.Role == UserRole.Owner, ct);
+            var mappings = changedServer ? ImmutableArray<JellyfinUserMapping>.Empty : old.UserMappings;
+            var settings = old with
+            {
+                ServerUrl = server,
+                UserId = userId,
+                ServerId = serverId ?? (changedServer ? null : old.ServerId),
+                UserMappings = [.. mappings.Where(mapping => mapping.TorrentFlowUserId != owner.Id), new(owner.Id, userId)],
+                WatchUserIds = changedServer ? [] : old.WatchUserIds,
+                PathMappings = changedServer ? [] : old.PathMappings,
+                LibraryOverrides = changedServer ? ImmutableDictionary<string, string>.Empty : old.LibraryOverrides,
+                PublicUrl = changedServer ? null : old.PublicUrl,
+                SubtitleProviderMissing = !changedServer && old.SubtitleProviderMissing,
+            };
+            // Do not create a secret for bad credentials, disabled users or superseded drafts.
+            settings = settings with { Credential = SecretFiles.Save(directory, token) };
+            await Save(db, row, settings, sync, ct);
+        }
+        catch (JellyfinSettingsConflictException) { return SettingsConflict(); }
+        finally { Gate.Release(); }
+        // Status is read-only HTTP work, and must not hold up an unrelated disconnect.
+        return await Status(db, directory, ct);
+    }
+
     private static async Task Save(TorrentFlowDbContext db, SettingRow row, JellyfinSettings settings,
         JellyfinLibrarySync sync, CancellationToken ct)
     {
@@ -523,7 +570,7 @@ internal static class JellyfinEndpoints
         SettingsCatalog.Validate(next);
         db.Entry(row).CurrentValues.SetValues(next);
         try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateConcurrencyException) { throw new InvalidOperationException("Settings changed. Try again."); }
+        catch (DbUpdateConcurrencyException) { throw new JellyfinSettingsConflictException(); }
         Adapter.Invalidate();
         statusCache = null;
         sync.RequestSync();
@@ -531,4 +578,5 @@ internal static class JellyfinEndpoints
 
     private sealed record ConnectionStatus(string State, JellyfinUser? User, string? ServerName);
     private sealed record CachedStatus(string Key, ConnectionStatus Status, DateTimeOffset ExpiresAt);
+    private sealed class JellyfinSettingsConflictException : InvalidOperationException { }
 }

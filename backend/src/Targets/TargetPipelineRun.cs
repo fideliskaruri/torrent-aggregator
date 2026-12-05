@@ -59,13 +59,17 @@ public sealed partial class TargetPipeline
                 t.ReasonCode != WaitReason.Paused &&
                 t.ResumeState is not (TargetState.Filing or TargetState.Fetching)))
             // A picked source is searched on its own: discovery fetches only that release for the whole group.
+            // Targets with different manual destinations are also kept separate so placement never mixes folders.
             .GroupBy(t => (t.WorkId, SeasonId: t.EpisodeId is null ? null :
-                episodes.FirstOrDefault(e => e.Id == t.EpisodeId)?.SeasonId, t.PickedReleaseHash));
+                episodes.FirstOrDefault(e => e.Id == t.EpisodeId)?.SeasonId, t.PickedReleaseHash,
+                t.DestinationRootId, DestinationKey: t.DestinationDirectory is { } path ? LibraryPaths.PhysicalKey(path) : null));
         foreach (var group in due)
         {
             if (flights.Count >= maximumScopes) break;
             var groupKey = $"{group.Key.WorkId}:{group.Key.SeasonId ?? "film"}" +
-                (group.Key.PickedReleaseHash is { } picked ? ":pick:" + picked : "");
+                (group.Key.PickedReleaseHash is { } picked ? ":pick:" + picked : "") +
+                (group.Key.DestinationRootId is { } destRoot ? ":dest:" + destRoot : "") +
+                (group.Key.DestinationKey is { } destKey ? ":" + destKey : "");
             if (flights.ContainsKey(groupKey)) continue;
             var rows = group.ToImmutableArray();
             flights[groupKey] = RunScopeAsync(rows, ct);
@@ -87,6 +91,8 @@ public sealed partial class TargetPipeline
             var result = await scope.ServiceProvider.GetRequiredService<IMetadata>().GetWorkAsync(intent.WorkId, true, ct);
             var work = result.Work;
             var episode = intent.Scope == RequestScope.Episodes ? intent.Episode : null;
+            using var destinationReservation = intent.Policy.DestinationDirectory is null ? null :
+                await scope.ServiceProvider.GetRequiredService<CapacityReservationGate>().EnterAsync(ct);
             await stateGate.WaitAsync(ct);
             try
             {
@@ -97,9 +103,11 @@ public sealed partial class TargetPipeline
                 foreach (var season in intent.ScopeData.Seasons)
                 {
                     var request = (await store.ListAsync<RequestRow>(row => row.Id == intent.ActorUserId, ct)).SingleOrDefault();
-                    await AcceptAsync(new(work.Work.Id, season, episode, intent.Policy.ResolutionFloor),
+                    await AcceptAsync(new(work.Work.Id, season, episode, intent.Policy.ResolutionFloor,
+                        intent.Policy.DestinationDirectory, null, intent.Policy.RootOverrideId),
                         intent.ActorUserId, request is null ? IntentOrigin.Owner : IntentOrigin.Request,
-                        null, null, null, ct, lockHeld: true, resolved: result);
+                        null, null, null, ct, lockHeld: true, resolved: result,
+                        destinationReservationOwned: intent.Policy.DestinationDirectory is not null);
                 }
                 var ready = work is not null && result.Failure is null && !result.Stale &&
                     intent.ScopeData.Seasons.All(n => work.Seasons.Any(s => s.Number == n &&
@@ -158,7 +166,7 @@ public sealed partial class TargetPipeline
             var store = scope.ServiceProvider.GetRequiredService<TargetStore>();
             var audioLanguage = await GlobalAudioLanguageAsync(store, lifetime.Token);
             var policy = new Policy(rows[0].ResolutionFloor, rows[0].PreferredResolution, audioLanguage,
-                rows[0].MaxBytes, null);
+                rows[0].MaxBytes, rows[0].DestinationRootId, rows[0].DestinationDirectory);
             var lane = !forceOwner && rows.All(r => !r.DownloadNow &&
                 (r.SubstantiveMisses > 0 || r.Origin is IntentOrigin.Follow or IntentOrigin.Rule or IntentOrigin.Hunter or IntentOrigin.Upgrade))
                 ? PriorityLane.Background : PriorityLane.Owner;

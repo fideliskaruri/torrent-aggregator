@@ -8,6 +8,7 @@ internal static class LibraryModule
 {
     internal static IServiceCollection AddLibrary(this IServiceCollection services, string dataDirectory) =>
         services.AddSingleton<IStorageStatus, StorageStatus>()
+            .AddSingleton<CapacityReservationGate>()
             .AddScoped<LibraryPlacement>()
             .AddScoped<ILibraryPlacement>(sp => sp.GetRequiredService<LibraryPlacement>())
             .AddScoped<MediaImport>().AddSingleton<ImportJobs>()
@@ -18,7 +19,8 @@ internal static class LibraryModule
             .AddHostedService<StorageWatcher>()
             .AddHostedService(sp => new JellyfinJobWorker(sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<JellyfinClient>(), dataDirectory,
-                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<JellyfinJobWorker>>()));
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<JellyfinJobWorker>>(),
+                sp.GetRequiredService<IJellyfinJobWakeup>()));
 
     internal static Task MapLibraryAsync(this WebApplication app)
     {

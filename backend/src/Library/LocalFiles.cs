@@ -45,6 +45,36 @@ public sealed partial class LocalFiles(ILibraryRepository repository) : ILocalFi
         { return new(new { error = "Failed to browse folders", message = "The server could not inspect that location." }, LocalFileError.Failed); }
     }
 
+    public LocalFileResult CreateFolder(string? parentPath, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(parentPath) || parentPath.Length > 4096 ||
+            parentPath.Contains('\0') || !Path.IsPathFullyQualified(parentPath))
+            return new(new { error = "Choose an existing absolute parent folder." }, LocalFileError.Invalid);
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 240 || name is "." or ".." ||
+            name.IndexOfAny(['/', '\\']) >= 0 || LibraryPaths.SafeLeaf(name) != name ||
+            name.Trim() != name)
+            return new(new { error = "Enter one folder name without slashes, reserved names or trailing spaces/dots." }, LocalFileError.Invalid);
+        try
+        {
+            var parent = Path.GetFullPath(parentPath);
+            if (!Directory.Exists(parent))
+                return new(new { error = "The parent folder no longer exists. Browse to it again." }, LocalFileError.Missing);
+            if (HasLink(parent))
+                return new(new { error = "Create folders in the real location, not through a link or junction." }, LocalFileError.Forbidden);
+            var full = LibraryPaths.Within(parent, name);
+            if (Directory.Exists(full) || File.Exists(full))
+                return new(new { error = "A file or folder with that name already exists. Choose another name." }, LocalFileError.Conflict);
+            Directory.CreateDirectory(full);
+            return new(new { ok = true, path = full, name });
+        }
+        catch (UnauthorizedAccessException)
+        { return new(new { error = "TorrentFlow does not have permission to create a folder here." }, LocalFileError.Forbidden); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        { return new(new { error = "This folder name or location cannot be used." }, LocalFileError.Invalid); }
+        catch (IOException)
+        { return new(new { error = "The folder could not be created. Check the drive and try again." }, LocalFileError.Failed); }
+    }
+
     public async Task<LocalFileResult> OpenFolderAsync(string? path, string? category, bool reveal, CancellationToken ct)
     {
         var roots = await repository.RootsAsync(ct);
@@ -54,7 +84,7 @@ public sealed partial class LocalFiles(ILibraryRepository repository) : ILocalFi
             "anime" or "anime series" => LibraryKind.Anime, "anime movies" => LibraryKind.AnimeMovies,
             _ => null,
         };
-        var root = roots.Where(r => r.Enabled && (kind is null || r.Kinds.Contains(kind.Value)))
+        var root = roots.Where(r => r.AutomaticPlacementAllowed && r.Enabled && (kind is null || r.Kinds.Contains(kind.Value)))
             .OrderBy(r => r.Priority).FirstOrDefault();
         var target = path?.Trim();
         if (string.IsNullOrWhiteSpace(target) && root is not null)
@@ -135,18 +165,32 @@ public sealed partial class LocalFiles(ILibraryRepository repository) : ILocalFi
         if (full is null && download.FinishedAt is null)
             return Refuse(LocalFileError.Conflict, "not-finished", "This download hasn't finished yet.", "Wait until it finishes, then try again.");
         if (full is null) return Refuse(LocalFileError.Conflict, "no-video", "This download has no video file to open.", "Show it in its folder instead.");
-        var roots = await repository.RootsAsync(ct);
-        var verified = VerifyVideo(full, roots);
-        if (verified is not null) return verified;
-        full = Path.GetFullPath(full);
+        return LaunchVideo(full, mode, await repository.RootsAsync(ct));
+    }
+
+    public async Task<LocalFileResult> OpenMediaAsync(string id, string mode, CancellationToken ct)
+    {
+        if (mode is not ("open" or "reveal") || string.IsNullOrWhiteSpace(id) || id.Length > 128)
+            return Refuse(LocalFileError.Invalid, "invalid-id", "Choose a library file and how to open it.", "Reload and try again.");
+        var media = await repository.MediaFileAsync(id, ct);
+        if (media is null || media.Role != FileRole.Video)
+            return Refuse(LocalFileError.Missing, "not-found", "That library file is no longer recorded.", "Reload the page.");
+        if (media.Status != FilePresence.Present || media.MissingSince is not null)
+            return Refuse(LocalFileError.Gone, "files-missing", "That file is not available on disk.", "Reconnect its drive or download it again.");
+        return LaunchVideo(media.Path, mode, await repository.RootsAsync(ct));
+    }
+
+    private static LocalFileResult LaunchVideo(string path, string mode, ImmutableArray<StorageRootRow> roots)
+    {
+        if (VerifyVideo(path, roots) is { } invalid) return invalid;
+        var full = Path.GetFullPath(path);
         var launched = Environment.GetEnvironmentVariable("PLAYWRIGHT_NO_REVEAL") != "1";
         if (launched)
         {
             if (VerifyVideo(full, roots) is { } changed) return changed;
             try { using var process = Process.Start(StartInfo(full, mode)); }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
-            { return Refuse(LocalFileError.Failed, "launch-failed", mode == "reveal" ? "The file manager could not be started." : "No app could open this file.",
-                mode == "reveal" ? "Copy the path and open it yourself." : "Install a video player, or show the file in its folder."); }
+            { return Refuse(LocalFileError.Failed, "launch-failed", "The selected file could not be opened.", "Check the default video player or open its folder."); }
         }
         return new(new { ok = true, mode, fileName = Path.GetFileName(full), path = full, launched });
     }

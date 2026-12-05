@@ -274,8 +274,26 @@ public sealed class JellyfinClient
         bool authenticated, object? body, CancellationToken ct)
     {
         using var request = CreateRequest(method, serverUrl, path, token, authenticated, body);
-        HttpResponseMessage response;
-        try { response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct); }
+        // ResponseHeadersRead ends HttpClient's timeout at the headers. Keep the same
+        // deadline through body reading too: a stalled JSON body must not hold sync open.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(http.Timeout);
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (!response.IsSuccessStatusCode) throw MapError(response.StatusCode);
+            try
+            {
+                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+                return await JsonSerializer.DeserializeAsync<T>(stream, Json, deadline.Token)
+                    ?? throw new JsonException("Jellyfin returned an empty response.");
+            }
+            catch (JsonException ex)
+            {
+                throw new JellyfinException(JellyfinErrorKind.InvalidResponse,
+                    "Jellyfin returned a response TorrentFlow could not read.", response.StatusCode, ex);
+            }
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw new JellyfinException(JellyfinErrorKind.Unreachable,
@@ -286,20 +304,10 @@ public sealed class JellyfinClient
             throw new JellyfinException(JellyfinErrorKind.Unreachable,
                 "Jellyfin did not answer. Check it is running and the address is right.", null, ex);
         }
-        using (response)
+        catch (IOException ex)
         {
-            if (!response.IsSuccessStatusCode) throw MapError(response.StatusCode);
-            try
-            {
-                await using var stream = await response.Content.ReadAsStreamAsync(ct);
-                return await JsonSerializer.DeserializeAsync<T>(stream, Json, ct)
-                    ?? throw new JsonException("Jellyfin returned an empty response.");
-            }
-            catch (JsonException ex)
-            {
-                throw new JellyfinException(JellyfinErrorKind.InvalidResponse,
-                    "Jellyfin returned a response TorrentFlow could not read.", response.StatusCode, ex);
-            }
+            throw new JellyfinException(JellyfinErrorKind.Unreachable,
+                "Jellyfin stopped answering while reading its response. Try again.", null, ex);
         }
     }
 

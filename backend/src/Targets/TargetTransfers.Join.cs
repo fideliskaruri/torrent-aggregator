@@ -37,6 +37,38 @@ internal sealed partial class TargetTransfers
                     "This download is being removed. Trying again later.");
             return;
         }
+        var roots = await library.RootsAsync(ct);
+        var root = roots.SingleOrDefault(row => row.Id == download.RootId);
+        var linksForDownload = await store.ListAsync<DownloadTargetRow>(row => row.DownloadId == download.Id, ct);
+        var members = allTargets.Where(target => linksForDownload.Any(link => link.TargetId == target.Id)).ToArray();
+        var requestedDirectory = targets[0].DestinationDirectory;
+        string? establishedDirectory = null;
+        if (root is not null && members.Length > 0 && members.All(member => member.WorkId == work.Work.Id))
+        {
+            // Accepted manual intent is provenance; ordinary downloads use their persisted
+            // managed WorkFolder. Never infer a base from a title or first payload path.
+            if (members.All(member => member.DestinationRootId == root.Id && member.DestinationDirectory is not null &&
+                    ManualDownloadDestination.SameDirectory(member.DestinationDirectory, members[0].DestinationDirectory)))
+                establishedDirectory = members[0].DestinationDirectory;
+            else if (root.AutomaticPlacementAllowed && members.All(member => member.DestinationDirectory is null && member.DestinationRootId is null))
+            {
+                var pins = (await repository.FoldersAsync(ct)).Where(folder => folder.WorkId == work.Work.Id && folder.RootId == root.Id &&
+                    folder.RelativeItemFolder is not null).ToArray();
+                if (pins.Length == 1) establishedDirectory = LibraryPaths.Within(root.Path, pins[0].RelativeItemFolder!);
+            }
+        }
+        var manualExisting = members.Any(member => member.DestinationDirectory is not null);
+        if (root is null || establishedDirectory is null ||
+            requestedDirectory is not null && (targets[0].DestinationRootId != root.Id ||
+                !ManualDownloadDestination.SameDirectory(requestedDirectory, establishedDirectory)) ||
+            requestedDirectory is null && manualExisting || bindings.Any(binding =>
+                new[] { binding.EnginePath, binding.PartialPath, binding.FinalPath }.OfType<string>()
+                    .Any(path => !LibraryPaths.IsInside(establishedDirectory, path))))
+        {
+            foreach (var target in targets) await change(target.Id, TargetState.Waiting, WaitReason.PlacementBlocked,
+                "This source already uses another folder, or its original folder cannot be verified. Choose another source or keep its existing folder.");
+            return;
+        }
         var liveTargetIds = allTargets.Where(target =>
             target.State is not (TargetState.Done or TargetState.Removed)).Select(target => target.Id).ToHashSet();
         var joinTargets = ImmutableArray.CreateBuilder<TargetRow>();
@@ -63,11 +95,25 @@ internal sealed partial class TargetTransfers
             Files = [.. assignment.Files.Where(file => joined.Any(target => target.Id == file.TargetId))],
         };
         var placement = await library.PlaceAsync(new(work, joined, joinedAssignment, metadata,
-            await library.RootsAsync(ct), owned, download.RootId, null, null), ct);
+            roots, owned, download.RootId, establishedDirectory, null), ct);
         if (placement.Failure is { } failure)
         {
             foreach (var target in joined)
                 await change(target.Id, TargetState.Waiting, PlacementWaitReason(failure.Code), failure.Message);
+            return;
+        }
+
+        // The same file index is not permission to rebind existing selected data.
+        // Unselected scratch files may only be promoted from this exact source/base.
+        var expectedScratch = TorrentFlow.Library.DownloadFiling.BindUnwanted(download.Id, assignment.Hash, establishedDirectory, metadata, []);
+        if (placement.Files.Any(file => !existing.TryGetValue(file.FileIndex, out var before) ||
+                before.Selected && (!ManualDownloadDestination.SameDirectory(before.FinalPath, file.FinalPath) ||
+                    !ManualDownloadDestination.SameDirectory(before.EnginePath, file.EnginePath)) ||
+                !before.Selected && !expectedScratch.Any(scratch => scratch.FileIndex == before.FileIndex &&
+                    ManualDownloadDestination.SameDirectory(scratch.EnginePath, before.EnginePath))))
+        {
+            foreach (var target in joined) await change(target.Id, TargetState.Waiting, WaitReason.PlacementBlocked,
+                "This source's file destinations do not match the accepted folder. Choose another source.");
             return;
         }
 
@@ -97,7 +143,9 @@ internal sealed partial class TargetTransfers
             var current = await store.ListAsync<TargetRow>(row => row.WorkId == work.Work.Id, ct);
             var claimed = joined.Select(target => current.SingleOrDefault(candidate =>
                     candidate.Id == target.Id && candidate.State == TargetState.Searching &&
-                    candidate.LeaseToken == target.LeaseToken))
+                    candidate.LeaseToken == target.LeaseToken && candidate.Version == target.Version &&
+                    candidate.DestinationRootId == target.DestinationRootId &&
+                    ManualDownloadDestination.SameDirectory(candidate.DestinationDirectory, target.DestinationDirectory)))
                 .OfType<TargetRow>().ToArray();
             if (claimed.Length == 0) return;
             var targetIds = claimed.Select(target => target.Id).ToHashSet();

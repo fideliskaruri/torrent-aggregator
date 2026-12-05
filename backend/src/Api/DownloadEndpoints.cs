@@ -56,7 +56,7 @@ internal static class DownloadEndpoints
             if (input.Season is < 0 or > 999 || input.Episode is < 1 or > 99999 ||
                 input.PreferredResolution is < 1 or > 4320)
                 return Results.BadRequest(new { message = "Choose a valid season, episode and quality." });
-            if (!DownloadsApi.SetupComplete(await library.RootsAsync(ct)))
+            if (input.DestinationDirectory is null && !DownloadsApi.SetupComplete(await library.RootsAsync(ct)))
             {
                 const string message = "Choose a download folder and a space limit first.";
                 return Results.Conflict(new { ok = false, message, storage = new { limit = "setup", message } });
@@ -72,7 +72,7 @@ internal static class DownloadEndpoints
             }
             var resolvedKey = work?.Work.WorkKey ?? workKey;
             var reply = await targets.AcquireAsync(new(resolvedKey, input.Season, input.Episode,
-                input.PreferredResolution), AccessIdentity.Actor(http).UserId, ct);
+                input.PreferredResolution, input.DestinationDirectory, input.NewLocationMaxBytes), AccessIdentity.Actor(http).UserId, ct);
             return Results.Ok(AdmissionProjection.Title(reply, resolvedKey));
         });
         group.MapGet("/wanted", async (DownloadsApi api, CancellationToken ct) =>
@@ -199,7 +199,8 @@ internal static class DownloadEndpoints
         ExternalSelection[]? Selections = null, bool Paused = false);
     internal sealed record ExternalSelection(string SourceId, int FileIndex, string WorkId, string? EpisodeId = null);
     internal sealed record TitleDownload(int? Season = null, int? Episode = null, int? PreferredResolution = null,
-        string? Provider = null, string? ProviderId = null, string? MediaType = null, string? Title = null, int? Year = null);
+        string? Provider = null, string? ProviderId = null, string? MediaType = null, string? Title = null, int? Year = null,
+        string? DestinationDirectory = null, long? NewLocationMaxBytes = null);
 }
 
 internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownloads, IEngine engine,
@@ -682,7 +683,7 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
             var scheduler = SettingsCatalog.Read<SchedulerSettings>(
                 await db.Settings.AsNoTracking().SingleAsync(s => s.Id == "scheduler", ct));
             var mediaBytes = await db.MediaFiles.SumAsync(m => m.Bytes, ct);
-            var primaryRoot = roots.FirstOrDefault(r => r.Priority == 0);
+            var primaryRoot = roots.FirstOrDefault(r => r.AutomaticPlacementAllowed && r.Priority == 0);
             var maximum = primaryRoot?.MaxAllocatedBytes;
             var rootPath = primaryRoot?.Path;
             var setupComplete = SetupComplete(roots);
@@ -739,7 +740,7 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
     }
 
     internal static bool SetupComplete(IEnumerable<StorageRootRow> roots) =>
-        roots.Any(r => r.Enabled);
+        roots.Any(r => r.AutomaticPlacementAllowed && r.Enabled);
 
     // v1 keeps one storage root: the download folder and space limit both live on it.
     private static async Task SaveRootAsync(LibraryPlacement library, JsonElement body, CancellationToken ct)
@@ -757,7 +758,7 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
         if (path is not null && !Path.IsPathFullyQualified(path))
             throw new ArgumentException("Enter the full folder path, for example D:\\Media.");
         if (path is null && cap is null) return;
-        var current = (await library.RootsAsync(ct)).FirstOrDefault(r => r.Priority == 0);
+        var current = (await library.RootsAsync(ct)).FirstOrDefault(r => r.AutomaticPlacementAllowed && r.Priority == 0);
         if (current is not null && (path is null || string.Equals(Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar),
                 current.Path, StringComparison.OrdinalIgnoreCase)))
         {
@@ -784,7 +785,7 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
         }
         return new { dataDirectory = HostPaths.DataDirectory(configuration),
             downloadDirectory = (await db.StorageRoots.AsNoTracking().OrderBy(r => r.Priority).ThenBy(r => r.Id)
-                .FirstOrDefaultAsync(r => r.Enabled, ct))?.Path,
+                .FirstOrDefaultAsync(r => r.AutomaticPlacementAllowed && r.Enabled, ct))?.Path,
             hasMedia = await db.MediaFiles.AnyAsync(m => m.MissingSince == null, ct) };
     }
 }

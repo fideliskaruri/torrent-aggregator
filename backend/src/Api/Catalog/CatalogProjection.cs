@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TorrentFlow.Library.Jellyfin;
 using TorrentFlow.Domain;
+using TorrentFlow.Library;
 using TorrentFlow.Targets;
 
 namespace TorrentFlow.Api.Catalog;
@@ -77,10 +78,57 @@ internal static class CatalogProjection
             .SelectMany(AudioLanguageCodes).Distinct(StringComparer.Ordinal).ToArray();
         return languages.Length == 0 ? null : new { languages };
     }
+    internal static bool IsPresent(MediaFileRow file, bool rootAvailable = true) =>
+        rootAvailable && file.Status == FilePresence.Present && file.MissingSince is null;
+    internal static bool RootAvailable(MediaFileRow file, IReadOnlyDictionary<string, StorageRootRow> roots) =>
+        file.RootId is null || roots.TryGetValue(file.RootId, out var root) && root.Online && !root.ReviewRequired;
+    // Snapshot-only facts. Native containment is separate from historical inventory presence;
+    // no existence/link checks or filesystem scans belong on a catalogue GET.
+    internal static string FileAvailability(MediaFileRow file, IReadOnlyDictionary<string, StorageRootRow> roots)
+    {
+        if (file.RootId is { } id)
+        {
+            if (!roots.TryGetValue(id, out var root)) return "unknown";
+            if (root.ReviewRequired) return "needs_review";
+            if (!root.Online) return "drive_offline";
+        }
+        if (file.Status == FilePresence.Offline) return "drive_offline";
+        if (file.MissingConfirmedAt is not null) return "missing";
+        if (file.Status != FilePresence.Present || file.MissingSince is not null) return "unknown";
+        if (file.Role != FileRole.Video) return "unknown";
+        try
+        {
+            if (file.Path.Contains('\0') || !Path.IsPathFullyQualified(file.Path)) return "outside_locations";
+            // Matches LocalFiles.VerifyVideo's lexical boundary, including rejecting a root itself.
+            var full = Path.GetFullPath(file.Path);
+            if (roots.Values.Any(root => LibraryPaths.PhysicalKey(root.Path) == LibraryPaths.PhysicalKey(full)))
+                return "outside_locations";
+            var containing = roots.Values.Where(root => LibraryPaths.IsInside(root.Path, full)).ToArray();
+            if (containing.Length == 0) return "outside_locations";
+            if (containing.Any(root => root.Online && !root.ReviewRequired)) return "available";
+            return containing.Any(root => root.ReviewRequired) ? "needs_review" : "drive_offline";
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        { return "unknown"; }
+    }
+    internal static bool NativeOpenEligible(MediaFileRow file, IReadOnlyDictionary<string, StorageRootRow> roots) =>
+        FileAvailability(file, roots) == "available";
+    // One deterministic copy preference; callers retain their own eligibility contract.
+    internal static MediaFileRow? PreferredMediaFile(IEnumerable<MediaFileRow> files) =>
+        files.OrderByDescending(file => file.Resolution).ThenByDescending(file => file.Bytes)
+            .ThenBy(file => file.Id, StringComparer.Ordinal).FirstOrDefault();
+    // Collection Play requires an accessible current video, not merely an owned inventory record.
+    internal static MediaFileRow? PlaybackFile(IEnumerable<MediaFileRow> files, Func<MediaFileRow, bool> rootAvailable) =>
+        PreferredMediaFile(files.Where(file => file.Role == FileRole.Video && IsPresent(file, rootAvailable(file))));
     internal static object MediaFileInspection(MediaFileRow file,
-        IReadOnlyDictionary<string, MediaFileReplacement>? replacements = null) => new
+        IReadOnlyDictionary<string, MediaFileReplacement>? replacements = null,
+        bool rootAvailable = true,
+        IReadOnlyDictionary<string, StorageRootRow>? roots = null) => new
     {
         mediaFileId = file.Id,
+        present = IsPresent(file, rootAvailable),
+        nativeOpenEligible = roots is null ? (bool?)null : NativeOpenEligible(file, roots),
+        availability = roots is null ? null : FileAvailability(file, roots),
         inspectionState = file.InspectionState,
         audioLanguages = AudioLanguageCodes(file),
         replacement = replacements?.GetValueOrDefault(file.Id),
@@ -100,6 +148,9 @@ internal static class CatalogProjection
         provider = Provider(w), providerId = Primary(w)?.ExternalId, aliases = Aliases(w),
         mediaType = Type(w), titleMediaType = TitleType(w), isSeries = Series(w), format = w.ProviderFormat,
         w.Work.PosterUrl, overview = w.Work.Synopsis, releaseDate = Release(w), href = Href(w),
+        inTheatricalWindow = ReleaseAvailability.InTheatricalWindow(w, DateTimeOffset.UtcNow),
+        nextHomeReleaseAt = new[] { w.Work.DigitalAt, w.Work.PhysicalAt }.OfType<DateTimeOffset>()
+            .Order().Cast<DateTimeOffset?>().FirstOrDefault()?.ToString("yyyy-MM-dd"),
         action,
         externalIds = w.Links.Where(l => l.Status == LinkStatus.Verified).DistinctBy(l => l.Provider)
             .ToDictionary(l => l.Provider, l => l.ExternalId),
@@ -123,9 +174,10 @@ internal static class CatalogProjection
         w.Work.PosterUrl, synopsis = w.Work.Synopsis, w.Work.Rating, workKey = key,
         provider = Provider(w), providerId = Primary(w)?.ExternalId, format = w.Work.Format.ToString(),
     };
-    internal static object Watch(WatchItemRow item, WorkSnapshot w, bool ready, FollowRow? follow = null,
+    internal static object Watch(WatchItemRow item, WorkSnapshot w, FollowRow? follow = null,
         WorkPreferenceRow? preference = null, IEnumerable<TargetRow>? workTargets = null,
         IEnumerable<OwnedItem>? ownedItems = null,
+        IReadOnlyCollection<StorageRootRow>? roots = null,
         IReadOnlyDictionary<string, MediaFileReplacement>? replacements = null)
     {
         var now = DateTimeOffset.UtcNow;
@@ -133,6 +185,16 @@ internal static class CatalogProjection
             t.State is not (TargetState.Removed or TargetState.Done)).ToArray();
         var owned = (ownedItems ?? []).ToArray();
         var mediaFiles = owned.SelectMany(item => item.Videos).DistinctBy(file => file.Id).ToArray();
+        var rootById = (roots ?? []).ToDictionary(root => root.Id, StringComparer.Ordinal);
+        bool RootAvailable(MediaFileRow file) => CatalogProjection.RootAvailable(file, rootById);
+        var ready = mediaFiles.Any(file => IsPresent(file, RootAvailable(file)));
+        var playableMediaFileId = w.Work.Kind == WorkKind.Film
+            ? PlaybackFile(mediaFiles.Where(file => file.EpisodeId is null),
+                file => NativeOpenEligible(file, rootById))?.Id : null;
+        var unavailableRoots = mediaFiles.Select(file => file.RootId is { } id ? rootById.GetValueOrDefault(id) : null)
+            .OfType<StorageRootRow>().ToArray();
+        var reviewRoot = unavailableRoots.FirstOrDefault(root => root.ReviewRequired);
+        var offlineRoot = unavailableRoots.FirstOrDefault(root => !root.Online && !root.ReviewRequired);
         bool HasCopy(TargetRow target) => target.State == TargetState.Waiting &&
             (target.ChosenReleaseHash is not null ||
              target.ReasonCode is WaitReason.DownloadCap or WaitReason.FileBusy or WaitReason.NoDriveSpace or
@@ -152,6 +214,8 @@ internal static class CatalogProjection
             WaitReason.NoDriveSpace => "no_space",
             WaitReason.PlacementBlocked => "needs_you",
             _ => downloading ? "downloading" : lookingTargets.Length > 0 ? "looking" :
+            !hasFiles && reviewRoot is not null ? "needs_you" :
+            !hasFiles && offlineRoot is not null ? "waiting_drive" :
             hasFiles ? "downloaded" : follow?.Enabled == true || targets.Any(t => t.ExpectedAt > now)
                 ? "coming_up" : "idle",
         };
@@ -172,6 +236,8 @@ internal static class CatalogProjection
         externalId = Primary(w)?.ExternalId ?? "work:" + w.Work.WorkKey, provider = Provider(w) ?? "",
         title = Title(w), w.Work.PosterUrl, synopsis = w.Work.Synopsis, w.Work.Rating,
         status = item.Status.ToString().ToLowerInvariant(), monitored = follow?.Enabled ?? false,
+        automation = AutomationStopEndpoints.Project(w.Work.Id, follow),
+        automationRevision = AutomationStopEndpoints.Revision(w.Work.Id, follow),
         lastChecked = item.UpdatedAt, nextCheckAt = (string?)null, nextCheckReason = (string?)null,
         lastEpisode = (string?)null, fromSeason = Coordinate(w, follow)?.Season, fromEpisode = Coordinate(w, follow)?.Episode,
         cursorSeason = Coordinate(w, follow)?.Season, cursorEpisode = Coordinate(w, follow)?.Episode, cursorMisses = 0,
@@ -180,14 +246,16 @@ internal static class CatalogProjection
         latestReleaseTitle = (string?)null, latestReleaseAt = (string?)null,
         latestReleaseMagnet = (string?)null, nextEpisodeHint = (string?)null, item.CreatedAt, item.UpdatedAt,
         seederWaitSince = (string?)null, preferredResolution = preference?.PreferredResolution, ready,
-        libraryState, hasFiles,
-        mediaFiles = mediaFiles.Select(file => MediaFileInspection(file, replacements)),
+        libraryState, hasFiles, playableMediaFileId,
+        mediaFiles = mediaFiles.Select(file => MediaFileInspection(file, replacements, RootAvailable(file), rootById)),
         rejectedAudio = RejectedAudio(mediaFiles),
         ownedEpisodes = Series(w) ? (int?)ownedEpisodes : null,
         airedEpisodes = Series(w) ? (int?)airedEpisodes : null,
         activeEpisodes, nextReleaseAt,
         lookingReason = latestLooking?.ReasonText, lookingSince = earliestLooking,
-        libraryReason = storageWait?.ReasonText,
+        libraryReason = storageWait?.ReasonText ?? (!hasFiles && reviewRoot is not null
+            ? "Check this storage location in Settings." : !hasFiles && offlineRoot is not null
+                ? "Reconnect its storage location to access these files." : null),
         };
     }
     private static string? NextReleaseAt(WorkSnapshot w, DateTimeOffset now)

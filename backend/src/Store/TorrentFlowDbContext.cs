@@ -297,6 +297,8 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
             table.HasCheckConstraint("CK_StorageRoot_version", "\"version\" >= 0");
         });
         var storageRoot = modelBuilder.Entity<StorageRootRow>();
+        // Always write explicit false; the SQL default exists only for legacy SQL rows/migration.
+        storageRoot.Property(row => row.AutomaticPlacementAllowed).HasDefaultValue(true).ValueGeneratedNever();
         Json(storageRoot.Property(row => row.Kinds));
         Json(storageRoot.Property(row => row.LibraryFolders));
         storageRoot.Property(row => row.Version).IsConcurrencyToken();
@@ -394,6 +396,7 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
         modelBuilder.Entity<TargetRow>().HasIndex(new[] { "EpisodeId" }, "IX_Target_episodeId_episodeIdISNOTNULL").IsUnique(true).HasFilter("episodeId IS NOT NULL");
         modelBuilder.Entity<TargetRow>().HasIndex(new[] { "State", "NextTryAt", "CreatedAt" }, "IX_Target_state_nextTryAt_createdAt_all").IsUnique(false);
         modelBuilder.Entity<TargetRow>().HasIndex(new[] { "BatchId" }, "IX_Target_batchId_all").IsUnique(false);
+        modelBuilder.Entity<TargetRow>().HasIndex(new[] { "DestinationRootId" }, "IX_Target_destinationRootId_all").IsUnique(false);
         modelBuilder.Entity<TargetRow>().HasIndex(new[] { "ChosenReleaseHash" }, "IX_Target_chosenReleaseHash_all").IsUnique(false);
         modelBuilder.Entity<ScopeIntentRow>().HasIndex(new[] { "State", "NextTryAt" }, "IX_ScopeIntent_state_nextTryAt_all").IsUnique(false);
         modelBuilder.Entity<ScopeIntentRow>().HasIndex(new[] { "WorkId" }, "IX_ScopeIntent_workId_all").IsUnique(false);

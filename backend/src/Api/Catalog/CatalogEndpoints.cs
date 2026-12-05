@@ -55,6 +55,8 @@ internal static class CatalogEndpoints
             });
         });
         app.MapGet("/api/watchlist", LibraryEndpoints.List);
+        app.MapSavedCollection();
+        app.MapAutomationStop();
         app.MapWatchLater();
         app.MapPost("/api/watchlist", SaveWatch);
         app.MapPatch("/api/watchlist", SaveWatch);
@@ -203,11 +205,19 @@ internal static class CatalogEndpoints
         var season = Season(w, h);
         var actor = ActorId(h);
         var watch = await db.WatchItems.AsNoTracking().SingleOrDefaultAsync(i => i.WorkId == w.Work.Id && i.UserId == actor, ct);
+        var savedWatch = watch;
         var follow = await db.Follows.AsNoTracking().SingleOrDefaultAsync(f => f.WorkId == w.Work.Id, ct);
+        var preference = await db.WorkPreferences.AsNoTracking().SingleOrDefaultAsync(p => p.WorkId == w.Work.Id, ct);
         var coordinate = CatalogProjection.Coordinate(w, follow);
         var transfers = await TitleTransfers.ReadAsync(w.Work.Id, pipeline, db, ct);
         var ownedItems = await library.OwnedAsync(new(w.Work.Id, [], false), ct);
-        var owned = ownedItems.SelectMany(i => i.Videos).ToImmutableArray();
+        var legacyOwned = ownedItems.SelectMany(i => i.Videos).ToImmutableArray();
+        // Availability/recovery must also describe retained confirmed-missing records.
+        // OwnedAsync intentionally filters those for acquisition; do not change that policy
+        // or derive legacy Library membership/automation from this richer presentation read.
+        var owned = (await db.MediaFiles.AsNoTracking().Where(file =>
+            file.WorkId == w.Work.Id && file.Role == FileRole.Video).ToListAsync(ct)).ToImmutableArray();
+        var roots = (await library.RootsAsync(ct)).ToDictionary(root => root.Id, StringComparer.Ordinal);
         var workTargets = await db.Targets.AsNoTracking().Where(target =>
             target.WorkId == w.Work.Id).ToListAsync(ct);
         var replacementTargetIds = workTargets.Where(target => target.Kind == TargetKind.Replace)
@@ -216,8 +226,8 @@ internal static class CatalogEndpoints
             await db.DownloadFiles.AsNoTracking().Where(binding =>
                 replacementTargetIds.Contains(binding.TargetId)).ToListAsync(ct);
         var replacements = CatalogProjection.Replacements(workTargets, replacementBindings, owned);
-        watch ??= owned.IsEmpty ? null : LibraryRead.OwnedItem(actor, w.Work.Id, owned);
-        var jellyfinRead = await JellyfinEndpoints.ReadTitle(h, db, w, owned, ct);
+        watch ??= legacyOwned.IsEmpty ? null : LibraryRead.OwnedItem(actor, w.Work.Id, legacyOwned);
+        var jellyfinRead = await JellyfinEndpoints.ReadTitle(h, db, w, legacyOwned, ct);
         var jellyfin = jellyfinRead.State;
         var episodes = w.Episodes.Where(e => e.MappingStatus != MappingStatus.Unavailable &&
             w.Seasons.FirstOrDefault(s => s.Id == e.SeasonId)?.Number == season).ToArray();
@@ -233,8 +243,9 @@ internal static class CatalogEndpoints
             providerId = CatalogProjection.Primary(w)?.ExternalId, w.Work.Year, mediaType = CatalogProjection.TitleType(w),
             isSeries = CatalogProjection.Series(w), overview = w.Work.Synopsis, w.Work.Rating, w.Work.RatingSource,
             w.Work.PosterUrl, w.Work.BackdropUrl, releaseDate = CatalogProjection.Release(w),
-            availability = owned.Any(f => f.EpisodeId is null) ? "ready" : null, infoHash = (string?)null,
-            owned = Owned(owned, null, replacements, owned),
+            availability = CatalogProjection.PlaybackFile(owned.Where(f => f.EpisodeId is null),
+                file => CatalogProjection.NativeOpenEligible(file, roots)) is not null ? "ready" : null, infoHash = (string?)null,
+            owned = Owned(owned, null, replacements, owned, roots),
             rejectedAudio = CatalogProjection.RejectedAudio(owned, owned),
             downloadFraction = (double?)null, transfer = transfers.Film,
             watchState = jellyfin?.Film,
@@ -249,38 +260,57 @@ internal static class CatalogEndpoints
                 season = s.Number, knownEpisodes = s.ExpectedEpisodeCount ?? w.Episodes.Count(e => e.SeasonId == s.Id),
                 pack = (object?)null, transfer = transfers.Seasons.GetValueOrDefault(
                     s.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                downloadedEpisodes = w.Episodes.Count(e => e.SeasonId == s.Id && owned.Any(f => f.EpisodeId == e.Id)),
+                downloadedEpisodes = w.Episodes.Count(e => e.SeasonId == s.Id && legacyOwned.Any(f => f.EpisodeId == e.Id)),
                 downloadingEpisodes = 0,
             }), season,
-            episodes = episodes.Take(200).Select(e => new
+            episodes = episodes.Select(e => new
             {
                 season, episode = e.Number, label = $"S{season:00}E{e.Number:00}",
-                availability = owned.Any(f => f.EpisodeId == e.Id) ? "ready" : null,
-                owned = Owned(owned, e.Id, replacements, owned),
+                availability = CatalogProjection.PlaybackFile(owned.Where(f => f.EpisodeId == e.Id),
+                    file => CatalogProjection.NativeOpenEligible(file, roots)) is not null ? "ready" : null,
+                owned = Owned(owned, e.Id, replacements, owned, roots),
                 infoHash = (string?)null, filePath = (string?)null, downloadFraction = (double?)null,
                 nextUp = false, fromPack = false,
                 transfer = transfers.Episodes.GetValueOrDefault($"S{season:00}E{e.Number:00}"),
                 watchState = jellyfin?.Episodes.GetValueOrDefault(e.Id),
                 jellyfinItemId = jellyfin?.EpisodeItemIds?.GetValueOrDefault(e.Id),
-            }), episodesTruncated = episodes.Length > 200,
+            }), episodesTruncated = false,
             library = new
             {
+                saved = savedWatch is not null, savedId = savedWatch?.Id,
+                savedRevision = savedWatch is null ? null : SavedCollectionEndpoints.Revision(savedWatch),
+                automation = AutomationStopEndpoints.Project(w.Work.Id, follow),
+                automationRevision = AutomationStopEndpoints.Revision(w.Work.Id, follow),
+                automationPreferences = AccessIdentity.Actor(h).Role == UserRole.Owner ? new
+                {
+                    resolutionFloor = preference?.ResolutionFloor,
+                    preferredResolution = preference?.PreferredResolution,
+                    storageRootOverrideId = preference?.StorageRootOverrideId,
+                    storageRootOverridePath = preference?.StorageRootOverrideId is { } rootId
+                        ? roots.GetValueOrDefault(rootId)?.Path : null,
+                } : null,
                 inLibrary = watch is not null, watchListItemId = watch?.Id, monitored = follow?.Enabled ?? false,
                 status = watch?.Status.ToString().ToLowerInvariant(), cursorSeason = coordinate?.Season, cursorEpisode = coordinate?.Episode,
                 addPayload = CatalogProjection.AddPayload(w, workKey),
             }, known = true, generatedAt = DateTimeOffset.UtcNow,
         });
     }
-    // An item is owned when a MediaFile is present for it, whatever its origin; the resolution is the best owned file's.
+    // Inventory retains ownership even when unavailable; native eligibility is a separate fact.
     private static object? Owned(ImmutableArray<MediaFileRow> files, string? episodeId,
         IReadOnlyDictionary<string, CatalogProjection.MediaFileReplacement>? replacements = null,
-        IEnumerable<MediaFileRow>? allPresentFiles = null)
+        IEnumerable<MediaFileRow>? allPresentFiles = null,
+        IReadOnlyDictionary<string, StorageRootRow>? roots = null)
     {
         var mine = files.Where(f => f.EpisodeId == episodeId).ToArray();
+        bool RootAvailable(MediaFileRow file) => file.RootId is null ||
+            roots is not null && CatalogProjection.RootAvailable(file, roots);
+        var playback = CatalogProjection.PlaybackFile(mine,
+            file => roots is not null && CatalogProjection.NativeOpenEligible(file, roots));
         return mine.Length == 0 ? null : new
         {
-            resolution = mine.Max(f => f.Resolution),
-            mediaFiles = mine.Select(file => CatalogProjection.MediaFileInspection(file, replacements)),
+            resolution = playback is null ? mine.Max(f => f.Resolution) : playback.Resolution,
+            mediaFileId = playback?.Id,
+            mediaFiles = mine.Select(file => CatalogProjection.MediaFileInspection(file, replacements, RootAvailable(file), roots)),
             rejectedAudio = CatalogProjection.RejectedAudio(mine, allPresentFiles),
         };
     }
@@ -337,6 +367,15 @@ internal static class CatalogEndpoints
                 runtimeMin = e.RuntimeMinutes, e.StillUrl, airStamp = e.AirAt,
             }).ToArray() ?? [],
             moreLikeThis = similarWorks.Select(item => Similar(item, actions[item.Work.Id])).ToArray(),
+            moreLikeThisProvider = extras?.SimilarProvider,
+            moreLikeThisSupported = extras?.SimilarSupported ?? false,
+            moreLikeThisComplete = extras?.SimilarComplete ?? false,
+            moreLikeThisStale = extras?.SimilarStale ?? false,
+            moreLikeThisError = extras?.SimilarFailure is { } recommendationFailure ? new
+            {
+                code = recommendationFailure.Code, message = recommendationFailure.Message,
+                retryAt = recommendationFailure.RetryAt,
+            } : null,
             partOf = extras?.PartOf is { } parent ? Similar(parent, actions[parent.Work.Id]) : null,
             overview = w?.Work.Synopsis, rating = w?.Work.Rating, releaseDate = w is null ? null : CatalogProjection.Release(w),
             inTheatricalWindow = extras?.InTheatricalWindow ?? false,
@@ -475,6 +514,8 @@ internal static class CatalogEndpoints
         }
         if (w is null) return Json(new { error = "The catalog could not identify this title. Try again shortly." }, 502);
         var workId = w.Work.Id;
+        // Preserve this automation epoch across all validation awaits and retry attempts.
+        var followBefore = await db.Follows.AsNoTracking().SingleOrDefaultAsync(f => f.WorkId == workId, ct);
         WatchStatus? status = null;
         if (Text(body, "status") is { } raw)
         {
@@ -493,8 +534,7 @@ internal static class CatalogEndpoints
         string? fromId = null;
         if (changeStart)
         {
-            var follow = await db.Follows.AsNoTracking().SingleOrDefaultAsync(f => f.WorkId == workId, ct);
-            var start = CatalogProjection.Coordinate(w, follow);
+            var start = CatalogProjection.Coordinate(w, followBefore);
             var fromSeason = Number(Text(body, "fromSeason")) ?? start?.Season ?? 1;
             var fromEpisode = Number(Text(body, "fromEpisode")) ?? start?.Episode ?? 1;
             var selected = w.Seasons.FirstOrDefault(s => s.Number == fromSeason);
@@ -504,6 +544,17 @@ internal static class CatalogEndpoints
         var mode = Text(body, "monitorMode");
         if (mode is not (null or "ongoing" or "new"))
             return Json(new { error = "Pick ongoing or new." }, 400);
+        var changeAutomation = monitored is not null || changeStart || mode is not null;
+        string? automationRevision = null;
+        if (changeAutomation && body.TryGetProperty("automationRevision", out var automationValue))
+        {
+            if (automationValue.ValueKind != JsonValueKind.String ||
+                !AutomationStopEndpoints.ValidRevision(automationValue.GetString()))
+                return Json(new { error = "Send the current automationRevision." }, 400);
+            automationRevision = automationValue.GetString();
+        }
+        if (changeAutomation && !AutomationStopEndpoints.Matches(workId, followBefore, automationRevision))
+            return AutomationStopEndpoints.Changed();
         var changeResolution = body.TryGetProperty("preferredResolution", out var resolutionValue);
         var resolution = Number(Text(body, "preferredResolution"));
         if (changeResolution && resolutionValue.ValueKind != JsonValueKind.Null &&
@@ -511,19 +562,21 @@ internal static class CatalogEndpoints
                 resolution is not (480 or 720 or 1080 or 2160)))
             return Json(new { error = "preferredResolution must be 480, 720, 1080 or 2160." }, 400);
         prior ??= await db.WatchItems.AsNoTracking().SingleOrDefaultAsync(i => i.WorkId == workId && i.UserId == actor, ct);
-        var followBefore = await db.Follows.AsNoTracking().SingleOrDefaultAsync(f => f.WorkId == workId, ct);
         for (var retry = 0; retry < 6; retry++)
         {
             var now = DateTimeOffset.UtcNow;
+            var follow = changeAutomation
+                ? await db.Follows.SingleOrDefaultAsync(f => f.WorkId == workId, ct) : null;
+            if (changeAutomation && !AutomationStopEndpoints.SameEpoch(followBefore, follow))
+                return AutomationStopEndpoints.Changed();
             var current = await db.WatchItems.SingleOrDefaultAsync(i => i.WorkId == workId && i.UserId == actor, ct);
             var item = current is null
                 ? new WatchItemRow { Id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(actor + ":" + workId))), UserId = actor, WorkId = workId, Status = status ?? WatchStatus.Planned, UpgradeWatch = false, CreatedAt = now, UpdatedAt = now, Version = 0 }
                 : current with { Status = status ?? current.Status, UpdatedAt = now, Version = current.Version + 1 };
             if (current is null) db.WatchItems.Add(item);
             else db.Entry(current).CurrentValues.SetValues(item);
-            if (monitored is not null || changeStart || mode is not null)
+            if (changeAutomation)
             {
-                var follow = await db.Follows.SingleOrDefaultAsync(f => f.WorkId == workId, ct);
                 var (start, since) = FollowPolicy.Configure(follow, fromId, changeStart, mode, now);
                 if (follow is null)
                     db.Follows.Add(new FollowRow { Id = Guid.CreateVersion7().ToString(), WorkId = workId, Enabled = monitored ?? false, FromEpisodeId = start, NewEpisodesSince = since, LastMaterializedAt = null, CreatedAt = now, UpdatedAt = now, Version = 0 });
@@ -547,7 +600,7 @@ internal static class CatalogEndpoints
                 continue;
             }
             var followAfter = await db.Follows.AsNoTracking().SingleOrDefaultAsync(f => f.WorkId == workId, ct);
-            if (followAfter is { Enabled: true } && (followBefore is not { Enabled: true } ||
+            if (changeAutomation && followAfter is { Enabled: true } && (followBefore is not { Enabled: true } ||
                 followBefore.FromEpisodeId != followAfter.FromEpisodeId ||
                 followBefore.NewEpisodesSince != followAfter.NewEpisodesSince))
             {
@@ -558,7 +611,7 @@ internal static class CatalogEndpoints
                     catch (Exception ex) { logger.LogWarning(ex, "The follow check failed after saving a library item."); }
                 });
             }
-            return Json(new { item = await WatchProjection(item, w, db, library, ct), existed = prior is not null });
+            return Json(new { item = SavedCollectionEndpoints.Project(await WatchProjection(item, w, db, library, ct), item), existed = prior is not null });
         }
         return Json(new { error = "The item changed. Try saving again." }, 409);
     }
@@ -566,18 +619,24 @@ internal static class CatalogEndpoints
         ILibraryPlacement library, CancellationToken ct)
     {
         var owned = await library.OwnedAsync(new(w.Work.Id, [], w.Work.Kind == WorkKind.Film), ct);
+        var roots = await db.StorageRoots.AsNoTracking().ToArrayAsync(ct);
         var targets = await db.Targets.AsNoTracking().Where(target => target.WorkId == w.Work.Id).ToListAsync(ct);
         var replacementIds = targets.Where(target => target.Kind == TargetKind.Replace)
             .Select(target => target.Id).ToArray();
         var bindings = replacementIds.Length == 0 ? [] :
             await db.DownloadFiles.AsNoTracking().Where(binding => replacementIds.Contains(binding.TargetId))
                 .ToListAsync(ct);
-        var media = owned.SelectMany(item => item.Videos).ToArray();
-        return CatalogProjection.Watch(item, w, !owned.IsEmpty,
+        return WatchProjection(item, w, owned, targets,
             await db.Follows.AsNoTracking().SingleOrDefaultAsync(f => f.WorkId == w.Work.Id, ct),
             await db.WorkPreferences.AsNoTracking().SingleOrDefaultAsync(p => p.WorkId == w.Work.Id, ct),
-            targets, owned, CatalogProjection.Replacements(targets, bindings, media));
+            bindings, roots);
     }
+
+    internal static object WatchProjection(WatchItemRow item, WorkSnapshot work, ImmutableArray<OwnedItem> owned,
+        IEnumerable<TargetRow> targets, FollowRow? follow, WorkPreferenceRow? preference,
+        IEnumerable<DownloadFileRow> bindings, IReadOnlyCollection<StorageRootRow> roots) =>
+        CatalogProjection.Watch(item, work, follow, preference, targets, owned, roots,
+            CatalogProjection.Replacements(targets, bindings, owned.SelectMany(entry => entry.Videos)));
     private static async Task<IResult> RemoveWatch(HttpContext h, TorrentFlowDbContext db,
         ILibraryRepository inventory, ILibraryPlacement library, TargetPipeline targets,
         CancellationToken ct)

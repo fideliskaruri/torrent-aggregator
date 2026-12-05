@@ -13,8 +13,30 @@ public sealed record FindAnotherResult(string? TargetId, string? Error)
 
 public sealed partial class TargetPipeline
 {
-    public async Task<FindAnotherResult> FindAnotherForLibraryFileAsync(string mediaFileId, string actor,
-        CancellationToken ct)
+    public Task<FindAnotherResult> FindAnotherForLibraryFileAsync(string mediaFileId, string actor,
+        CancellationToken ct) => ReplaceLibraryFileAsync(mediaFileId, actor, null, ct);
+
+    public Task<FindAnotherResult> FindAnotherForLibraryFileAsync(string mediaFileId, string actor,
+        string workId, string? episodeId, string releaseHash, CancellationToken ct)
+    {
+        releaseHash = releaseHash.Trim().ToLowerInvariant();
+        if (releaseHash.Length is not (40 or 64) || releaseHash.Any(c => !Uri.IsHexDigit(c)))
+            throw new ArgumentException("Choose a source from the search results.");
+        return ReplaceLibraryFileAsync(mediaFileId, actor, new(workId, episodeId, releaseHash), ct);
+    }
+
+    private sealed record SelectedReplacement(string WorkId, string? EpisodeId, string ReleaseHash);
+
+    private async Task<FindAnotherResult> ReplaceLibraryFileAsync(string mediaFileId, string actor,
+        SelectedReplacement? selected, CancellationToken ct)
+    {
+        await libraryDeletionGate.WaitAsync(ct);
+        try { return await ReplaceLibraryFileCoreAsync(mediaFileId, actor, selected, ct); }
+        finally { libraryDeletionGate.Release(); }
+    }
+
+    private async Task<FindAnotherResult> ReplaceLibraryFileCoreAsync(string mediaFileId, string actor,
+        SelectedReplacement? selected, CancellationToken ct)
     {
         await stateGate.WaitAsync(ct);
         try
@@ -27,9 +49,31 @@ public sealed partial class TargetPipeline
             if (file is null || file.Role != FileRole.Video || file.Status != FilePresence.Present ||
                 file.MissingSince is not null)
                 return FindAnotherResult.Missing;
+            if (selected is not null)
+            {
+                if (file.WorkId != selected.WorkId || file.EpisodeId != selected.EpisodeId)
+                    return new(null, "That file does not belong to the selected film or episode.");
+                try
+                {
+                    LibraryPaths.NoLinks(file.Path);
+                    var info = new FileInfo(file.Path);
+                    if (!info.Exists || info.Length != file.Bytes) return FindAnotherResult.Missing;
+                    if (file.RootId is { } rootId)
+                    {
+                        var root = (await repository.RootsAsync(ct)).SingleOrDefault(row => row.Id == rootId);
+                        if (root is null || !root.Online || root.ReviewRequired ||
+                            !LibraryPaths.IsInside(root.Path, file.Path) ||
+                            !scope.ServiceProvider.GetRequiredService<IStorageStatus>().IsOnline(root.Path))
+                            return new(null, "Reconnect the drive before changing this file's source.");
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                { return new(null, "The existing file is unavailable. Check its drive and try again."); }
+            }
 
             var work = (await store.ListAsync<WorkRow>(row => row.Id == file.WorkId, ct)).SingleOrDefault();
-            if (work is null || work.Kind == WorkKind.Film && file.EpisodeId is not null ||
+            if (work is null || selected is not null && work.Kind is not (WorkKind.Film or WorkKind.Series) ||
+                work.Kind == WorkKind.Film && file.EpisodeId is not null ||
                 work.Kind == WorkKind.Series && file.EpisodeId is null)
                 return FindAnotherResult.Missing;
 
@@ -37,7 +81,9 @@ public sealed partial class TargetPipeline
             var old = (await store.ListAsync<TargetRow>(target => target.WorkId == file.WorkId &&
                 target.EpisodeId == file.EpisodeId, ct)).SingleOrDefault();
             if (old is not null && old.State is not (TargetState.Done or TargetState.Removed))
-                return old.Kind == TargetKind.Replace && old.ReplaceMediaFileId == file.Id
+                return old.Kind == TargetKind.Replace && old.ReplaceMediaFileId == file.Id &&
+                    (selected is null || string.Equals(old.PickedReleaseHash ?? old.ChosenReleaseHash,
+                        selected.ReleaseHash, StringComparison.OrdinalIgnoreCase))
                     ? new(old.Id, null)
                     : new(null, "This item already has a download in progress. Wait for it to finish, then try again.");
 
@@ -51,7 +97,20 @@ public sealed partial class TargetPipeline
             var now = DateTimeOffset.UtcNow;
             var preference = (await store.ListAsync<WorkPreferenceRow>(row => row.WorkId == work.Id, ct))
                 .SingleOrDefault();
-            var floor = preference?.ResolutionFloor;
+            var floor = selected is null ? preference?.ResolutionFloor :
+                old?.ResolutionFloor ?? preference?.ResolutionFloor ?? preference?.PreferredResolution;
+            if (selected is not null)
+            {
+                if (string.Equals(releaseHash, selected.ReleaseHash, StringComparison.OrdinalIgnoreCase))
+                    return new(null, "That source is already the existing copy. Choose another source.");
+                var release = (await store.ListAsync<ReleaseRow>(row => row.Id == selected.ReleaseHash, ct))
+                    .SingleOrDefault();
+                if (release is null || release.Parsed.Unsafe || release.Parsed.Cam ||
+                    release.Parsed.Sample || release.Parsed.ClearlyForeign)
+                    return new(null, "That source is unavailable or ineligible. Search again and choose another.");
+                if (floor is > 0 && (release.Parsed.Quality.Resolution is not { } resolution || resolution < floor))
+                    return new(null, $"Choose a source at least {floor}p. Unknown resolutions do not meet this minimum.");
+            }
             var preferred = preference?.PreferredResolution ?? floor ?? 1080;
             var batch = Guid.NewGuid().ToString("N");
             var target = old is not null
@@ -63,7 +122,7 @@ public sealed partial class TargetPipeline
                     ExpectedAt = null, ResolutionFloor = floor ?? old.ResolutionFloor,
                     PreferredResolution = preferred, MaxBytes = preference?.MaxBytesPerItem ?? old.MaxBytes,
                     DownloadNow = false, CreatedBy = actor, Origin = IntentOrigin.Owner, AutoRuleId = null,
-                    ChosenReleaseHash = null, PickedReleaseHash = null, BatchId = batch, ClickedAt = now,
+                    ChosenReleaseHash = null, PickedReleaseHash = selected?.ReleaseHash, BatchId = batch, ClickedAt = now,
                     SubstantiveMisses = 0, HelpNotifiedAt = null, LeaseUntil = null, LeaseToken = null,
                     UpdatedAt = now, Version = old.Version + 1,
                 }
@@ -87,6 +146,7 @@ public sealed partial class TargetPipeline
                     Origin = IntentOrigin.Owner,
                     AutoRuleId = null,
                     ChosenReleaseHash = null,
+                    PickedReleaseHash = selected?.ReleaseHash,
                     ReplaceMediaFileId = file.Id,
                     ReplacementMode = ReplacementMode.Replace,
                     BatchId = batch,
@@ -126,6 +186,8 @@ public sealed partial class TargetPipeline
                 var concurrent = (await store.ListAsync<TargetRow>(row =>
                     row.WorkId == file.WorkId && row.EpisodeId == file.EpisodeId, ct)).SingleOrDefault();
                 if (concurrent is { Kind: TargetKind.Replace } && concurrent.ReplaceMediaFileId == file.Id &&
+                    (selected is null || string.Equals(concurrent.PickedReleaseHash ?? concurrent.ChosenReleaseHash,
+                        selected.ReleaseHash, StringComparison.OrdinalIgnoreCase)) &&
                     concurrent.State is not (TargetState.Done or TargetState.Removed))
                     return new(concurrent.Id, null);
                 return new(null, "Something else changed this item at the same time. Try again.");

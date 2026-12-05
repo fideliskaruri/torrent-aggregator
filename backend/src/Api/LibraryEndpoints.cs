@@ -47,6 +47,39 @@ internal static class LibraryEndpoints
         return Results.Json(new { items }, CatalogProjection.Json);
     }
 
+    // Optional remote enrichment has its own request and cannot delay the local list.
+    private static async Task<IResult> WatchState(HttpContext h, TorrentFlowDbContext db, IMetadata metadata,
+        ILibraryRepository inventory, ILibraryPlacement library, CancellationToken ct)
+    {
+        var actor = AccessIdentity.UserId(h);
+        var rows = await LibraryRead.ItemsAsync(actor,
+            [.. await VisibleIntentAsync(db, actor, ct)],
+            await db.Targets.AsNoTracking().ToListAsync(ct), inventory, library, ct);
+        var works = new List<(WatchItemRow Item, WorkSnapshot Work)>();
+        foreach (var item in rows)
+            if ((await metadata.GetWorkAsync(item.WorkId, false, ct)).Work is { } work)
+                works.Add((item, work));
+        var watch = await JellyfinEndpoints.ReadLibrary(h, db,
+            works.Select(w => w.Work), inventory, ct);
+        var items = new System.Text.Json.Nodes.JsonArray();
+        foreach (var (item, work) in works)
+        {
+            var node = new System.Text.Json.Nodes.JsonObject { ["id"] = item.Id };
+            if (watch.States.GetValueOrDefault(work.Work.Id) is { } jellyfin)
+            {
+                if (jellyfin.Film is not null)
+                    node["watchState"] = JsonSerializer.SerializeToNode(jellyfin.Film, CatalogProjection.Json);
+                if (jellyfin.NextUp is not null)
+                    node["jellyfinNextUp"] = JsonSerializer.SerializeToNode(jellyfin.NextUp, CatalogProjection.Json);
+                var itemId = work.Work.Kind == WorkKind.Film ? jellyfin.FilmItemId : jellyfin.SeriesItemId;
+                if (watch.PlayUrl(itemId) is { } playUrl)
+                    node["jellyfin"] = JsonSerializer.SerializeToNode(new { itemId, playUrl }, CatalogProjection.Json);
+            }
+            items.Add(node);
+        }
+        return Results.Json(new { items }, CatalogProjection.Json);
+    }
+
     // A planned row whose follow is off is hidden; the list and every lookup by id must agree on that.
     internal static Task<List<WatchItemRow>> VisibleIntentAsync(TorrentFlowDbContext db, string actor,
         CancellationToken ct) =>
@@ -66,6 +99,7 @@ internal static class LibraryEndpoints
             { return Results.BadRequest(new { ok = false, error = ex.Message, message = ex.Message }); }
         });
         group.MapGet("/cleanup", Cleanup);
+        group.MapGet("/watch-state", WatchState);
         group.MapMethods("/delete", ["GET", "POST"], Delete);
         group.MapPost("/ondemand", OnDemand);
         group.MapPost("/files/{mediaFileId}/find-another", FindAnother);
@@ -88,73 +122,34 @@ internal static class LibraryEndpoints
     }
 
     private static async Task<IResult> KeepNew(string mediaFileId, HttpContext http,
-        TorrentFlowDbContext db, ILibraryRepository library, TargetPipeline targets, CancellationToken ct)
+        TargetPipeline targets, CancellationToken ct)
     {
-        var oldFile = await db.MediaFiles.AsNoTracking().SingleOrDefaultAsync(file =>
-            file.Id == mediaFileId && file.Role == FileRole.Video &&
-            file.Status == FilePresence.Present && file.MissingSince == null, ct);
-        if (oldFile is null) return Results.NotFound(new { ok = false, error = "File not found." });
-
-        var replacementTargets = await db.Targets.AsNoTracking().Where(target =>
-            target.Kind == TargetKind.Replace && target.ReplaceMediaFileId == oldFile.Id).ToListAsync(ct);
-        var targetIds = replacementTargets.Select(target => target.Id).ToArray();
-        var replacementBindings = targetIds.Length == 0 ? [] :
-            await db.DownloadFiles.AsNoTracking().Where(binding => binding.TargetId != null &&
-                targetIds.Contains(binding.TargetId)).ToListAsync(ct);
-        var replacementMediaIds = replacementBindings.Select(binding => binding.MediaFileId)
-            .OfType<string>().ToArray();
-        var replacementFiles = replacementMediaIds.Length == 0 ? [] :
-            await db.MediaFiles.AsNoTracking().Where(file => replacementMediaIds.Contains(file.Id))
-                .ToListAsync(ct);
-        var ready = replacementTargets.OrderByDescending(target => target.UpdatedAt)
-            .Select(target => TargetPipeline.ReplacementCopy(target, replacementBindings, replacementFiles))
-            .FirstOrDefault(file => file is not null);
-        if (ready is null)
-            return Results.Json(new { ok = false, error = "The new copy isn't ready yet.",
-                message = "The new copy isn't ready yet.", reason = "not-ready" }, statusCode: 409);
-
-        // Preview only the old file and its sidecars. Passing the shared target would also
-        // pull in the new copy, because both copies are bound to the same target row.
-        var sidecars = await db.MediaFiles.AsNoTracking().Where(file => file.ParentMediaFileId == oldFile.Id &&
-            file.Status == FilePresence.Present && file.MissingSince == null).ToListAsync(ct);
-        var preview = LibraryRemoval.PreviewFiles([oldFile, .. sidecars],
-            [.. await db.DownloadTargets.AsNoTracking().ToListAsync(ct)],
-            await library.DownloadsAsync(ct), await library.BindingsAsync(ct));
-        if (preview.Plan.Outcome != "deletes")
-            return Results.Json(new { ok = false, error = "Nothing to delete.",
-                message = preview.Plan.Summary, reason = preview.Plan.Outcome }, statusCode: 409);
-
         KeepNewInput input;
         try
         {
-            input = await http.Request.ReadFromJsonAsync<KeepNewInput>(ct) ?? new();
+            input = http.Request.ContentLength is null or 0
+                ? new()
+                : await http.Request.ReadFromJsonAsync<KeepNewInput>(ct) ?? new();
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
         {
             return Results.BadRequest(new { ok = false, error = ex.Message });
         }
-        LibraryDeleteResult result;
-        try { result = await targets.DeleteLibraryAsync(preview, ct, input.DeleteAnyway, DeletionIntent.OwnerExplicit); }
+        try
+        {
+            return FinalizationReply(await targets.FinalizeReplacementAsync(mediaFileId, false, ct,
+                input.DeleteAnyway, DeletionIntent.OwnerExplicit));
+        }
         catch (JellyfinDeleteRefusedException ex) { return DeleteRefusal(ex); }
-        if (!result.Ok) return Results.Json(result, statusCode: 409);
-        if (!await targets.ClearReplacementsAsync(oldFile.Id, ct))
-            return Results.Json(new { ok = false, error = "The replacement changed while deleting the old file.",
-                message = "The old file was deleted, but the replacement link changed. Refresh the title.",
-                reason = "changed" }, statusCode: 409);
-        return Results.Ok(new { ok = true });
     }
 
-    private static async Task<IResult> KeepBoth(string mediaFileId, TorrentFlowDbContext db,
-        TargetPipeline targets, CancellationToken ct)
-    {
-        var exists = await db.MediaFiles.AsNoTracking().AnyAsync(file =>
-            file.Id == mediaFileId && file.Role == FileRole.Video, ct);
-        if (!exists) return Results.NotFound(new { ok = false, error = "File not found." });
-        return await targets.ClearReplacementsAsync(mediaFileId, ct)
-            ? Results.Ok(new { ok = true })
-            : Results.Json(new { ok = false, error = "The replacement changed. Try again.",
-                reason = "changed" }, statusCode: 409);
-    }
+    private static async Task<IResult> KeepBoth(string mediaFileId, TargetPipeline targets, CancellationToken ct) =>
+        FinalizationReply(await targets.FinalizeReplacementAsync(mediaFileId, true, ct));
+
+    private static IResult FinalizationReply(ReplacementFinalizationResult result) =>
+        result.Deletion is { } deletion ? Results.Json(deletion, statusCode: result.Status) :
+        Results.Json(new { ok = result.Accepted, error = result.Message, message = result.Message,
+            reason = result.Reason }, statusCode: result.Status);
 
     internal static IResult DeleteRefusal(JellyfinDeleteRefusedException ex) =>
         Results.Json(new { ok = false, error = "Refused", message = ex.Message, reason = ex.Reason },

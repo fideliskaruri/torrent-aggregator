@@ -20,7 +20,7 @@ public sealed partial class LibraryPlacement
                 return RootFailure("InvalidRoot", "Choose a full download folder and a positive storage limit.");
             path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var roots = await repository.RootsAsync(ct);
-            var current = roots.FirstOrDefault(r => r.Priority == 0);
+            var current = roots.FirstOrDefault(r => r.AutomaticPlacementAllowed && r.Priority == 0);
             if (current is not null)
             {
                 if (!confirmingRoots.TryAdd(current.Id, 0))
@@ -90,7 +90,8 @@ public sealed partial class LibraryPlacement
             {
                 Id = Guid.NewGuid().ToString("N"), Path = path, PhysicalKey = LibraryPaths.PhysicalKey(path),
                 Kinds = input.Kinds, LibraryFolders = input.Folders ?? LibraryPaths.DefaultFolders,
-                VolumeSerial = serial, Priority = roots.IsEmpty ? 0 : roots.Max(r => r.Priority) + 1,
+                VolumeSerial = serial, Priority = roots.Where(r => r.AutomaticPlacementAllowed)
+                    .Select(r => r.Priority).DefaultIfEmpty(-1).Max() + 1,
                 ReserveBytes = input.ReserveBytes, MaxAllocatedBytes = input.MaxAllocatedBytes,
                 Enabled = true, Online = true, ReviewRequired = false, LastCheckedAt = now, LastError = null,
                 CreatedAt = now, UpdatedAt = now, Version = 1,
@@ -263,9 +264,9 @@ public sealed partial class LibraryPlacement
             return RootFailure("RootConflict", "This storage location is being changed. Try again shortly.");
         try
         {
-            if (roots.Length <= 1)
+            if (root.AutomaticPlacementAllowed && roots.Count(r => r.AutomaticPlacementAllowed) <= 1)
                 return RootFailure("LastRoot", "Keep at least one storage location. Turn off this location after adding another.");
-            if (root.Enabled && roots.Count(r => r.Enabled) <= 1)
+            if (root.AutomaticPlacementAllowed && root.Enabled && roots.Count(r => r.AutomaticPlacementAllowed && r.Enabled) <= 1)
                 return RootFailure("LastRoot", "Keep at least one location enabled. Turn off this location only after enabling another.");
             if ((await repository.MediaAsync(null, ct)).Any(m => m.RootId == id))
                 return RootFailure("RootInUse", "Remove or move the titles stored here before removing this location. You can turn it off instead.");

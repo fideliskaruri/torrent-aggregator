@@ -72,13 +72,15 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         requests.Writer.TryWrite(true);
+        var nextInterval = Interval;
+        var retryInterval = TimeSpan.FromSeconds(15);
         // WaitToReadAsync doesn't consume, and the pending wait is reused across idle ticks,
         // so a timed-out wait can never swallow a later "Sync now" request.
         Task<bool>? wait = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             wait ??= requests.Reader.WaitToReadAsync(stoppingToken).AsTask();
-            var delay = Task.Delay(Interval, stoppingToken);
+            var delay = Task.Delay(nextInterval, stoppingToken);
             try { await Task.WhenAny(wait, delay); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             if (stoppingToken.IsCancellationRequested) break;
@@ -88,9 +90,10 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
             using var pass = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             lock (gate) activePass = pass;
             var completed = false;
+            var retry = false;
             try
             {
-                await SyncPassAsync(pass.Token);
+                retry = await SyncPassAsync(pass.Token);
                 completed = true;
             }
             catch (OperationCanceledException) when (pass.IsCancellationRequested) { }
@@ -98,10 +101,20 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
             {
                 logger.LogWarning(ex, "Jellyfin library sync pass failed");
                 await SetFailureStatusesAsync(ex.Message, stoppingToken);
+                retry = IsTransient(ex);
                 completed = true;
             }
             finally
             {
+                if (completed)
+                {
+                    // Server startup/network failures recover sooner than the ordinary
+                    // library refresh, without polling an offline server continuously.
+                    nextInterval = retry ? retryInterval : Interval;
+                    retryInterval = retry
+                        ? TimeSpan.FromSeconds(Math.Min(retryInterval.TotalSeconds * 2, 300))
+                        : TimeSpan.FromSeconds(15);
+                }
                 lock (gate)
                 {
                     if (ReferenceEquals(activePass, pass)) activePass = null;
@@ -115,7 +128,11 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
         }
     }
 
-    private async Task SyncPassAsync(CancellationToken ct)
+    private static bool IsTransient(Exception error) => error is JellyfinException failure &&
+        (failure.Kind == JellyfinErrorKind.Unreachable ||
+            failure.StatusCode is { } status && ((int)status >= 500 || (int)status == 429));
+
+    private async Task<bool> SyncPassAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TorrentFlowDbContext>();
@@ -126,12 +143,12 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
         if (!settings.SyncLibraries)
         {
             foreach (var root in roots) statuses[root.Id] = new("off", [], "Library sync is turned off in Jellyfin settings.");
-            return;
+            return false;
         }
         if (settings.ServerUrl is null || token is null)
         {
             foreach (var root in roots) statuses[root.Id] = new("off", [], "Connect to Jellyfin to add storage folders.");
-            return;
+            return false;
         }
 
         var current = await client.GetCurrentUser(settings.ServerUrl, token, ct);
@@ -141,7 +158,7 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
         {
             foreach (var root in roots)
                 statuses[root.Id] = new("off", [], "Sign in with an admin account to add folders to Jellyfin.");
-            return;
+            return false;
         }
 
         var serverInfo = await client.GetSystemInfo(settings.ServerUrl, token, ct);
@@ -154,6 +171,7 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
             .Where(row => row.ServerId == serverId).ToArrayAsync(ct);
         var expectedByRoot = new Dictionary<string, List<(string Local, string Server, string Kind)>>(StringComparer.Ordinal);
         var added = false;
+        var retryNeeded = false;
 
         foreach (var root in roots)
         {
@@ -239,6 +257,7 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
                 }
                 catch (Exception ex) when (ex is JellyfinException or IOException or UnauthorizedAccessException or DbUpdateException)
                 {
+                    retryNeeded |= IsTransient(ex);
                     statuses[root.Id] = new("failed", [.. libraries], ex.Message);
                     failed = true;
                     logger.LogWarning(ex, "Could not sync Jellyfin folder {Path} for root {RootId}", localPath, root.Id);
@@ -257,6 +276,7 @@ internal sealed class JellyfinLibrarySync(IServiceScopeFactory scopes, JellyfinC
             await client.RefreshLibrary(settings.ServerUrl, token, ct);
             // A library refresh is asynchronous. Item presence is the plan's documented indexing signal.
         }
+        return retryNeeded;
     }
 
     private async Task<bool> HasIndexedItemsAsync(JellyfinSettings settings, string token,
@@ -449,15 +469,17 @@ internal sealed class JellyfinJobWorker : BackgroundService
     private readonly JellyfinClient client;
     private readonly string dataDirectory;
     private readonly ILogger<JellyfinJobWorker> logger;
+    private readonly IJellyfinJobWakeup wakeup;
     private readonly IReadOnlyDictionary<string, Func<TorrentFlowDbContext, JellyfinJobRow[], CancellationToken, Task>> handlers;
 
     public JellyfinJobWorker(IServiceScopeFactory scopes, JellyfinClient client, string dataDirectory,
-        ILogger<JellyfinJobWorker> logger)
+        ILogger<JellyfinJobWorker> logger, IJellyfinJobWakeup wakeup)
     {
         this.scopes = scopes;
         this.client = client;
         this.dataDirectory = dataDirectory;
         this.logger = logger;
+        this.wakeup = wakeup;
         handlers = new Dictionary<string, Func<TorrentFlowDbContext, JellyfinJobRow[], CancellationToken, Task>>
         {
             ["rescan"] = ProcessRescansAsync,
@@ -471,15 +493,22 @@ internal sealed class JellyfinJobWorker : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await ProcessDueAsync(stoppingToken); }
+            var wait = Interval;
+            try { wait = await ProcessDueAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { logger.LogWarning(ex, "Jellyfin job pass failed"); }
-            try { await Task.Delay(Interval, stoppingToken); }
+            try
+            {
+                // The durable queue survives missed hints/restarts. Coalesce pack completion bursts
+                // in this worker, never while the filing state/engine/SQLite gates are held.
+                if (await wakeup.WaitAsync(wait, stoppingToken))
+                    await Task.Delay(TimeSpan.FromMilliseconds(150), stoppingToken);
+            }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
         }
     }
 
-    private async Task ProcessDueAsync(CancellationToken ct)
+    private async Task<TimeSpan> ProcessDueAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TorrentFlowDbContext>();
@@ -498,6 +527,11 @@ internal sealed class JellyfinJobWorker : BackgroundService
             if (handlers.TryGetValue(group.Key, out var handler))
                 await handler(db, [.. group], ct);
         }
+        var knownKinds = handlers.Keys.ToArray();
+        var next = await db.JellyfinJobs.AsNoTracking().Where(job => job.State == "pending" && knownKinds.Contains(job.Kind))
+            .OrderBy(job => job.NextAttemptAt).Select(job => (DateTimeOffset?)job.NextAttemptAt).FirstOrDefaultAsync(ct);
+        return next is null ? Interval : TimeSpan.FromMilliseconds(Math.Clamp(
+            (next.Value - DateTimeOffset.UtcNow).TotalMilliseconds, 100, Interval.TotalMilliseconds));
     }
 
     private async Task ProcessRescansAsync(TorrentFlowDbContext db, JellyfinJobRow[] jobs, CancellationToken ct)
@@ -543,7 +577,10 @@ internal sealed class JellyfinJobWorker : BackgroundService
         if (updates.Count == 0) return;
         try
         {
-            await client.ReportMediaUpdated(settings.ServerUrl, token, updates.Select(item => item.Update), ct);
+            var distinctUpdates = updates.Select(item => item.Update).DistinctBy(update =>
+                (update.UpdateType + "\0" + update.Path.Replace('\\', '/').TrimEnd('/')),
+                StringComparer.OrdinalIgnoreCase);
+            await client.ReportMediaUpdated(settings.ServerUrl, token, distinctUpdates, ct);
             await CompleteRescansAsync(db, updates.Select(item => item.Job).DistinctBy(job => job.Id).ToArray(), ct);
         }
         catch (Exception ex) when (ex is JellyfinException or HttpRequestException)

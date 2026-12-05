@@ -1,6 +1,10 @@
 using System.Text.Json;
 using TorrentFlow.Api.Access;
 using System.Text.Json.Serialization;
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using TorrentFlow.Domain;
+using TorrentFlow.Store;
 
 namespace TorrentFlow.Api.Desktop;
 
@@ -11,6 +15,8 @@ public static class DesktopModule
     {
         services.AddSingleton(desktop);
         services.AddSingleton<DesktopSettingsStore>();
+        services.AddSingleton<ILocalJellyfinController, WindowsLocalJellyfinController>();
+        services.AddSingleton<LocalJellyfinStart>();
         services.AddSingleton(TimeProvider.System);
         if (OperatingSystem.IsWindows()) services.AddSingleton<IAutostartRegistry, WindowsAutostartRegistry>();
         else services.AddSingleton<IAutostartRegistry, UnsupportedAutostartRegistry>();
@@ -41,6 +47,8 @@ public static class DesktopEndpoints
 {
     public static IEndpointRouteBuilder MapDesktopEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapMethods("/api/desktop/jellyfin/start", ["GET", "POST"], HandleLocalJellyfinStart);
+
         app.MapPost("/api/desktop/downloads/{action}", async (string action, HttpContext http,
             TorrentFlow.Targets.TargetPipeline targets, CancellationToken ct) =>
         {
@@ -127,6 +135,19 @@ public static class DesktopEndpoints
         return app;
     }
 
+    public static async Task<IResult> HandleLocalJellyfinStart(HttpContext http,
+        TorrentFlowDbContext db, LocalJellyfinStart service, CancellationToken ct)
+    {
+        if (!IsLocalOwner(http)) return Error(403, "Start Jellyfin on the computer running TorrentFlow.");
+        if (http.Request.ContentLength is > 0 || http.Request.Headers.ContainsKey("Transfer-Encoding"))
+            return Error(400, "This action does not accept commands or settings.");
+        http.Response.Headers.CacheControl = "no-store";
+        var row = await db.Settings.AsNoTracking().SingleOrDefaultAsync(s => s.Id == "jellyfin", ct);
+        var settings = row is null ? null : SettingsCatalog.Read<JellyfinSettings>(row);
+        var result = service.Run(settings?.Credential is null ? null : settings.ServerUrl, http.Request.Method == "POST");
+        return Results.Json(result, Json);
+    }
+
     private static object Describe(HttpContext http, DesktopEnvironment desktop, DesktopSettingsStore store, AutostartService autostart,
         UpdateChecker checker, UpdateInstaller installer)
     {
@@ -157,6 +178,9 @@ public static class DesktopEndpoints
 
     private static IResult? Refuse(HttpContext http) =>
         AccessIdentity.Via(http) != "local" ? Error(403, "Desktop settings can only be changed on the computer running TorrentFlow.") : null;
+
+    private static bool IsLocalOwner(HttpContext http) => AccessIdentity.Via(http) == "local"
+        && AccessIdentity.Role(http) == "owner" && http.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { DefaultIgnoreCondition = JsonIgnoreCondition.Never };

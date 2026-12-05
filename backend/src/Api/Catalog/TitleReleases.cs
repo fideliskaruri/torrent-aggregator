@@ -214,12 +214,21 @@ internal static class TitleReleases
             token.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(token.GetString()))
             return Results.BadRequest(new { ok = false, message = "Choose a source first." });
         string? replaceTransferId = null;
+        string? replaceMediaFileId = null;
         if (input.TryGetProperty("replaceTransferId", out var replace) && replace.ValueKind != JsonValueKind.Null)
         {
             if (replace.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(replace.GetString()))
                 return Results.BadRequest(new { ok = false, message = "Choose a download to replace." });
             replaceTransferId = replace.GetString();
         }
+        if (input.TryGetProperty("replaceMediaFileId", out var mediaFile) && mediaFile.ValueKind != JsonValueKind.Null)
+        {
+            if (mediaFile.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(mediaFile.GetString()))
+                return Results.BadRequest(new { ok = false, message = "Choose the completed file to replace." });
+            replaceMediaFileId = mediaFile.GetString();
+        }
+        if (replaceTransferId is not null && replaceMediaFileId is not null)
+            return Results.BadRequest(new { ok = false, message = "Choose either an unfinished download or a completed file." });
         Choice? choice;
         try { choice = JsonSerializer.Deserialize<Choice>(Protector(protection).Unprotect(token.GetString()!)); }
         catch (Exception ex) when (ex is CryptographicException or JsonException)
@@ -241,6 +250,19 @@ internal static class TitleReleases
                 (scope.Film ? !selected.CoversFilm : episodes.IsEmpty ||
                     !episodes.All(id => selected.CoveredEpisodeIds.Contains(id))))
                 return Results.Conflict(new { ok = false, message = "That source doesn't match this title. Search again and choose another." });
+            if (replaceMediaFileId is not null)
+            {
+                if (!scope.Film && (choice.Season is null || choice.Episode is null || episodes.Length != 1) ||
+                    scope.Film && (choice.Season is not null || choice.Episode is not null) ||
+                    !string.Equals(selected.Release.Id, choice.Hash, StringComparison.OrdinalIgnoreCase))
+                    return Results.Conflict(new { ok = false, message = "Choose a source for this exact film or episode." });
+                var replaced = await targets.FindAnotherForLibraryFileAsync(replaceMediaFileId,
+                    AccessIdentity.UserId(http), work.Work.Id, scope.Film ? null : episodes[0], choice.Hash, ct);
+                return Results.Json(new { ok = replaced.TargetId is not null,
+                    message = replaced.Error ?? (replaced.TargetId is null ? "The completed file is unavailable." : "Replacement queued. Your existing file is kept."),
+                    targetId = replaced.TargetId, infoHash = choice.Hash, queued = replaced.TargetId is not null },
+                    statusCode: replaced.TargetId is not null ? 200 : 409);
+            }
             if (replaceTransferId is not null)
             {
                 if (!ReleaseReplacementEndpoints.TryParseTransferId(replaceTransferId, out var currentHash))

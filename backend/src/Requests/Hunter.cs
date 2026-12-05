@@ -160,8 +160,9 @@ public sealed class Hunter(AutomationRepository repository, IMetadata metadata, 
                             existingCount++;
                             continue;
                         }
-                        var accepted = await targets.AcceptAutomationAsync(
-                            new(work.Work.Id), IntentOrigin.Follow, null, null, null, ct);
+                        var accepted = await targets.AcceptFollowAsync(
+                            new(work.Work.Id), FollowAdmissionExpectation.From(follow), ct);
+                        if (!accepted.Accepted) continue;
                         ownedCount += accepted.Owned;
                         existingCount += accepted.Queued == 0 && accepted.Owned == 0 ? 1 : 0;
                         if (accepted.Queued > 0)
@@ -219,9 +220,10 @@ public sealed class Hunter(AutomationRepository repository, IMetadata metadata, 
                             }
                             if (await ReadEnabledFollowAsync(follow.Id, ct) is null) break;
 
-                            var accepted = await targets.AcceptAutomationAsync(
+                            var accepted = await targets.AcceptFollowAsync(
                                 new(work.Work.Id, season.Number, episode.Number, null),
-                                IntentOrigin.Follow, null, null, null, ct);
+                                FollowAdmissionExpectation.From(follow), ct);
+                            if (!accepted.Accepted) break;
                             ownedCount += accepted.Owned;
                             existingCount += accepted.Queued == 0 && accepted.Owned == 0 ? 1 : 0;
                             if (accepted.Queued <= 0) continue;

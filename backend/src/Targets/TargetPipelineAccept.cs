@@ -19,9 +19,17 @@ public sealed partial class TargetPipeline
     public Task<TargetActionReply> AcceptAutomationAsync(AcquireInput input, IntentOrigin origin,
         string? ruleId, int? minSeeders, long? maxBytes, CancellationToken ct)
     {
-        if (origin is not (IntentOrigin.Follow or IntentOrigin.Rule or IntentOrigin.Hunter))
+        if (origin is not (IntentOrigin.Rule or IntentOrigin.Hunter))
             throw new ArgumentException("Choose a supported automatic origin.");
         return AcceptAsync(input, "local", origin, ruleId, minSeeders, maxBytes, ct);
+    }
+
+    public async Task<TargetActionReply> AcceptFollowAsync(AcquireInput input,
+        FollowAdmissionExpectation follow, CancellationToken ct)
+    {
+        try { return await AcceptAsync(input, "local", IntentOrigin.Follow, null, null, null, ct,
+            followAdmission: follow); }
+        catch (FollowAdmissionChangedException ex) { return new(false, 0, 0, [], ex.Message); }
     }
 
     public Task<TargetActionReply> AcceptRequestAsync(AcquireInput input, string actor, CancellationToken ct) =>
@@ -42,9 +50,18 @@ public sealed partial class TargetPipeline
     private async Task<TargetActionReply> AcceptAsync(AcquireInput input, string actor, IntentOrigin origin,
         string? ruleId, int? minSeeders, long? maxBytes, CancellationToken ct, bool lockHeld = false,
         MetadataResult? resolved = null, ImmutableArray<string>? pickedEpisodeIds = null,
-        bool? pickedFilm = null, string? pickedHash = null)
+        bool? pickedFilm = null, string? pickedHash = null,
+        bool destinationReservationOwned = false,
+        FollowAdmissionExpectation? followAdmission = null)
     {
+        if (origin == IntentOrigin.Follow && followAdmission is null)
+            throw new ArgumentException("Follow downloads require their automation revision.");
         ValidateAcceptInput(input, minSeeders, maxBytes);
+        if (input.DestinationDirectory is not null && (origin != IntentOrigin.Owner || lockHeld && !destinationReservationOwned))
+            throw new ArgumentException("Manual destinations must be accepted as a separate owner action before entering the mutation gate.");
+        await using var destinationScope = scopes.CreateAsyncScope();
+        using var destinationReservation = input.DestinationDirectory is null || destinationReservationOwned ? null :
+            await destinationScope.ServiceProvider.GetRequiredService<CapacityReservationGate>().EnterAsync(ct);
         if (!lockHeld) await stateGate.WaitAsync(ct);
         try
         {
@@ -55,6 +72,18 @@ public sealed partial class TargetPipeline
                 .GetWorkAsync(input.WorkKey, refreshScope, ct);
             var work = resolved.Work?.Work
                 ?? throw new ArgumentException("Open the title before downloading it.");
+            if (followAdmission is not null && followAdmission.WorkId != work.Id)
+                throw new FollowAdmissionChangedException();
+            ManualDownloadDestination? destination = null;
+            if (input.DestinationDirectory is not null)
+            {
+                var kind = work.Anime == true
+                    ? work.Kind == WorkKind.Film ? LibraryKind.AnimeMovies : LibraryKind.Anime
+                    : work.Kind == WorkKind.Film ? LibraryKind.Movies : LibraryKind.TV;
+                destination = await ManualDownloadDestination.PrepareAsync(
+                    serviceScope.ServiceProvider.GetRequiredService<ILibraryRepository>(), work.Id, kind,
+                    input.DestinationDirectory, input.NewLocationMaxBytes, input.DestinationRootId, ct);
+            }
             var preference = (await store.ListAsync<WorkPreferenceRow>(row => row.WorkId == work.Id, ct)).FirstOrDefault();
             var audioLanguage = await GlobalAudioLanguageAsync(store, ct);
             input = input with { Quality = input.Quality ?? preference?.ResolutionFloor ?? preference?.PreferredResolution };
@@ -96,7 +125,7 @@ public sealed partial class TargetPipeline
             {
                 if (origin is IntentOrigin.Follow or IntentOrigin.Rule or IntentOrigin.Hunter)
                     throw new ArgumentException("Automatic downloads need confirmed episodes. Try again after metadata refresh.");
-                return await QueueUnmappedScopeAsync(store, work, input, actor, audioLanguage, now, ct);
+                return await QueueUnmappedScopeAsync(store, work, input, actor, audioLanguage, now, ct, destination);
             }
             var scope = new TargetScope(work.Id, [.. selected.Select(e => e.Id)], film);
             var library = serviceScope.ServiceProvider.GetRequiredService<ILibraryPlacement>();
@@ -112,10 +141,32 @@ public sealed partial class TargetPipeline
             }
             var items = film ? new string?[] { null } : selected.Select(e => (string?)e.Id).ToArray();
             var existing = await store.ListAsync<TargetRow>(row => row.WorkId == work.Id, ct);
+            if (destination is not null && existing.Any(row => items.Contains(row.EpisodeId) &&
+                    row.State is not (TargetState.Done or TargetState.Removed) &&
+                    (row.DestinationRootId != destination.Root.Id ||
+                     !ManualDownloadDestination.SameDirectory(row.DestinationDirectory, destination.Directory))))
+                throw new InvalidOperationException("This item already has an accepted download in a different folder. Keep that folder or cancel that download first.");
             var batch = Guid.NewGuid().ToString("N");
             var result = BuildTargetWrites(items, owned, existing, work, selected, actor, origin,
                 ruleId, maxBytes, input.Quality, minSeeders, batch, now, pickedHash, jellyfinOwnedEpisodes);
-            if (result.Writes.Length > 0) await CommitAsync(store, result.Writes, [], ct);
+            var writes = result.Writes.Select(write =>
+            {
+                if (write.Row is not TargetRow target) return write;
+                if (destination is not null)
+                    target = target with { DestinationRootId = destination.Root.Id, DestinationDirectory = destination.Directory };
+                else if (!existing.Any(old => old.Id == target.Id && old.State is not (TargetState.Done or TargetState.Removed)))
+                    target = target with { DestinationRootId = null, DestinationDirectory = null };
+                return write with { Row = target };
+            }).ToImmutableArray();
+            if (writes.Length > 0)
+            {
+                if (followAdmission is not null)
+                {
+                    if (!await store.SaveFollowAdmissionAsync(followAdmission, writes, ct))
+                        throw new InvalidOperationException("The target changed concurrently.");
+                }
+                else await CommitDestinationAsync(store, writes, destination, ct);
+            }
             foreach (var id in result.SearchingIds)
                 if (cancellations.TryGetValue(id, out var cancellation)) cancellation.Cancel();
             return AcceptReply(result.Queued, result.Owned, result.Ids);
@@ -216,6 +267,10 @@ public sealed partial class TargetPipeline
     {
         if (input.Quality is < 1 or > 4320 || minSeeders is < 0 || maxBytes is <= 0)
             throw new ArgumentException("Choose a valid quality, seed count and size.");
+        if (input.DestinationDirectory is null && (input.NewLocationMaxBytes is not null || input.DestinationRootId is not null) ||
+            input.NewLocationMaxBytes is <= 0)
+            throw new ArgumentException("Choose a destination folder and a positive new-location space limit.");
+        if (input.DestinationDirectory is not null) ManualDownloadDestination.Normalize(input.DestinationDirectory);
     }
 
     private static bool IsAutomatic(IntentOrigin origin) =>
@@ -229,19 +284,25 @@ public sealed partial class TargetPipeline
     }
 
     private async Task<TargetActionReply> QueueUnmappedScopeAsync(TargetStore store, WorkRow work,
-        AcquireInput input, string actor, string audioLanguage, DateTimeOffset now, CancellationToken ct)
+        AcquireInput input, string actor, string audioLanguage, DateTimeOffset now, CancellationToken ct,
+        ManualDownloadDestination? destination = null)
     {
         var id = $"scope:{work.Id}:{input.Season}:{input.Episode}";
         var prior = (await store.ListAsync<ScopeIntentRow>(row => row.Id == id, ct)).SingleOrDefault();
+        if (destination is not null && prior?.State == ScopeIntentState.Pending &&
+            (prior.Policy.RootOverrideId != destination.Root.Id ||
+             !ManualDownloadDestination.SameDirectory(prior.Policy.DestinationDirectory, destination.Directory)))
+            throw new InvalidOperationException("This scope is already queued in a different folder. Cancel it before choosing another destination.");
         if (prior is null || prior.State == ScopeIntentState.Cancelled)
         {
             var intent = new ScopeIntentRow { Id = id, ActorUserId = actor, WorkId = work.Id,
                 Episode = input.Episode, Scope = input.Episode is null ? RequestScope.Seasons : RequestScope.Episodes,
                 ScopeData = new([input.Season ?? 1], false),
-                Policy = new(input.Quality, input.Quality ?? 1080, audioLanguage, null, null),
+                Policy = new(input.Quality, input.Quality ?? 1080, audioLanguage, null,
+                    destination?.Root.Id, destination?.Directory),
                 Now = false, BatchId = id, State = ScopeIntentState.Pending, NextTryAt = now,
                 CreatedAt = prior?.CreatedAt ?? now, UpdatedAt = now, Version = (prior?.Version ?? 0) + 1 };
-            await CommitAsync(store, [new(intent, prior?.Version, null)], [], ct);
+            await CommitDestinationAsync(store, [new(intent, prior?.Version, null)], destination, ct);
         }
         var added = prior is null || prior.State == ScopeIntentState.Cancelled;
         return new(true, added ? 1 : 0, 0, [], added ? "Season queued." : "Already queued");

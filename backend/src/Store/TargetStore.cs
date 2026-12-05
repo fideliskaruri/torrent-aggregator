@@ -27,9 +27,19 @@ public sealed class TargetStore
         return result;
     }
 
-    public async Task<bool> SaveAsync(IEnumerable<RowWrite> writes, IEnumerable<RowDelete> deletes, CancellationToken ct)
+    public Task<bool> SaveAsync(IEnumerable<RowWrite> writes, IEnumerable<RowDelete> deletes, CancellationToken ct) =>
+        SaveCoreAsync(writes, deletes, null, ct);
+
+    public Task<bool> SaveFollowAdmissionAsync(FollowAdmissionExpectation follow,
+        IEnumerable<RowWrite> writes, CancellationToken ct) => SaveCoreAsync(writes, [], follow, ct);
+
+    private async Task<bool> SaveCoreAsync(IEnumerable<RowWrite> writes, IEnumerable<RowDelete> deletes,
+        FollowAdmissionExpectation? follow, CancellationToken ct)
     {
         var writeRows = writes.ToArray();
+        if (follow is not null && writeRows.Any(write => write.Row is not TargetRow target ||
+            target.WorkId != follow.WorkId || target.Origin != IntentOrigin.Follow))
+            throw new ArgumentException("Follow admission may only accept targets for its own title.");
         var deleteRows = deletes.ToArray();
         var identities = writeRows.Select(w => (w.Row.GetType(), w.Row.Id))
             .Concat(deleteRows.Select(d => (EntityType(d.Table), d.Id))).ToArray();
@@ -40,6 +50,19 @@ public sealed class TargetStore
         try
         {
             transaction = await db.Database.BeginTransactionAsync(ct);
+            if (follow is not null)
+            {
+                // An actual SQL write orders this predicate against Stop and every other SQLite writer.
+                // Keep it in the target transaction; an earlier enabled read cannot protect admission.
+                var created = follow.CreatedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+                var updated = follow.UpdatedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+                var matched = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE Follow SET version=version
+                    WHERE id={follow.Id} AND workId={follow.WorkId} AND createdAt={created}
+                      AND updatedAt={updated} AND version={follow.Version} AND enabled=1
+                    """, ct);
+                if (matched != 1) throw new FollowAdmissionChangedException();
+            }
             foreach (var write in writeRows)
                 if (!await StageAsync(write.Row, write.ExpectedVersion, write.ExpectedRow, ct)) return false;
             foreach (var delete in deleteRows)

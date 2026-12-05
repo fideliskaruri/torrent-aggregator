@@ -34,6 +34,13 @@ public static class StorageIdentity
         catch (DirectoryNotFoundException) { return (false, false); }
     }
 
+    public static string? ReadMarker(string rootPath)
+    {
+        try { return File.ReadAllText(MarkerPath(rootPath)); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
     public static bool MarkerMatches(string rootPath, string rootId, string volumeSerial)
     {
         try { return File.ReadAllText(MarkerPath(rootPath)) == MarkerContents(rootId, volumeSerial); }

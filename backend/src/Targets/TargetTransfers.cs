@@ -124,8 +124,17 @@ internal sealed partial class TargetTransfers(IServiceScopeFactory scopes, IEngi
                     owned, oldDownload, change, stateGate, ct);
                 return;
             }
+            var destinationRoot = targets[0].DestinationRootId;
+            var destinationDirectory = targets[0].DestinationDirectory;
+            if (targets.Any(target => target.DestinationRootId != destinationRoot ||
+                    !ManualDownloadDestination.SameDirectory(target.DestinationDirectory, destinationDirectory)))
+            {
+                foreach (var target in targets) await change(target.Id, TargetState.Waiting,
+                    WaitReason.PlacementBlocked, "These items have different accepted destination folders.");
+                return;
+            }
             var placement = await library.PlaceAsync(new(work, targets, assignment, metadata,
-                await library.RootsAsync(ct), owned, null, null, null), ct);
+                await library.RootsAsync(ct), owned, destinationRoot, destinationDirectory, null), ct);
             if (placement.Failure is { } failure)
             {
                 foreach (var target in targets) await change(target.Id, TargetState.Waiting,
@@ -133,7 +142,7 @@ internal sealed partial class TargetTransfers(IServiceScopeFactory scopes, IEngi
                 return;
             }
             var root = (await library.RootsAsync(ct)).Single(r => r.Id == placement.RootId);
-            var itemFolder = LibraryPaths.Within(root.Path, placement.Folders.First().RelativeItemFolder!);
+            var itemFolder = placement.ItemDirectory ?? throw new IOException("The accepted download folder is unavailable.");
             var id = Prefix + assignment.Hash;
             var files = TorrentFlow.Library.DownloadFiling.BindUnwanted(id, assignment.Hash, itemFolder, metadata, placement.Files);
             var token = Guid.NewGuid().ToString("N");

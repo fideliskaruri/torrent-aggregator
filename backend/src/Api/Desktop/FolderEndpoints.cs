@@ -16,7 +16,30 @@ public static class FolderEndpoints
 
     public static void MapLocalFiles(this WebApplication app)
     {
+        app.MapPost("/api/library/files/{mediaFileId}/open", async (string mediaFileId, HttpContext http, ILocalFiles files) =>
+        {
+            if (AccessIdentity.InContainer) return Results.Json(new { ok = false, reason = "container",
+                message = "Open the mapped media folder on your computer instead.", openFolderDisabled = true }, statusCode: 409);
+            var body = await ReadAsync(http);
+            if (body is null) return InvalidJson();
+            var mode = "open";
+            if (body.Value.TryGetProperty("mode", out var value) && value.ValueKind != JsonValueKind.Null)
+            {
+                mode = value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim().ToLowerInvariant() : "";
+                if (mode is not ("open" or "reveal"))
+                    return Results.BadRequest(new { ok = false, reason = "invalid-mode", field = "mode",
+                        message = "Choose open or show in folder." });
+            }
+            return Reply(await files.OpenMediaAsync(mediaFileId, mode, http.RequestAborted));
+        });
         app.MapGet("/api/settings/browse-folders", (string? path, ILocalFiles files) => Reply(files.Browse(path)));
+        app.MapPost("/api/settings/create-folder", async (HttpContext http, ILocalFiles files) =>
+        {
+            if (AccessIdentity.Actor(http).Role != UserRole.Owner) return Results.StatusCode(403);
+            var body = await ReadAsync(http);
+            if (body is null) return InvalidJson();
+            return Reply(files.CreateFolder(Str(body.Value, "parentPath"), Str(body.Value, "name")));
+        });
         app.MapPost("/api/settings/open-folder", async (HttpContext http, ILocalFiles files) =>
         {
             if (AccessIdentity.InContainer) return Results.Json(new {

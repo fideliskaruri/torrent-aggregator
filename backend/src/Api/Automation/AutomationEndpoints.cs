@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using TorrentFlow.Api.Access;
+using TorrentFlow.Api.Catalog;
 using TorrentFlow.Domain;
 using TorrentFlow.Requests;
 using TorrentFlow.Targets;
@@ -30,7 +32,7 @@ internal static class AutomationEndpoints
                 summary = pass.Items, pass.Owned, pass.Existing });
         });
         app.MapGet("/api/follows", async (AutomationRepository db, CancellationToken ct) =>
-            Results.Ok(new { follows = await db.ReadAsync<FollowRow>(ct) }));
+            Results.Ok(new { follows = (await db.ReadAsync<FollowRow>(ct)).Select(ProjectFollow) }));
         app.MapPost("/api/automation/run", async (Hunter hunter, AutomationRepository db, CancellationToken ct) =>
         {
             var pass = await hunter.RunAsync(ct);
@@ -128,6 +130,14 @@ internal static class AutomationEndpoints
             value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             return Results.BadRequest(new { error = "Choose whether to follow this series." });
         var old = (await db.ReadAsync<FollowRow>(ct)).FirstOrDefault(f => f.WorkId == work.Work.Id);
+        if (body.TryGetProperty("automationRevision", out var revisionValue))
+        {
+            if (revisionValue.ValueKind != JsonValueKind.String ||
+                !AutomationStopEndpoints.ValidRevision(revisionValue.GetString()))
+                return Results.BadRequest(new { error = "Send the current automationRevision." });
+            if (!AutomationStopEndpoints.Matches(work.Work.Id, old, revisionValue.GetString()))
+                return AutomationStopEndpoints.Changed();
+        }
         if (body.TryGetProperty("monitorMode", out var modeValue) &&
             modeValue.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             return Results.BadRequest(new { error = "Pick ongoing or new." });
@@ -158,8 +168,17 @@ internal static class AutomationEndpoints
         var row = old is null ? new FollowRow { Id = "follow:" + work.Work.Id, WorkId = work.Work.Id, Enabled = value.GetBoolean(), FromEpisodeId = start, NewEpisodesSince = since, LastMaterializedAt = null, CreatedAt = now, UpdatedAt = now, Version = 1 }
             : old with { Enabled = value.GetBoolean(), FromEpisodeId = start, NewEpisodesSince = since,
                 UpdatedAt = now, Version = old.Version + 1 };
-        await db.SaveAsync(row, old?.Version, ct);
-        return Results.Ok(new { follow = row });
+        try { await db.SaveAsync(row, old?.Version, ct); }
+        catch (InvalidOperationException) { return AutomationStopEndpoints.Changed(); }
+        return Results.Ok(new { follow = ProjectFollow(row) });
+    }
+
+    private static JsonObject ProjectFollow(FollowRow follow)
+    {
+        var result = JsonSerializer.SerializeToNode(follow, Json)!.AsObject();
+        result["automationRevision"] = AutomationStopEndpoints.Revision(follow.WorkId, follow);
+        result["automation"] = JsonSerializer.SerializeToNode(AutomationStopEndpoints.Project(follow.WorkId, follow), Json);
+        return result;
     }
 
     private static string? Text(JsonElement body, string key) =>

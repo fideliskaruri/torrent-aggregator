@@ -75,7 +75,14 @@ public sealed partial class TargetPipeline
         bool deleteWithoutPlaybackCheck = false, DeletionIntent intent = DeletionIntent.Strict)
     {
         await libraryDeletionGate.WaitAsync(ct);
-        try
+        try { return await DeleteLibraryCoreAsync(preview, ct, deleteWithoutPlaybackCheck, intent); }
+        finally { libraryDeletionGate.Release(); }
+    }
+
+    private async Task<LibraryDeleteResult> DeleteLibraryCoreAsync(LibraryDeletePreview preview, CancellationToken ct,
+        bool deleteWithoutPlaybackCheck = false, DeletionIntent intent = DeletionIntent.Strict,
+        Func<Task>? beforeDelete = null)
+    {
         {
             var playback = await playbackGuard.ReadAsync(ct);
             if (playback.Status == JellyfinPlaybackReadStatus.Available)
@@ -92,6 +99,7 @@ public sealed partial class TargetPipeline
                     ? "Jellyfin only shows what's playing to an admin, so we can't check. Delete anyway if nobody is watching it."
                     : "Couldn't reach Jellyfin to check nobody is watching this. Delete anyway if nobody is.",
                     "playback-unknown");
+            if (beforeDelete is not null) await beforeDelete();
             var result = await LibraryRemoval.DeleteAsync(preview,
                 (item, token) => transfers.DeleteFilesAsync(item.Download.Hash, item.FileIndices, stateGate, token,
                     null, null, intent),
@@ -108,7 +116,6 @@ public sealed partial class TargetPipeline
                 foreach (var id in preview.TargetIds) await ActionAsync(id, TargetAction.Remove, ct);
             return result;
         }
-        finally { libraryDeletionGate.Release(); }
     }
 }
 

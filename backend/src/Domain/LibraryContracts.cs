@@ -21,8 +21,15 @@ public interface ILibraryPlacement
 
 public interface ILibraryRepository
 {
+    Task<WorkPreferenceRow?> PreferenceAsync(string workId, CancellationToken cancellationToken) =>
+        Task.FromResult<WorkPreferenceRow?>(null);
+    async Task<ImmutableDictionary<string, long>> StoredBytesByRootAsync(CancellationToken cancellationToken) =>
+        (await MediaAsync(null, cancellationToken)).Where(m => m.RootId is not null && m.Status != FilePresence.Missing)
+            .GroupBy(m => m.RootId!).ToImmutableDictionary(g => g.Key, g => g.Sum(m => m.Bytes));
     Task<ImmutableArray<StorageRootRow>> RootsAsync(CancellationToken cancellationToken);
     Task<ImmutableArray<MediaFileRow>> MediaAsync(string? workId, CancellationToken cancellationToken);
+    async Task<MediaFileRow?> MediaFileAsync(string id, CancellationToken cancellationToken) =>
+        (await MediaAsync(null, cancellationToken)).FirstOrDefault(file => file.Id == id);
     Task<ImmutableArray<WorkFolderRow>> FoldersAsync(CancellationToken cancellationToken);
     Task<ImmutableArray<DownloadFileRow>> BindingsAsync(CancellationToken cancellationToken);
     Task<ImmutableArray<DownloadRow>> DownloadsAsync(CancellationToken cancellationToken);
