@@ -51,13 +51,13 @@ function MoreMenu({ label, identity, items }: { label: string; identity: string;
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="icon-lg"
           aria-label={`More actions for ${label}`}
           data-episode-more
           aria-busy={pending !== null || undefined}
           onClick={(event) => event.stopPropagation()}
-          className={cn(CARD_ACTION_PILL, "w-11")}
+          className={cn(CARD_ACTION_PILL, "w-11 md:w-9 pointer-coarse:w-11")}
         >
           {pending ? <LoaderCircle aria-hidden className="animate-spin" /> : <MoreHorizontal aria-hidden />}
         </Button>
@@ -224,36 +224,35 @@ export function EpisodeCardActions({
     <>
       {canOpen || jellyfinUrl ? (
         <span className={CARD_ACTION_SLOT}>
-          {moreMenu}
           <MediaPlayButton
             name={episode.label}
             jellyfinUrl={jellyfinUrl}
             nativeAvailable={canOpen}
             nativeBusy={opening}
-            variant="outline"
+            variant="ghost"
             size="icon-lg"
             data-episode-action
             data-action="play"
             onOpenNative={openEpisodeFile}
-            className={cn(CARD_ACTION_PILL, "w-auto px-3 text-[13px]")}
+            className={cn(CARD_ACTION_PILL, "w-auto px-2.5 text-[13px] text-foreground")}
           />
+          {moreMenu}
         </span>
       ) : ownedText && episode.owned ? (
         <span className={CARD_ACTION_SLOT}>
-          {moreMenu}
           <OwnedQuality
             variant="row"
             owned={episode.owned}
             showRecovery={canDownload}
             pillClassName={CARD_ACTION_PILL}
           />
+          {moreMenu}
         </span>
       ) : canDownload && canPickRelease ? (
         <span className={CARD_ACTION_SLOT}>
-          {moreMenu}
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="icon-lg"
             data-episode-action
             data-action="pick-release"
@@ -263,18 +262,18 @@ export function EpisodeCardActions({
               event.stopPropagation();
               onPickRelease?.(episode.season, episode.episode);
             }}
-            className={cn(CARD_ACTION_PILL, "w-auto px-3 text-[13px]")}
+            className={cn(CARD_ACTION_PILL, "w-auto border border-border px-2.5 text-[12px] text-foreground")}
           >
             <Search aria-hidden />
-            Pick a release
+            Pick
           </Button>
+          {moreMenu}
         </span>
       ) : canDownload ? (
         <span className={CARD_ACTION_SLOT}>
-          {moreMenu}
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="icon-lg"
             data-episode-action
             data-action="download"
@@ -289,19 +288,18 @@ export function EpisodeCardActions({
             className={cn(
               CARD_ACTION_PILL,
               transfer?.status === "downloading"
-                ? "w-auto px-2.5 text-info"
-                : "w-11",
+                ? "w-auto px-2 text-info"
+                : "w-11 md:w-9 pointer-coarse:w-11 text-foreground",
             )}
           >
             <DownloadGlyph presentation={presentation} />
           </Button>
+          {moreMenu}
         </span>
       ) : available ? (
-        <AvailabilityChip
-          state="ready"
-          data-episode-available
-          className="absolute bottom-2 right-2 z-10 hidden sm:bottom-auto sm:top-2 sm:inline-flex"
-        />
+        <span className={CARD_ACTION_SLOT}>
+          <AvailabilityChip state="ready" data-episode-available />
+        </span>
       ) : null}
       {audioActions.dialog}
     </>

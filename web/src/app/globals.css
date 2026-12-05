@@ -20,24 +20,23 @@
 */
 
 :root {
-  /* Canvas and surfaces */
+  /* Canvas and surfaces — aligned with craft/ui.css */
   --bg: #0c0c0e;
   --bg-elevated: #141416;
   --bg-muted: #1a1a1e;
   --bg-hover: #222228;
-  --border: #2a2a30;
+  --border: #2c2c33;
   --border-strong: #3a3a44;
+  --hairline: rgba(255, 255, 255, 0.075);
   --text: #ececef;
-  --text-secondary: #a1a1aa;
-  /* 4.66:1 on --bg-elevated. The old #71717a measured 3.59:1 and failed WCAG AA
-     on every form label, hint and metadata line in the app. */
-  --text-tertiary: #85858e;
+  --text-secondary: #aaaab4;
+  --text-tertiary: #92929c;
   /* Amber brand */
   --brand: #e8a54b;
   --accent-hover: #f0b45c;
   --accent-dim: rgba(232, 165, 75, 0.14);
   --accent-text: #f0c078;
-  --accent-border: rgba(232, 165, 75, 0.25);
+  --accent-border: rgba(232, 165, 75, 0.28);
   --accent-ring: rgba(232, 165, 75, 0.35);
   --success: #3ecf8e;
   --danger: #f07178;
@@ -51,7 +50,7 @@
   --popover: var(--bg-elevated);
   --popover-foreground: var(--text);
   --primary: var(--brand);
-  --primary-foreground: #1a1208;
+  --primary-foreground: #17120b;
   --secondary: var(--bg-muted);
   --secondary-foreground: var(--text);
   --muted: var(--bg-muted);

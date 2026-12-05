@@ -43,7 +43,8 @@ export function MaxActiveDownloadsControl({
         onChange(next);
       }}
       min={MIN_ACTIVE_DOWNLOADS} max={MAX_ACTIVE_DOWNLOADS} invalid={invalid}
-      describedBy={describedBy} inputClassName={variant === "inline" ? "w-11" : "w-14"}
+      describedBy={describedBy} inputClassName={variant === "inline" ? "w-11" : "w-16"}
+      className={variant === "inline" ? "align-middle" : undefined}
       inputAttrs={{ "data-max-active-downloads": "", "data-max-active-value": "" }}
       decrementAttrs={{ "data-max-active-dec": "", "aria-label": "One fewer download at once" }}
       incrementAttrs={{ "data-max-active-inc": "", "aria-label": "One more download at once" }} />

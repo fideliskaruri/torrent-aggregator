@@ -130,15 +130,15 @@ function WantedEpisodeRowCard({ item, wanted }: { item: WantedEpisodeRow; wanted
   const label = item.season == null ? item.group.title
     : item.episode != null ? `E${formatEpisodeNumber(item.episode)}` : wantedRowLabel(item.row);
   return (
-    <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-muted/40 p-3"
+    <div className="flex min-w-0 items-center justify-between gap-3 border-b border-white/[0.07] px-1.5 py-3 transition-colors hover:bg-white/[0.025]"
       data-wanted-episode-row={item.key}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 text-[13px] font-semibold tabular-nums text-foreground">
+        <span className="min-w-0 font-mono text-[13px] font-medium tabular-nums text-foreground">
           {label}
         </span>
         <SearchingBadge groups={[item.group]} label="Looking" />
       </div>
-      <div className="flex justify-end">
+      <div className="shrink-0">
         <WantedMenuActions groups={[item.group]} onChanged={wanted.reload} setRows={wanted.setRows}
           label={`More actions for ${label}`} triggerProps={{ "data-wanted-episode-actions": "" }} />
       </div>
@@ -175,7 +175,7 @@ export function DownloadGroupExpanded({
     <div
       id={id}
       data-group-expanded={group.key}
-      className="space-y-4 border-t border-border/60 bg-muted/20 px-3 py-3 sm:pl-11 sm:pr-4"
+      className="space-y-4 border-t border-white/[0.07] bg-white/[0.015] px-3 py-3 sm:pl-11 sm:pr-4"
     >
       {titleHref ? (
         <div className="flex items-center justify-between gap-2">
@@ -189,7 +189,7 @@ export function DownloadGroupExpanded({
       ) : null}
 
       {showLevelWanted.length > 0 ? (
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 md:gap-x-7">
           {showLevelWanted.map((item) => (
             <WantedEpisodeRowCard key={item.key} item={item} wanted={wantedState} />
           ))}
@@ -261,7 +261,7 @@ export function DownloadGroupExpanded({
                 </Button>
               ) : null}
             </div>
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 md:gap-x-7">
               {episodeItems.map((item) => item.kind === "wanted" ? (
                 <WantedEpisodeRowCard key={item.key} item={item.item} wanted={wantedState} />
               ) : (

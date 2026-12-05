@@ -84,12 +84,16 @@ export function TitleDetailSkeleton(props: TitleDetailSkeletonProps = {}) {
             <Skeleton className="h-6 w-24 rounded" />
             <Skeleton className="h-9 w-28 rounded-md" />
           </div>
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 border-t border-white/[0.07] md:grid-cols-2 md:gap-x-7">
             {[0, 1, 2, 3, 4, 5].map((i) => (
-              <Skeleton
-                key={i}
-                className="h-24 w-full rounded-lg sm:h-[220px]"
-              />
+              <div key={i} className="flex items-center gap-3 border-b border-white/[0.07] py-3.5 px-1">
+                <Skeleton className="aspect-video w-24 shrink-0 rounded-md sm:w-28" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-3/4 rounded" />
+                  <Skeleton className="h-3 w-1/2 rounded" />
+                </div>
+                <Skeleton className="size-9 shrink-0 rounded-lg" />
+              </div>
             ))}
           </div>
         </div>

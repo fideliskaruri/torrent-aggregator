@@ -123,11 +123,17 @@ export function SearchOverlayDialog({ request, onClose }: { request: SearchOverl
                       Reload search
                     </Button>
                   } fallback={
-                    <DialogBodyLoading label="Loading search results…" className="p-0">
-                      {Array.from({ length: 4 }, (_, index) => <div key={index} className="flex gap-3">
-                        <SkeletonBlock className="h-24 w-16 shrink-0" />
-                        <div className="flex-1 space-y-3"><SkeletonBlock className="h-5 w-4/5" /><SkeletonBlock className="h-4 w-1/2" /><SkeletonBlock className="h-8 w-28" /></div>
-                      </div>)}
+                    <DialogBodyLoading label="Loading search results…" className="divide-y divide-white/[0.07] border-t border-white/[0.07] p-0">
+                      {Array.from({ length: 4 }, (_, index) => (
+                        <div key={index} className="flex min-h-[82px] items-center gap-3.5 px-2 py-2.5">
+                          <SkeletonBlock className="h-[63px] w-[42px] shrink-0 rounded-[5px]" />
+                          <div className="flex-1 space-y-2">
+                            <SkeletonBlock className="h-4 w-3/5" />
+                            <SkeletonBlock className="h-3 w-1/4" />
+                          </div>
+                          <SkeletonBlock className="size-9 shrink-0 rounded-lg" />
+                        </div>
+                      ))}
                     </DialogBodyLoading>
                   } />
                 </div>
