@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { WatchlistItem } from "@/lib/api/watchlist-types";
 import { SEARCH_HREF } from "@/lib/navigation";
-import { openSearchOverlay } from "@/components/search/search-overlay";
+import { openSearchOverlay } from "@/components/search/search-overlay-event";
 import {
   itemMatchesLibraryStatus,
   libraryStatusCounts,
@@ -31,7 +31,7 @@ import type { SavedRemovalResult, WatchlistPatch, WatchlistUpdateOptions } from 
 const KEY = (item: WatchlistItem) => item.id;
 const TYPE_OPTIONS = [
   { value: "all", label: "All" },
-  { value: "movie", label: "Films" },
+  { value: "movie", label: "Movies" },
   { value: "tv", label: "Series" },
   { value: "anime", label: "Anime" },
 ] as const;

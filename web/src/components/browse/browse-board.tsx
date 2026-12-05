@@ -46,7 +46,7 @@ export function BrowseBoard({ payload, filters }: { payload: BrowsePayload; filt
   const runAction = useCallback(
     async (item: RailItem, action: CatalogCardAction) => {
       if (action.kind !== "get") return;
-      if (statuses[item.id] === "pending" || inFlight.current.has(item.id)) return;
+      if (inFlight.current.has(item.id)) return;
       inFlight.current.add(item.id);
 
       const label = item.title;
@@ -83,7 +83,7 @@ export function BrowseBoard({ payload, filters }: { payload: BrowsePayload; filt
         inFlight.current.delete(item.id);
       }
     },
-    [statuses, ensureDownloadSetup],
+    [ensureDownloadSetup],
   );
 
   return (

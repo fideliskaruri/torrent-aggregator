@@ -1,14 +1,10 @@
-import { get, send, type ApiResponse } from "@/lib/api";
+import { send, type ApiResponse } from "@/lib/api";
 
 export const JELLYFIN_URL = "/api/settings/jellyfin";
 
 export type JellyfinConnection = "ok" | "unreachable" | "unauthorized" | "notConfigured";
-export type JellyfinPathMapping = { from: string; to: string };
-export type JellyfinUserMapping = { torrentFlowUserId: string; jellyfinUserId: string };
-export type TorrentFlowPerson = { id: string | number; name: string | null; owner: boolean };
 
 export type JellyfinStatus = {
-  people: TorrentFlowPerson[];
   serverUrl: string | null;
   userId: string | null;
   configured: boolean;
@@ -17,29 +13,11 @@ export type JellyfinStatus = {
   serverId: string | null;
   serverName: string | null;
   publicUrl: string | null;
-  pathMappings: JellyfinPathMapping[];
-  watchUserIds: string[];
-  userMappings: JellyfinUserMapping[];
-  syncLibraries: boolean;
-  suggestNextEpisodes: number;
-  subtitleLanguages: string[];
-  subtitleProviderMissing: boolean;
   connection: JellyfinConnection;
   message: string;
 };
 
-export type JellyfinUser = { id: string; name: string; isAdmin: boolean };
-export type FolderSuggestion = {
-  rootId: string | number;
-  localPath: string;
-  suggestedJellyfinPath: string | null;
-  verified: boolean;
-};
-
-export type JellyfinOptions = Partial<Pick<JellyfinStatus,
-  "publicUrl" | "pathMappings" | "watchUserIds" | "userMappings" | "syncLibraries" | "suggestNextEpisodes" | "subtitleLanguages">>;
-
-export const SUGGEST_COUNTS = [0, 1, 2, 3, 5] as const;
+export type JellyfinOptions = Partial<Pick<JellyfinStatus, "publicUrl">>;
 
 function messageOf(body: unknown, fallback: string): string {
   if (body && typeof body === "object") {
@@ -82,26 +60,13 @@ export function saveOptions(options: JellyfinOptions) {
     "Could not save this change. Try again.");
 }
 
-export function loadUsers() {
-  return expect(get<JellyfinUser[]>(`${JELLYFIN_URL}/users`, { cache: "no-store" }),
-    "Could not load Jellyfin users.");
-}
-
-export function suggestFolders() {
-  return expect(get<FolderSuggestion[]>(`${JELLYFIN_URL}/mappings/suggest`, { cache: "no-store" }),
-    "Could not look up your folders in Jellyfin.");
-}
-
-export async function verifyFolder(localPath: string, jellyfinPath: string) {
-  const response = await send<{ ok: boolean; message: string }>(`${JELLYFIN_URL}/mappings/verify`,
-    { method: "POST", body: { localPath, jellyfinPath } });
-  const body = response.data;
-  if (body && typeof body.ok === "boolean") return { ok: body.ok, message: messageOf(body, "") };
-  return { ok: false, message: messageOf(body, "Could not check this folder. Try again.") };
-}
-
-export function personName(person: TorrentFlowPerson) {
-  return person.name?.trim() || (person.owner ? "You" : "Someone");
+/** Trigger an immediate Jellyfin library refresh. */
+export async function scanLibrary(): Promise<string> {
+  const response = await send<{ ok?: boolean; message?: string }>(`${JELLYFIN_URL}/scan`, { method: "POST" });
+  if (!response.ok || response.data?.ok === false) {
+    throw new Error(messageOf(response.data, "Could not trigger a Jellyfin library scan. Try again."));
+  }
+  return messageOf(response.data, "Jellyfin library scan started.");
 }
 
 export function connectedLine(status: JellyfinStatus): string {

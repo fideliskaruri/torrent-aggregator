@@ -62,7 +62,7 @@ export const SEARCH_SCOPES = [
   {
     id: "all",
     label: "All",
-    blurb: "Search films, series and anime together, best matches first.",
+    blurb: "Search movies, series and anime together, best matches first.",
     kind: "work",
     category: null,
     downloadCategory: null,

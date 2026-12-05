@@ -40,7 +40,7 @@ export const RAIL_PREVIEWS: readonly RailPreview[] = [
   {
     id: "your-library",
     title: "Downloaded",
-    blurb: "Series and films that are downloaded and ready to open, newest first.",
+    blurb: "Series and movies that are downloaded and ready to open, newest first.",
     href: "/downloads",
     cta: "Open downloads",
   },

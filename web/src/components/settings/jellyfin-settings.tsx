@@ -15,8 +15,8 @@ export function JellyfinSettings() {
   const [status, setStatus] = useState<JellyfinStatus | null>(null);
   useEffect(() => { if (query.data) setStatus(query.data); }, [query.data]);
 
-  const summary = !status ? "Play, watch progress and library folders."
-    : status.configured ? connectedLine(status) : "Not connected. Play, watch progress and library folders.";
+  const summary = !status ? "Play and watch progress."
+    : status.configured ? connectedLine(status) : "Not connected. Play and watch progress.";
 
   return (
     <SettingsDisclosure id="jellyfin-settings" title="Jellyfin" summary={summary} open={open}

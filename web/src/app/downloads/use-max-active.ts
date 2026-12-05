@@ -63,7 +63,7 @@ export function useMaxActiveDownloads({ enabled, onSaved }: {
         toast.dismiss("max-active-save");
         setLimits(previous => result.limits ?? (previous && {
           ...previous, saved: edit.value,
-          effective: previous.source === "schedule" ? previous.effective : edit.value,
+          effective: edit.value,
         }));
         latest.current.onSaved();
       }

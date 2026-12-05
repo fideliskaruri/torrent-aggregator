@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { CircleUser, Eye, LogOut, MoreHorizontal, Search } from "lucide-react";
+import { CircleUser, LogOut, MoreHorizontal, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -18,23 +17,19 @@ import {
   MOBILE_MORE_NAV,
   MOBILE_PRIMARY_NAV,
   navActiveHref,
-  navFor,
 } from "@/lib/navigation";
-import { NavPendingBadge } from "./nav-pending-badge";
-import { setPreviewAsRequester, useCapabilities } from "@/lib/capabilities";
 import { signOut } from "@/lib/sign-out";
-import { useHeaderStatus } from "./use-header-status";
+import { useSessionInfo } from "@/lib/session";
 
 export function MobileNav() {
   const pathname = useLocation().pathname;
-  const caps = useCapabilities();
-  const { email, showAccount, requestsBadge } = useHeaderStatus(caps.canReviewRequests);
-  const PRIMARY_TABS = navFor(MOBILE_PRIMARY_NAV, caps);
-  const MORE_ITEMS = navFor(MOBILE_MORE_NAV, caps);
-  // The owner's preview switch lives in More, so More shows whenever it has either.
-  const showPreviewToggle = caps.canPreview;
+  const { via, email } = useSessionInfo();
+  // Only a Cloudflare Access session has an account to show or sign out of.
+  const showAccount = via === "tunnel" && Boolean(email);
+  const PRIMARY_TABS = MOBILE_PRIMARY_NAV;
+  const MORE_ITEMS = MOBILE_MORE_NAV;
   // Only a Cloudflare Access session can be signed out of; on this computer nobody signs in.
-  const showMore = MORE_ITEMS.length > 0 || showPreviewToggle || showAccount;
+  const showMore = MORE_ITEMS.length > 0 || showAccount;
   const [moreOpen, setMoreOpen] = useState(false);
   const moreNavRef = useRef<HTMLElement>(null);
   const activePrimaryHref = navActiveHref(PRIMARY_TABS, pathname);
@@ -47,10 +42,7 @@ export function MobileNav() {
   }, [pathname]);
 
 
-  const moreRouteActive =
-    activeMoreHref !== null ||
-    (MORE_ITEMS.some((item) => item.href === "/settings") &&
-      (pathname === "/about" || pathname.startsWith("/about/")));
+  const moreRouteActive = activeMoreHref !== null;
   const moreTabActive = moreRouteActive || moreOpen;
 
   return (
@@ -82,9 +74,8 @@ export function MobileNav() {
 
         <nav ref={moreNavRef} className="px-2 pb-1" aria-label="Secondary">
           <ul className="flex flex-col gap-0.5">
-            {MORE_ITEMS.map(({ href, label, icon: Icon, badge: badgeKind }) => {
+            {MORE_ITEMS.map(({ href, label, icon: Icon }) => {
               const active = href === activeMoreHref;
-              const itemBadge = badgeKind === "pending-requests" ? requestsBadge : null;
               return (
                 <li key={href}>
                   <Link
@@ -103,9 +94,6 @@ export function MobileNav() {
                       strokeWidth={active ? 2.25 : 1.75}
                     />
                     {label}
-                    {itemBadge ? (
-                      <NavPendingBadge count={itemBadge} data-nav-requests-pending className="ml-auto" />
-                    ) : null}
                   </Link>
                 </li>
               );
@@ -113,27 +101,6 @@ export function MobileNav() {
           </ul>
         </nav>
 
-        {showPreviewToggle ? (
-          <>
-            <Separator />
-            <div className="px-2 pt-1 pb-2">
-              <Button
-                type="button"
-                variant="ghost"
-                data-preview-toggle
-                aria-label="View as guest"
-                onClick={() => {
-                  setPreviewAsRequester(true);
-                  setMoreOpen(false);
-                }}
-                className="h-auto min-h-[44px] w-full justify-start gap-3 px-3 py-2.5 text-[13px] text-muted-foreground"
-              >
-                <Eye className="size-4 shrink-0 text-subtle-foreground" strokeWidth={1.75} aria-hidden />
-                View as guest
-              </Button>
-            </div>
-          </>
-        ) : null}
         {showAccount ? (
           <>
             <Separator />
@@ -225,16 +192,6 @@ export function MobileNav() {
                   )}
                   strokeWidth={moreTabActive ? 2.25 : 1.75}
                 />
-                {requestsBadge ? (
-                  <Badge
-                    variant="solid"
-                    data-nav-more-pending
-                    aria-label={`${requestsBadge} pending requests`}
-                    className="absolute top-0.5 translate-x-3.5 ring-2 ring-background min-w-5 rounded-full px-1.5 text-[12px] font-semibold tabular-nums"
-                  >
-                    {requestsBadge}
-                  </Badge>
-                ) : null}
                 <span className="sr-only">More</span>
               </button>
             </SheetTrigger>
@@ -245,9 +202,9 @@ export function MobileNav() {
         <Link to="/search" data-search-trigger onClick={(event) => {
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault(); openSearchOverlay();
-        }} className="flex min-h-11 items-center gap-3 rounded-xl border border-border bg-card px-4 text-sm text-muted-foreground" aria-label="Search films, series and anime">
+        }} className="flex min-h-11 items-center gap-3 rounded-xl border border-border bg-card px-4 text-sm text-muted-foreground" aria-label="Search movies, series and anime">
           <Search className="size-4 shrink-0" aria-hidden />
-          <span>Search films, series and anime</span>
+          <span>Search movies, series and anime</span>
         </Link>
       </div>}
     </Sheet>

@@ -22,7 +22,6 @@ function toForm(settings: RemoteAccessSettings): RemoteAccessForm {
     teamDomain: settings.teamDomain ?? "",
     audience: settings.audience ?? "",
     ownerEmails: settings.ownerEmails.join("\n"),
-    allowRequesters: settings.allowRequesters !== false,
   };
 }
 
@@ -109,7 +108,6 @@ function RemoteAccessForm({
   const isDirty = useMemo(() => {
     const saved = toForm(settings);
     return saved.enabled !== form.enabled ||
-      saved.allowRequesters !== form.allowRequesters ||
       saved.tunnelPort !== form.tunnelPort ||
       saved.teamDomain.trim() !== form.teamDomain.trim() ||
       saved.audience.trim() !== form.audience.trim() ||
@@ -151,7 +149,6 @@ function RemoteAccessForm({
           teamDomain: form.teamDomain.trim() || null,
           audience: form.audience.trim() || null,
           ownerEmails: splitEmails(form.ownerEmails),
-          allowRequesters: form.allowRequesters,
         },
       });
       if (!response.ok || !response.data) {

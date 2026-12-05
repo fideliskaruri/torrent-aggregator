@@ -1,34 +1,24 @@
-export {
-  AIRING_NOTE,
-  canRetryRequest,
-  formatSeasons,
-  inboxRows,
-  myRequestRows,
-  pendingBadge,
-  progressLabel,
-  requestViewFor,
-  scopeLabel,
-  statusLabel,
-  statusTone,
-} from "./requests/labels";
-export {
-  cancelRequest,
-  ownerRequestErrorMessage,
-  sendRequest,
-} from "./requests/api";
-export {
-  parseLibrary,
-  parseOwnerRequests,
-  parseRequestState,
-  parseRequests,
-  parseSeasons,
-  requestSeasonsUrl,
-} from "./requests/parse";
-export type {
-  OwnerRequest,
-  RequestProvider,
-  RequestScope,
-  RequestState,
-  RequestStatus,
-  RequesterTitle,
-} from "./requests/types";
+/** Legacy catalog response shapes still referenced by search & browse types. */
+
+export type RequestStatus =
+  | "pending"
+  | "approved"
+  | "downloading"
+  | "available"
+  | "declined"
+  | "fulfilled"
+  | "partial"
+  | "failed"
+  | "cancelled";
+
+export type RequestProvider = "tmdb" | "anilist" | "tvmaze" | "cinemeta" | "itunes";
+
+export interface RequestState {
+  inLibrary: boolean;
+  requestStatus: RequestStatus | null;
+  requestId: string | null;
+  availableSeasons?: number[];
+  requestDone?: number;
+  requestTotal?: number;
+  requestAiring?: boolean;
+}

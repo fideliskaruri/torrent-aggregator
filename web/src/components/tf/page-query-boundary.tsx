@@ -6,6 +6,8 @@ import { TfErrorState } from "@/components/tf/error-state";
 /** What the boundary reads from a query. `useApiQuery`'s result fits as is. */
 export type PageQuery<T> = Pick<ApiQueryState<T>, "data" | "loading" | "error" | "refetch"> & {
   refreshing?: boolean;
+  /** Any request in flight, including a retry after an error with nothing on screen. */
+  fetching?: boolean;
 };
 
 /**
@@ -45,18 +47,20 @@ export function PageQueryBoundary<T>({
   /** Wraps the error and empty views when they stand in for the whole page. */
   frame?: (node: ReactNode, kind: "error" | "empty") => ReactNode;
 }) {
-  const { data, loading, error, refetch, refreshing = false } = query;
+  const { data, loading, error, refetch, refreshing = false, fetching = false } = query;
   const pending = loading && data == null && !error;
   const showSkeleton = useStableLoading(pending);
 
-  if (pending) return <>{skeleton(showSkeleton)}</>;
+  // Hold a skeleton that already appeared for its minimum time so a response
+  // landing just after the show delay doesn't flash it for a frame.
+  if (pending || showSkeleton) return <>{skeleton(showSkeleton)}</>;
 
   const errorView = error ? (
     <TfErrorState
       title={data == null ? errorTitle : (refreshErrorTitle ?? errorTitle)}
       message={errorMessage ? errorMessage(error) : error}
       onRetry={refetch}
-      retrying={refreshing}
+      retrying={fetching || refreshing}
     />
   ) : null;
 

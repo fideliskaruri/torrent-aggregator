@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-export const CARD_WIDTH = "w-full sm:w-[300px] sm:shrink-0 sm:snap-start";
+export const CARD_WIDTH = "w-full";
 
 export const CARD_ACTION_PILL = cn(
   "h-11 gap-1 rounded-full border-foreground/14 dark:border-foreground/14",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AudioLines,Check,Copy,FolderOpen,LoaderCircle,MoreHorizontal,RotateCw,Search,Settings,X } from "lucide-react";
+import { AudioLines,Check,FolderOpen,LoaderCircle,MoreHorizontal,RotateCw,Search,Settings,X } from "lucide-react";
 import { useContextPanels } from "@/components/layout/context-panels";
 import { useNavigate } from "react-router";
 import { ownedAvailability } from "./owned-state";
@@ -7,7 +7,6 @@ import { PICK_RELEASE_LABEL } from "@/components/releases/release-picker-store";
 import { FIND_ANOTHER_SOURCE_LABEL } from "@/components/releases/find-another-source";
 import { completedSourceMediaFileId } from "@/components/releases/completed-source";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { AvailabilityChip } from "@/components/browse/availability-chip";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
@@ -126,7 +125,6 @@ export function EpisodeCardActions({
   transfer,
   onAction,
   available,
-  requesterLabel,
   presentation,
   audio,
   onFilesChanged,
@@ -154,12 +152,11 @@ export function EpisodeCardActions({
   transfer: EpisodeRowModel["transfer"];
   onAction: (action: TitleAction, label: string, resolution?: number) => void;
   available: boolean;
-  requesterLabel: string | null;
   presentation: TitleDownloadPresentation;
   audio: AudioCheck;
   onFilesChanged?: () => void;
 }) {
-  const audioActions = useAudioCheckActions(audio, episode.label, onFilesChanged ?? (() => undefined), "toast");
+  const audioActions = useAudioCheckActions(audio, episode.label, onFilesChanged ?? (() => undefined));
   const panels = useContextPanels();
   const navigate = useNavigate();
   const availability = episode.owned ? ownedAvailability(episode.owned) : null;
@@ -190,10 +187,9 @@ export function EpisodeCardActions({
       dataAttribute: "data-episode-audio-find",
     });
   }
-  if (onFilesChanged && audioActions.canChoose) {
+  if (onFilesChanged && audioActions.canReplace) {
     menuItems.push(
-      { label: "Keep new copy", icon: <Check />, onSelect: audioActions.askKeepNew, dataAttribute: "data-episode-audio-keep-new" },
-      { label: "Keep both copies", icon: <Copy />, onSelect: audioActions.keepBoth, wait: true, dataAttribute: "data-episode-audio-keep-both" },
+      { label: "Replace file", icon: <Check />, onSelect: audioActions.askReplace, dataAttribute: "data-episode-audio-replace" },
     );
   }
   if (offerFindSource && sourceHash) {
@@ -306,13 +302,6 @@ export function EpisodeCardActions({
           data-episode-available
           className="absolute bottom-2 right-2 z-10 hidden sm:bottom-auto sm:top-2 sm:inline-flex"
         />
-      ) : requesterLabel ? (
-        <Badge
-          data-episode-state={episode.state ?? undefined}
-          className="absolute bottom-2 right-2 z-10 hidden bg-card/82 backdrop-blur-sm sm:bottom-auto sm:top-2 sm:inline-flex"
-        >
-          {requesterLabel}
-        </Badge>
       ) : null}
       {audioActions.dialog}
     </>

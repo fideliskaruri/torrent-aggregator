@@ -65,7 +65,7 @@ function BrowseFirstRunView({
   // being sure about — and asking is what gives the page a retry at all.
   const [dismissedServerError, setDismissedServerError] = useState(false);
 
-  const { data, loading, error, refetch } = useApiQuery<BrowsePayload>(
+  const { data, loading, fetching, error, refetch } = useApiQuery<BrowsePayload>(
     browseApiUrl(query),
     { enabled: !serverError || dismissedServerError },
   );
@@ -91,6 +91,9 @@ function BrowseFirstRunView({
           loading,
           error: failure,
           refreshing: loading,
+          // A retry after a failure keeps `loading` false; `fetching` is the
+          // one flag that is true while that retry is in flight.
+          fetching,
           refetch: () => {
             // The server pass is not repeatable from here, so the retry hands
             // the question to the API route: the same builder, reachable.

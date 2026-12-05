@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { EpisodeStillImage } from "./episode-card-image";
 import { Tv,X } from "lucide-react";
 import { canFindAnotherSource } from "@/components/releases/find-another-source";
@@ -16,7 +16,7 @@ import { useFeatures } from "@/lib/features";
 import { openMediaFile } from "@/lib/open-download";
 import type { WantedAction } from "@/components/wanted/wanted-actions";
 import { formatAirDate,isUnaired,type EpisodeRowModel,} from "./merge-extras";
-import { transferStateLabel,type TitleAction,type TitleActionStatus,} from "./title-actions";
+import { type TitleAction, type TitleActionStatus } from "./title-actions";
 import { EpisodeCardActions } from "./episode-card-actions";
 import type { ManualDownloadContext } from "./manual-download-destination";
 import { CARD_WIDTH } from "./episode-card-layout";
@@ -158,12 +158,12 @@ function EpisodeCardImpl({
 
   const ownedState = episode.owned ? ownedAvailability(episode.owned) : null;
   const available = ownedState ? ownedState.state === "available" : episode.available === true;
-  const requesterLabel = ownedState?.label ?? (available ? "Ready" : transferStateLabel(episode.state));
   const mobileMeta = [
     airDate,
     watchStateLabel(episode.watchState),
-    canDownload ? (ownedState && ownedState.state !== "available" ? ownedText :
-      audioLabel ?? ownedText ?? downloadDisplayLabel) : requesterLabel,
+    ownedState && ownedState.state !== "available"
+      ? ownedText
+      : audioLabel ?? ownedText ?? downloadDisplayLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -305,7 +305,6 @@ function EpisodeCardImpl({
             transfer={transfer}
             onAction={onAction}
             available={available}
-            requesterLabel={requesterLabel}
             presentation={presentation}
             audio={audio}
             onFilesChanged={onFilesChanged}
@@ -319,4 +318,4 @@ function EpisodeCardImpl({
 
 export type EpisodeCardProps = Parameters<typeof EpisodeCardImpl>[0];
 
-export const EpisodeCard = EpisodeCardImpl;
+export const EpisodeCard = memo(EpisodeCardImpl);

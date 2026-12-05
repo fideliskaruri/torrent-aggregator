@@ -53,13 +53,6 @@ export function getRememberedDesktopLaunchUri(): string | null {
   catch { return null; }
 }
 
-export type LocalJellyfinStartStatus = { available: boolean; state: string; message: string };
-export async function localJellyfinStart(start = false, signal?: AbortSignal): Promise<LocalJellyfinStartStatus> {
-  const res = await sessionAwareFetch("/api/desktop/jellyfin/start", { method: start ? "POST" : "GET", signal });
-  if (!res.ok) throw new Error(await readError(res, "Could not start Jellyfin. Open it on this computer, then check the connection."));
-  return await res.json() as LocalJellyfinStartStatus;
-}
-
 /** A transfer in flight: the UI polls quickly until it settles. */
 export function isBusy(progress: DownloadProgress | null | undefined): boolean {
   return progress?.state === "downloading" || progress?.state === "installing";
@@ -69,11 +62,6 @@ export function isBusy(progress: DownloadProgress | null | undefined): boolean {
 export function progressPercent(progress: DownloadProgress): number | null {
   if (!progress.totalBytes || progress.totalBytes <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((progress.receivedBytes / progress.totalBytes) * 100)));
-}
-
-export function formatMegabytes(bytes: number | null | undefined): string {
-  if (!bytes || bytes <= 0) return "";
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 /** The banner shows only when an update is offered, the owner is local, and they have not dismissed this version. */

@@ -1,6 +1,5 @@
 import { useLocation } from "react-router";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { useCapabilities } from "@/lib/capabilities";
 import {
   NOTIFICATIONS_HREF,
   desktopNavRow,
@@ -11,20 +10,20 @@ import { HeaderActions } from "./header-actions";
 import { HeaderBrand } from "./header-brand";
 import { HeaderDesktopNav } from "./header-desktop-nav";
 import { HEADER_FOLD, useHeaderFold } from "./use-header-fold";
-import { useHeaderStatus } from "./use-header-status";
+import { useSessionInfo } from "@/lib/session";
 
 export function Header() {
   const pathname = useLocation().pathname;
   const pageTitle = titleForRoute(pathname);
-  const caps = useCapabilities();
   const isDesktop = useMediaQuery("(min-width: 768px)");
-  const { items: fullRow, dividerIndex } = desktopNavRow(caps);
+  const { items: fullRow, dividerIndex } = desktopNavRow();
   const dividerHref = fullRow[dividerIndex]?.href ?? null;
   const navRow = fullRow.filter((item) => item.href !== NOTIFICATIONS_HREF);
   const activeHref = navActiveHref(fullRow, pathname);
-  const { email, showAccount, requestsBadge } = useHeaderStatus(caps.canReviewRequests);
+  const { via, email } = useSessionInfo();
+  const showAccount = via === "tunnel" && Boolean(email);
   const { rowRef, navRef, fold } = useHeaderFold(
-    `${navRow.map((item) => item.href).join(",")}|${requestsBadge ?? ""}|${caps.canPreview}|${showAccount}`,
+    `${navRow.map((item) => item.href).join(",")}|${showAccount}`,
     HEADER_FOLD.overflow + navRow.length - 1,
   );
 
@@ -47,15 +46,12 @@ export function Header() {
           inlineItems={inlineItems}
           moreItems={moreItems}
           navRef={navRef}
-          requestsBadge={requestsBadge}
           tightLinks={fold >= HEADER_FOLD.tightLinks}
         />
         <HeaderActions
           email={email}
           isDesktop={isDesktop}
           showAccount={showAccount}
-          showPreview={caps.canPreview}
-          showPreviewLabel={fold < HEADER_FOLD.previewLabel}
           showSearchLabel={fold < HEADER_FOLD.searchLabel}
           pathname={pathname}
         />

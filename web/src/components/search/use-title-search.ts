@@ -24,6 +24,39 @@ interface TitleSearchResponse {
   failedProviders?: string[];
 }
 
+interface SearchCacheEntry {
+  titles: TitleResult[];
+  notice: string | null;
+  storedAt: number;
+}
+
+const SEARCH_CACHE_MAX = 40;
+const SEARCH_CACHE_TTL_MS = 5 * 60_000;
+const searchCache = new Map<string, SearchCacheEntry>();
+
+function readSearchCache(key: string): SearchCacheEntry | null {
+  const entry = searchCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.storedAt > SEARCH_CACHE_TTL_MS) {
+    searchCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order on hit.
+  searchCache.delete(key);
+  searchCache.set(key, entry);
+  return entry;
+}
+
+function writeSearchCache(key: string, titles: TitleResult[], notice: string | null) {
+  searchCache.delete(key);
+  searchCache.set(key, { titles, notice, storedAt: Date.now() });
+  while (searchCache.size > SEARCH_CACHE_MAX) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest === undefined) break;
+    searchCache.delete(oldest);
+  }
+}
+
 export function useTitleSearch(initial: { query?: string; category?: unknown } = {}) {
   const initialQuery = initial.query ?? "";
   const initialScope = parseWorkSearchScope(initial.category, DEFAULT_SCOPE_ID);
@@ -53,6 +86,18 @@ export function useTitleSearch(initial: { query?: string; category?: unknown } =
       setLoading(false);
       return;
     }
+    const cacheKey = `${scope}:${q.trim().toLowerCase()}`;
+    const cached = readSearchCache(cacheKey);
+    if (cached) {
+      ++reqIdRef.current;
+      abortRef.current?.abort();
+      setTitles(cached.titles);
+      setNotice(cached.notice);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
     const reqId = ++reqIdRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -72,13 +117,16 @@ export function useTitleSearch(initial: { query?: string; category?: unknown } =
           setLoading(false);
           return;
         }
-        setTitles(titlesFromSearchHits(body?.results ?? []));
-        setNotice(
-          partialResultsNotice({
-            partial: body?.partial,
-            failedProviders: body?.failedProviders,
-          }),
-        );
+        const nextTitles = titlesFromSearchHits(body?.results ?? []);
+        const nextNotice = partialResultsNotice({
+          partial: body?.partial,
+          failedProviders: body?.failedProviders,
+        });
+        if (!body?.partial) {
+          writeSearchCache(cacheKey, nextTitles, nextNotice);
+        }
+        setTitles(nextTitles);
+        setNotice(nextNotice);
         setLoading(false);
       })
       .catch((cause: unknown) => {

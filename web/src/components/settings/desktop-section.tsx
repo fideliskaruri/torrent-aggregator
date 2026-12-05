@@ -17,6 +17,7 @@ type DesktopStatus,
 } from "@/lib/desktop";
 import { cn } from "@/lib/utils";
 import { DesktopUpdateStatus } from "./desktop-update-status";
+import { KeyboardShortcuts } from "./keyboard-shortcuts";
 
 export function DesktopSection() {
   const [open, setOpen] = useState(
@@ -26,19 +27,20 @@ export function DesktopSection() {
     <SettingsDisclosure
       id="desktop-app"
       title="App"
-      summary="Start with Windows and automatic updates."
+      summary="Version, Start with Windows, updates and keyboard shortcuts."
       open={open}
       onToggle={() => setOpen((value) => !value)}
       className="scroll-mt-20"
     >
       <DesktopPanel />
+      <div className="mt-6 border-t border-border pt-5"><KeyboardShortcuts /></div>
     </SettingsDisclosure>
   );
 }
 
 function DesktopPanel() {
   const [busyPoll, setBusyPoll] = useState(false);
-  const { data, loading, error, refetch } = useApiQuery<DesktopStatus>(DESKTOP_URL, {
+  const { data, loading, fetching, error, refetch } = useApiQuery<DesktopStatus>(DESKTOP_URL, {
     refreshMs: busyPoll ? 1000 : 60_000,
     emptyOnUnauthorized: false,
   });
@@ -54,7 +56,7 @@ function DesktopPanel() {
 
   if (error && !status) {
     return (
-      <TfErrorState title="Could not load app settings" message={error} onRetry={refetch} />
+      <TfErrorState title="Could not load app settings" message={error} onRetry={refetch} retrying={fetching} />
     );
   }
   if (loading || !status) {

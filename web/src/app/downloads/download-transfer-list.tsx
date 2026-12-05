@@ -1,6 +1,5 @@
 import { HardDriveDownload } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DownloadRecovery } from "@/components/settings/download-recovery";
 import { TfEmptyState } from "@/components/tf/empty-state";
 import { DownloadGroupRow } from "./download-group-row";
 import { DownloadFilmRow } from "./download-film-row";
@@ -19,7 +18,6 @@ export function DownloadTransferList({ page }: { page: Model }) {
           <TfEmptyState icon={HardDriveDownload} title="No downloads yet"
             description="Find a title and choose Download to see it here."
             actionLabel="Open search" actionHref="/" />
-          <DownloadRecovery mode="empty" onImported={() => void page.load()} />
         </div>
       ) : (
         <>
@@ -41,9 +39,20 @@ export function DownloadTransferList({ page }: { page: Model }) {
             </div>
             <div className="divide-y divide-border">
               {page.sortedGroups.map((group) => group.kind === "series" ? (
-                <DownloadGroupRow key={group.key} group={group} selected={page.selected} pendingActions={page.pendingActions}
-                  onToggleGroupSelect={page.toggleGroupSelect} onOpenDetails={page.openSeriesDialog}
+                <DownloadGroupRow key={group.key} group={group}
+                  expanded={page.expandedGroups.has(group.key)}
+                  selected={page.selected} pendingActions={page.pendingActions}
+                  highlightedTransferId={page.linkedTransferId}
+                  openingHash={page.openingHash}
+                  onToggleExpand={page.toggleGroupExpanded}
+                  onToggleGroupSelect={page.toggleGroupSelect}
+                  onToggleSelect={page.toggleSelect}
+                  onAction={(act, torrent) => void page.action(act, torrent)}
                   onActionMany={(act, rows) => void page.actionMany(act, rows)}
+                  onOpenFolder={(torrent) => void page.openDownloadFolder(torrent)}
+                  onOpenFile={(torrent, mode) => void page.openFinishedFile(torrent, mode)}
+                  onCopyPath={page.copyFolderPath}
+                  onCopyMagnet={(torrent) => void page.copyMagnet(torrent)}
                   onDeleteRequest={page.openDeleteDialog}
                   wantedGroups={page.wantedByWorkKey.get(group.key) ?? []} wantedState={page.wanted} />
               ) : (

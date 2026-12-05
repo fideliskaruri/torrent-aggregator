@@ -12,7 +12,7 @@ export default function LibrarySettingsPage() {
       <Button asChild variant="ghost" size="sm" className="-ml-2">
         <Link to="/settings"><ChevronLeft aria-hidden />Settings</Link>
       </Button>
-      <TfPageHeader title="Import a folder" description="Scan a folder of films or episodes you already have. You review every match before anything changes." />
+      <TfPageHeader title="Import a folder" description="Scan a folder of movies or episodes you already have. You review every match before anything changes." />
       <section id="import" aria-label="Import a folder" className="surface space-y-4 rounded-xl p-4 sm:p-5">
         <FolderImport />
       </section>

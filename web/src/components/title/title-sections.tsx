@@ -7,10 +7,19 @@ import { wantedRemoveDescription } from "@/components/wanted/wanted-actions";
 import type { TitleContentViewModel } from "./use-title-content-view-model";
 
 export function TitleSections({ model }: { model: TitleContentViewModel }) {
-  const { nothingBelowHero, payload, seasons, activeSeason, rows, allRows, truncated, episodeListState, refreshing, season, statusFor, activeSeasonGrabStatus, gated, onSeasonChange, requestSeasonGrab, handleEpisodeListAction, caps, handleFindEpisodeSource, handlePickEpisodeRelease, handleWantedAction, removingEpisode, setRemovingEpisode, episodeName, workKey, removingBusy, confirmRemoveEpisode, similar, similarLoading, hint } = model;
+  const { payload, seasons, activeSeason, rows, allRows, truncated, episodeListState, refreshing, season, statusFor, activeSeasonGrabStatus, gated, onSeasonChange, requestSeasonGrab, handleEpisodeListAction, caps, handleFindEpisodeSource, handlePickEpisodeRelease, handleWantedAction, removingEpisode, setRemovingEpisode, episodeName, workKey, removingBusy, confirmRemoveEpisode, similar, similarLoading, hint } = model;
+  const hasBelowHero =
+    payload.isSeries ||
+    caps.canManage ||
+    hint != null ||
+    similar.length > 0 ||
+    similarLoading ||
+    Boolean(model.similarError) ||
+    model.similarStale === true ||
+    (model.similarSupported === true && model.similarComplete === false);
   return (
     <>
-      {nothingBelowHero ? null : (
+      {!hasBelowHero ? null : (
       <div className="container-app space-y-7 py-6 md:space-y-10 md:py-8">
         {payload.isSeries ? (
           <EpisodeList

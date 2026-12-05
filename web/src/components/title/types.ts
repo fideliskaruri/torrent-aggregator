@@ -278,6 +278,14 @@ export interface TitleExtrasPayload {
   certification: string | null;
 
   originalLanguage: string | null;
+  /** Show airing status from TMDB/TVmaze (e.g. "Ended", "Returning Series"), null for films. */
+  status?: string | null;
+  /** Film or work runtime in minutes, when known. */
+  runtimeMin?: number | null;
+  /** Director names, when known. */
+  directors?: string[];
+  /** Top cast names, when known. */
+  cast?: string[];
   /** False when there was no usable provider match — drives nothing but copy. */
   resolved: boolean;
   generatedAt: string;

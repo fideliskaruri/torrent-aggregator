@@ -1,6 +1,7 @@
 import { Download, FolderOpen, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Progress } from "@/components/ui/progress";
 import { episodeWindow } from "./episode-window";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useManualDownloadDestination, type ManualDownloadContext } from "./manual-download-destination";
@@ -12,6 +13,7 @@ import { type EpisodeRowModel } from "./merge-extras";
 import { episodeListView,episodeSeasonCountLabel,type EpisodeListLoadState } from "./episode-list-state";
 import { type TitleAction,type TitleActionStatus } from "./title-actions";
 import { canOfferSeasonGrab,type SeasonGrabStatus,} from "./season-grab-state";
+import { isTitleOnDisk } from "./title-download-state";
 import type { TitleSeason } from "./types";
 
 import { ButtonBody } from "./button-body";
@@ -73,9 +75,25 @@ export function EpisodeList({
   const showSeasonGrab = !gated && canOfferSeasonGrab(season);
   const seasonDownloadCanRun =
     showSeasonGrab && seasonGrabStatus.status !== "pending" && seasonGrabStatus.status !== "done";
+  const totalEpisodes = Math.max(episodeTotal ?? 0, episodes.length);
+  const ownedCount = episodes.filter((ep) =>
+    isTitleOnDisk({
+      available: ep.available,
+      owned: ep.owned,
+      transfer: ep.transfer,
+    }),
+  ).length;
+  const seasonMeta = season != null ? seasons.find((s) => s.season === season) : null;
+  const effectiveOwned = Math.max(ownedCount, seasonMeta?.downloadedEpisodes ?? 0);
+  const ownedPct =
+    totalEpisodes > 0
+      ? Math.min(100, Math.round((effectiveOwned / totalEpisodes) * 100))
+      : 0;
   const seasonCountLabel =
     season != null
-      ? episodeSeasonCountLabel(Math.max(episodeTotal ?? 0, episodes.length), loadState, season)
+      ? totalEpisodes > 0 && loadState.status === "ready"
+        ? `${effectiveOwned} / ${totalEpisodes} owned`
+        : episodeSeasonCountLabel(totalEpisodes, loadState, season)
       : null;
 
 
@@ -128,12 +146,22 @@ export function EpisodeList({
             </Select> : null}
 
             {seasonCountLabel ? (
-              <p
-                data-season-count
-                className="text-[12px] tabular-nums text-subtle-foreground"
-              >
-                {seasonCountLabel}
-              </p>
+              <div className="flex items-center gap-2">
+                <p
+                  data-season-count
+                  className="text-[12px] tabular-nums text-subtle-foreground"
+                >
+                  {seasonCountLabel}
+                </p>
+                {totalEpisodes > 0 && loadState.status === "ready" && effectiveOwned > 0 ? (
+                  <Progress
+                    value={ownedPct}
+                    aria-label={`Season ${season ?? ""} progress: ${effectiveOwned} of ${totalEpisodes} owned`}
+                    className="h-1.5 w-16 bg-muted"
+                    indicatorClassName="bg-brand"
+                  />
+                ) : null}
+              </div>
             ) : null}
 
           </div>

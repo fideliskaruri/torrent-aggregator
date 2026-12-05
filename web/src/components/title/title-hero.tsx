@@ -3,10 +3,11 @@ import { PosterImage } from "@/components/browse/poster-image";
 import { posterTint } from "@/components/browse/poster";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatRuntimeMinutes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ReleaseGateChip } from "@/components/browse/release-gate-chip";
 import { nextUpHref, WatchStateChip } from "./watch-state";
-import { RatingMetaLine } from "./title-hero-meta";
+import { AiringStatusBadge, RatingMetaLine } from "./title-hero-meta";
 
 
 import { TitleHeroActions } from "./title-hero-actions";
@@ -14,16 +15,13 @@ import { TitleHeroDetails } from "./title-hero-details";
 import type { TitleContentViewModel } from "./use-title-content-view-model";
 
 export function TitleHero({ model }: { model: TitleContentViewModel }) {
-  const { payload, title, nothingBelowHero, backdrop, gated, titlePending, releaseGate, metaScore, metaYear, extras, seasonCount } = model;
+  const { payload, title, backdrop, gated, titlePending, releaseGate, metaScore, metaYear, extras, seasonCount, hasUpcomingEpisode } = model;
+  const runtimeLabel = !payload.isSeries ? formatRuntimeMinutes(extras?.runtimeMin ?? null) : null;
   return (
     <>
       <header
         data-title-hero
-        data-hero-fills={nothingBelowHero || undefined}
-        className={cn(
-          "relative isolate flex flex-col overflow-hidden bg-card",
-          nothingBelowHero ? "grow justify-start" : "justify-end border-b border-border",
-        )}
+        className="relative isolate flex flex-col justify-end overflow-hidden border-b border-border bg-card"
       >
         <div
           className="absolute inset-0 z-0"
@@ -122,7 +120,14 @@ export function TitleHero({ model }: { model: TitleContentViewModel }) {
                   year={metaYear}
                   isSeries={payload.isSeries}
                   seasonCount={seasonCount}
+                  runtimeLabel={runtimeLabel}
                 />
+                {payload.isSeries ? (
+                  <AiringStatusBadge
+                    status={extras?.status}
+                    hasUpcomingEpisode={hasUpcomingEpisode}
+                  />
+                ) : null}
                 <WatchStateChip state={payload.watchState} nextUp={payload.jellyfinNextUp}
                   href={nextUpHref(payload.jellyfin?.playUrl, payload.jellyfinNextUp)}
                   className="mt-2 h-7 rounded-full bg-background/60 px-2.5" />

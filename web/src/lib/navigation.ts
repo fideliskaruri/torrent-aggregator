@@ -1,4 +1,4 @@
-/** Shared navigation: owner Browse/Watchlist/Downloads; public guest Library.
+/** Shared navigation: Browse/Watchlist/Downloads.
  * Settings and Notifications use the shell gear/bell, not competing main tabs.
  * Search is one global action. Account controls stay reachable.
  */
@@ -7,17 +7,13 @@ import {
   Bookmark,
   Clapperboard,
   HardDriveDownload,
-  Library,
   type LucideIcon,
 } from "lucide-react";
-import { capabilitiesFor, type Capabilities, type Capability } from "@/lib/capabilities";
 
 export type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
-  /** Shown only to people with this capability; absent = everyone. */
-  role?: Capability;
   badge?: "pending-requests" | "unread-notifications";
   desktop?: "primary" | "secondary";
   mobile?: "primary" | "more";
@@ -54,13 +50,11 @@ const SETTINGS_HREF = "/settings";
 /** One route list supplies the desktop header and the mobile tabs and sheet. */
 const NAV_CONFIG: readonly NavItem[] = [
   { href: "/", label: "Browse", icon: Clapperboard, desktop: "primary", mobile: "primary" },
-  { href: "/library", label: "Library", icon: Library, role: "canRequest", desktop: "primary", mobile: "primary" },
-  { href: "/watchlist", label: "Watchlist", icon: Bookmark, role: "canManage", desktop: "primary", mobile: "primary", owns: ["/library", "/watch-later"] },
+  { href: "/watchlist", label: "Watchlist", icon: Bookmark, desktop: "primary", mobile: "primary", owns: ["/library", "/watch-later"] },
   {
     href: DOWNLOADS_HREF,
     label: "Downloads",
     icon: HardDriveDownload,
-    role: "canDownload",
     desktop: "primary",
     mobile: "primary",
     owns: ["/client"],
@@ -89,11 +83,11 @@ export const MOBILE_MORE_NAV: readonly NavItem[] = NAV_CONFIG.filter(
  * computed rather than hardcoded — a constant here was previously corrected by
  * hand in the header every time the model changed.
  */
-export function desktopNavRow(caps?: Capabilities): {
+export function desktopNavRow(): {
   items: readonly NavItem[];
   dividerIndex: number;
 } {
-  const items = navFor(DESKTOP_NAV, caps).filter((item) => item.href !== HEADER_SEARCH_HREF);
+  const items = DESKTOP_NAV.filter((item) => item.href !== HEADER_SEARCH_HREF);
   const primaryHrefs = new Set(
     PRIMARY_NAV.filter((item) => item.href !== HEADER_SEARCH_HREF).map(
       (item) => item.href,
@@ -101,30 +95,6 @@ export function desktopNavRow(caps?: Capabilities): {
   );
   const dividerIndex = items.findIndex((item) => !primaryHrefs.has(item.href));
   return { items, dividerIndex: dividerIndex === -1 ? items.length : dividerIndex };
-}
-
-/**
- * The entries of `items` this person may see (the owner's view by default).
- */
-export function navFor(items: readonly NavItem[], caps: Capabilities = capabilitiesFor("owner")): NavItem[] {
-  return items.filter((item) => !item.role || caps[item.role]);
-}
-
-/**
- * The capability a route needs, or null when everyone may open it. The router
- * wraps every page in one guard that reads this, so no page checks roles itself.
- */
-const ROUTE_REQUIREMENTS: readonly (readonly [string, Capability])[] = [
-  [DOWNLOADS_HREF, "canDownload"],
-  ["/client", "canDownload"],
-  ["/settings", "canManage"],
-  ["/rules", "canManage"],
-];
-
-export function routeRequirement(pathname: string): Capability | null {
-  const path = pathname.toLowerCase();
-  for (const [href, cap] of ROUTE_REQUIREMENTS) if (navActive(path, href)) return cap;
-  return null;
 }
 
 export function navActive(pathname: string, href: string): boolean {
@@ -170,7 +140,7 @@ export function navActiveHref(
  *
  * Derived purely from the route (not from which nav item "owns" it). Nav `owns`
  * is for highlighting tabs; the chrome title must name the actual page — e.g.
- * `/about` is "About", not "Settings".
+ * `/downloads` is "Downloads", not whatever tab owns it.
  *
  * Title/media hero pages intentionally return null so the header stays quiet.
  * Keep in sync with every leaf in `router.tsx`.
@@ -178,15 +148,12 @@ export function navActiveHref(
 export function titleForRoute(pathname: string): string | null {
   if (pathname === "/") return "Browse";
   if (navActive(pathname, "/title")) return null;
-  if (navActive(pathname, "/about")) return "About";
-  if (navActive(pathname, "/rules")) return "Rules";
   if (navActive(pathname, SEARCH_HREF)) return "Search";
   if (navActive(pathname, EVERYTHING_HREF)) return "Search";
   if (navActive(pathname, "/client")) return "Downloads";
   if (navActive(pathname, DOWNLOADS_HREF)) return "Downloads";
   if (navActive(pathname, NOTIFICATIONS_HREF)) return "Notifications";
-  if (navActive(pathname, "/watchlist") || navActive(pathname, "/watch-later")) return "Watchlist";
-  if (navActive(pathname, "/library")) return "Library";
+  if (navActive(pathname, "/watchlist") || navActive(pathname, "/watch-later") || navActive(pathname, "/library")) return "Watchlist";
   if (navActive(pathname, SETTINGS_HREF)) return "Settings";
   return null;
 }
