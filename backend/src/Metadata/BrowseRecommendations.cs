@@ -152,7 +152,7 @@ internal sealed partial class Browse
         var primary = work.Links.FirstOrDefault(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified);
         int? votes = null;
         string? certification = null;
-        string? status = null;
+        string? status = work.Work.Kind == WorkKind.Series ? NormalizeSeriesStatus(work.Work.ProviderStatus) : null;
         ImmutableArray<string> directors = [];
         ImmutableArray<string> cast = [];
         WorkSnapshot? partOf = null;
@@ -167,7 +167,8 @@ internal sealed partial class Browse
         {
             var detail = await detailTask;
             votes = detail.Json?.Int("vote_count");
-            if (work.Work.Kind == WorkKind.Series) status = detail.Json?.Text("status");
+            if (work.Work.Kind == WorkKind.Series && detail.Json?.Text("status") is { Length: > 0 } tmdbStatus)
+                status = tmdbStatus;
             certification = detail.Json?.Obj("release_dates").Obj("results").Items()
                 .Where(c => c.Text("iso_3166_1") == "US").SelectMany(c => c.Obj("release_dates").Items())
                 .Select(c => c.Text("certification")).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
@@ -247,6 +248,21 @@ internal sealed partial class Browse
         "reality" => "Reality-TV",
         var value => System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(value),
     };
+    private static string? NormalizeSeriesStatus(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        return trimmed.ToUpperInvariant() switch
+        {
+            "FINISHED" => "Ended",
+            "RELEASING" => "Airing",
+            "NOT_YET_RELEASED" => "Upcoming",
+            "CANCELLED" => "Canceled",
+            "HIATUS" => "On Hiatus",
+            _ => trimmed,
+        };
+    }
+
     private static bool InCinemas(WorkSnapshot snapshot, DateTimeOffset now)
         => ReleaseAvailability.InTheatricalWindow(snapshot, now);
     private static int GenreId(string genre) => genre switch
