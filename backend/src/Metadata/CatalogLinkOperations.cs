@@ -60,6 +60,7 @@ internal sealed partial class Catalog
                 return Missing("catalog_conflict", "This link changed. Refresh the page and try again.", false);
             }
             partialAnswers.Clear();
+            Forget([work.Work.Id]);
             return new(await SnapshotAsync(work.Work.Id, cancellationToken), null, true, false);
         }
         finally { commits.Release(); }

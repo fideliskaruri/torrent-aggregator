@@ -29,6 +29,47 @@ internal sealed partial class Catalog
                 l.Status == LinkStatus.Verified && SameId(l,
                     new(primary.Provider, primary.ExternalId, primary.ProviderKind)))?.WorkId;
             var duplicates = new List<WorkSnapshot>();
+            // Unify unreferenced per-season anime stubs (e.g., Browse pre-seeded Season 1/2/3 entries
+            // with different years and per-season AniList/MAL IDs) into the single multi-season series,
+            // while never merging two works that both hold user references.
+            var multiSeasonAnime = proposed.Work.Anime == true && proposed.Work.Kind == WorkKind.Series &&
+                proposed.Links.Any(l => l.Status == LinkStatus.Verified && l.SeasonId is not null);
+            if (multiSeasonAnime && matchingWorkIds.Length > 1)
+            {
+                var matchedSnapshots = new List<WorkSnapshot>();
+                foreach (var id in matchingWorkIds)
+                    if (await SnapshotAsync(id, ct) is { } snapshot) matchedSnapshots.Add(snapshot);
+                var retainedMatches = new List<WorkSnapshot>();
+                foreach (var snapshot in matchedSnapshots)
+                    if (await HasReferencesAsync(snapshot, ct)) retainedMatches.Add(snapshot);
+                if (retainedMatches.Count > 1) return null;
+                if (matchedSnapshots.Count > 1)
+                {
+                    var owner = retainedMatches.SingleOrDefault()
+                        ?? matchedSnapshots.FirstOrDefault(s => string.Equals(s.Work.WorkKey, proposed.Work.WorkKey, StringComparison.Ordinal))
+                        ?? matchedSnapshots.FirstOrDefault(s => s.Work.Id == anchorWorkId)
+                        ?? matchedSnapshots.OrderBy(s => s.Work.Year ?? int.MaxValue).ThenBy(s => s.Work.CreatedAt).First();
+                    var seasonStubs = matchedSnapshots.Where(s => s.Work.Id != owner.Work.Id &&
+                        s.Work.Kind == proposed.Work.Kind &&
+                        retainedMatches.All(r => r.Work.Id != s.Work.Id) &&
+                        s.Links.Any(l => l.Status == LinkStatus.Verified &&
+                            proposed.Links.Any(p => p.Status == LinkStatus.Verified && p.SeasonId is not null &&
+                                SameId(l, new(p.Provider, p.ExternalId, p.ProviderKind)))) &&
+                        s.Links.Where(l => l.Status == LinkStatus.Verified && l.Source != "fribb" &&
+                                l.Provider is not ("anilist" or "mal"))
+                            .All(l => proposed.Links.Any(p => p.Status == LinkStatus.Verified &&
+                                SameId(l, new(p.Provider, p.ExternalId, p.ProviderKind))))).ToArray();
+                    if (seasonStubs.Length > 0)
+                    {
+                        anchorWorkId = owner.Work.Id;
+                        duplicates.AddRange(seasonStubs);
+                        var absorbedIds = seasonStubs.Select(s => s.Work.Id).ToHashSet(StringComparer.Ordinal);
+                        existingLinks = [.. existingLinks.Where(l => !absorbedIds.Contains(l.WorkId))];
+                        directWorkIds = [.. directWorkIds.Where(id => !absorbedIds.Contains(id))];
+                        matchingWorkIds = [.. matchingWorkIds.Where(id => !absorbedIds.Contains(id))];
+                    }
+                }
+            }
             // A sequel resolved on its own before it became a season of this work would block the season link forever.
             // Absorb it while nothing references it.
             var sequels = new List<WorkSnapshot>();

@@ -33,6 +33,9 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
         workCache[snapshot.Work.Id] = (snapshot, until);
         if (!string.IsNullOrEmpty(snapshot.Work.WorkKey))
             workCache[snapshot.Work.WorkKey] = (snapshot, until);
+        foreach (var link in snapshot.Links)
+            if (link.Status == LinkStatus.Verified && link.Provider == "anilist")
+                workCache["anilist:" + link.ExternalId] = (snapshot, until);
     }
 
     public Task<BrowseResult> BrowseAsync(BrowseQuery query, CancellationToken cancellationToken) => browse.BrowseAsync(query, cancellationToken);
@@ -172,7 +175,8 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
         try
         {
             var result = await flight.Value.WaitAsync(ct);
-            if (!refresh && !result.Complete && result.Work is not null)
+            if (!refresh && !result.Complete && result.Work is not null &&
+                !string.Equals(result.Failure?.Code, "catalog_conflict", StringComparison.Ordinal))
             {
                 if (partialAnswers.Count >= 200) partialAnswers.TryRemove(partialAnswers.MinBy(p => p.Value.Until).Key, out _);
                 partialAnswers[key] = (result, DateTimeOffset.UtcNow.AddMinutes(1));
