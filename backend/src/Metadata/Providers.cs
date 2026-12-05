@@ -69,6 +69,11 @@ internal sealed class TmdbClient(ProviderHttp http, IDbContextFactory<TorrentFlo
     internal Task<ProviderAnswer> SeasonAsync(string id, int number, CancellationToken ct, bool force) =>
         GetAsync("/tv/" + Uri.EscapeDataString(id) + "/season/" + number, "", ct, force,
             TimeSpan.FromHours(1));
+
+    internal Task<ProviderAnswer> SeasonsBatchAsync(string id, int[] numbers, CancellationToken ct, bool force) =>
+        GetAsync("/tv/" + Uri.EscapeDataString(id),
+            "append_to_response=" + string.Join(',', numbers.Select(n => "season/" + n)),
+            ct, force, TimeSpan.FromHours(1));
 }
 
 internal sealed class AniListClient(ProviderHttp http)

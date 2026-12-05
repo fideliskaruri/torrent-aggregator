@@ -60,8 +60,12 @@ internal sealed partial class Browse
         var rows = new List<WorkSnapshot>();
         if (await tmdb.EnabledAsync(ct))
         {
-            var search = await tmdb.SearchAsync(title, seed.Work.Kind, null, ct);
-            var id = search.Json?.Obj("results").Items().FirstOrDefault().Text("id");
+            var id = seed.Links.FirstOrDefault(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified)?.ExternalId;
+            if (id is null)
+            {
+                var search = await tmdb.SearchAsync(title, seed.Work.Kind, null, ct);
+                id = search.Json?.Obj("results").Items().FirstOrDefault().Text("id");
+            }
             if (id is not null)
                 rows.AddRange(await TmdbRecommendationsAsync(id, seed.Work.Kind, ct));
         }

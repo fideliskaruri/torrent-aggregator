@@ -151,7 +151,7 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
         try { return await BuildAsync(identity, refresh, CancellationToken.None); }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
         {
-            var link = (await LinksAsync(CancellationToken.None))
+            var link = (await FindLinksAsync(IdentityPairs(identity), CancellationToken.None, verifiedOnly: true))
                 .FirstOrDefault(l => l.Status == LinkStatus.Verified && SameId(l, identity));
             var previous = link is null ? null : await SnapshotAsync(link.WorkId, CancellationToken.None);
             return new(previous, new("provider_unavailable", "The catalog could not be reached. Try again later.", null, false),

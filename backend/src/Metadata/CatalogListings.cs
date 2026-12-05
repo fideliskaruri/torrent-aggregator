@@ -26,12 +26,40 @@ internal sealed partial class Catalog
         return new(work, [.. names], [.. links], [.. seasons], [.. episodes]);
     }
 
-    private Task<List<WorkLinkRow>> LinksAsync(CancellationToken ct) => LinksAsync(dbs, ct);
+    private Task<List<WorkLinkRow>> FindLinksAsync(IEnumerable<(string Provider, string ExternalId)> pairs,
+        CancellationToken ct, bool verifiedOnly = false, bool workLevelOnly = false) =>
+        FindLinksAsync(dbs, pairs, ct, verifiedOnly, workLevelOnly);
 
-    private static async Task<List<WorkLinkRow>> LinksAsync(IDbContextFactory<TorrentFlowDbContext> dbs, CancellationToken ct)
+    internal static async Task<List<WorkLinkRow>> FindLinksAsync(IDbContextFactory<TorrentFlowDbContext> dbs,
+        IEnumerable<(string Provider, string ExternalId)> pairs, CancellationToken ct,
+        bool verifiedOnly = false, bool workLevelOnly = false)
     {
+        var byProvider = pairs
+            .Where(p => !string.IsNullOrEmpty(p.Provider) && !string.IsNullOrEmpty(p.ExternalId))
+            .GroupBy(p => p.Provider, StringComparer.Ordinal)
+            .Select(g => (Provider: g.Key, Ids: g.Select(x => x.ExternalId).Distinct(StringComparer.Ordinal).ToArray()))
+            .ToArray();
+        if (byProvider.Length == 0) return [];
         await using var db = await dbs.CreateDbContextAsync(ct);
-        return await db.WorkLinks.AsNoTracking().OrderBy(l => l.Id).ToListAsync(ct);
+        var result = new List<WorkLinkRow>();
+        foreach (var (provider, ids) in byProvider)
+        {
+            foreach (var chunk in ids.Chunk(500))
+            {
+                IQueryable<WorkLinkRow> query = db.WorkLinks.AsNoTracking()
+                    .Where(l => l.Provider == provider && chunk.Contains(l.ExternalId));
+                if (verifiedOnly) query = query.Where(l => l.Status == LinkStatus.Verified);
+                if (workLevelOnly) query = query.Where(l => l.SeasonId == null);
+                result.AddRange(await query.ToListAsync(ct));
+            }
+        }
+        return result;
+    }
+
+    internal static IEnumerable<(string Provider, string ExternalId)> IdentityPairs(ProviderId id)
+    {
+        yield return (id.Provider, id.ExternalId);
+        if (id.Provider == "cinemeta") yield return ("imdb", id.ExternalId);
     }
 
     private Task<ImmutableArray<WorkSnapshot>> PersistListingsAsync(IEnumerable<WorkSnapshot> candidates, CancellationToken ct) => PersistListingsAsync(dbs, candidates, ct);
@@ -39,15 +67,21 @@ internal sealed partial class Catalog
     internal static async Task<ImmutableArray<WorkSnapshot>> PersistListingsAsync(IDbContextFactory<TorrentFlowDbContext> dbs,
         IEnumerable<WorkSnapshot> candidates, CancellationToken ct)
     {
+        var proposedList = candidates.DistinctBy(w => w.Work.WorkKey).ToArray();
+        if (proposedList.Length == 0) return [];
         await commits.WaitAsync(ct);
         try
         {
-            var links = (await LinksAsync(dbs, ct)).Where(l => l.Status == LinkStatus.Verified)
+            var pairs = proposedList
+                .SelectMany(w => w.Links)
+                .Where(l => l.Status == LinkStatus.Verified)
+                .Select(l => (l.Provider, l.ExternalId));
+            var links = (await FindLinksAsync(dbs, pairs, ct, verifiedOnly: true))
                 .GroupBy(l => (l.Provider, l.ProviderKind, l.ExternalId))
                 .ToDictionary(g => g.Key, g => g.Select(l => l.WorkId).Distinct().ToArray());
             var rows = new Dictionary<string, StoreRow>();
             var result = ImmutableArray.CreateBuilder<WorkSnapshot>();
-            foreach (var proposed in candidates.DistinctBy(w => w.Work.WorkKey))
+            foreach (var proposed in proposedList)
             {
                 var primary = proposed.Links.FirstOrDefault(l => l.IsPrimary && l.Status == LinkStatus.Verified);
                 var claimed = proposed.Links.Where(l => l.Status == LinkStatus.Verified)

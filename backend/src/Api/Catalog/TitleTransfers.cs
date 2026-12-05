@@ -19,29 +19,61 @@ internal static class TitleTransfers
     internal static async Task<TitleTransferProjection> ReadAsync(string workId, TargetPipeline pipeline,
         TorrentFlowDbContext db, CancellationToken ct)
     {
-        var snapshot = await pipeline.ReadTransfersAsync(ct);
-        var targets = snapshot.Targets.Where(target => target.WorkId == workId && target.State != TargetState.Removed)
+        var rawTargets = await db.Targets.AsNoTracking()
+            .Where(target => target.WorkId == workId && target.State != TargetState.Removed)
+            .ToListAsync(ct);
+        var targets = rawTargets
             .GroupBy(target => target.EpisodeId)
             .Select(group => group.OrderByDescending(target => target.UpdatedAt).First())
             .ToArray();
+        if (targets.Length == 0)
+            return new(null, [], []);
+
         var targetIds = targets.Select(target => target.Id).ToArray();
         var links = await db.DownloadTargets.AsNoTracking().Where(link => targetIds.Contains(link.TargetId))
             .ToListAsync(ct);
         var downloadIds = links.Select(link => link.DownloadId).Distinct().ToArray();
-        var files = await db.DownloadFiles.AsNoTracking().Where(file => downloadIds.Contains(file.DownloadId))
-            .ToListAsync(ct);
-        var present = (await db.MediaFiles.AsNoTracking()
+        var downloads = downloadIds.Length == 0
+            ? new Dictionary<string, DownloadRow>()
+            : await db.Downloads.AsNoTracking().Where(download => downloadIds.Contains(download.Id))
+                .ToDictionaryAsync(download => download.Id, ct);
+        var files = downloadIds.Length == 0
+            ? []
+            : await db.DownloadFiles.AsNoTracking().Where(file => downloadIds.Contains(file.DownloadId))
+                .ToListAsync(ct);
+        var present = targets.Any(target => target.State == TargetState.Done)
+            ? (await db.MediaFiles.AsNoTracking()
                 .Where(file => file.WorkId == workId && file.Status == FilePresence.Present)
-                .Select(file => file.EpisodeId).ToListAsync(ct)).ToHashSet();
-        var seasons = await db.Seasons.AsNoTracking().Where(season => season.WorkId == workId)
-            .ToDictionaryAsync(season => season.Id, season => season.Number, ct);
-        var seasonIds = seasons.Keys.ToArray();
-        var episodes = await db.Episodes.AsNoTracking().Where(episode => seasonIds.Contains(episode.SeasonId))
-            .ToDictionaryAsync(episode => episode.Id, episode => (Season: seasons[episode.SeasonId], episode.Number), ct);
-        var downloads = snapshot.Downloads.ToDictionary(download => download.Id);
-        var positions = snapshot.Queue.Where(item => item.Eligible).OrderBy(item => item.Rank)
-            .Select((item, index) => (item.DownloadId, Position: index + 1))
-            .ToDictionary(item => item.DownloadId, item => item.Position);
+                .Select(file => file.EpisodeId).ToListAsync(ct)).ToHashSet()
+            : new HashSet<string?>();
+        Dictionary<string, (int Season, int Number)> episodes = [];
+        if (targets.Any(target => target.EpisodeId is not null))
+        {
+            var seasons = await db.Seasons.AsNoTracking().Where(season => season.WorkId == workId)
+                .ToDictionaryAsync(season => season.Id, season => season.Number, ct);
+            var seasonIds = seasons.Keys.ToArray();
+            if (seasonIds.Length > 0)
+                episodes = await db.Episodes.AsNoTracking().Where(episode => seasonIds.Contains(episode.SeasonId))
+                    .ToDictionaryAsync(episode => episode.Id, episode => (Season: seasons[episode.SeasonId], episode.Number), ct);
+        }
+        var liveByDownload = downloadIds.Length == 0
+            ? new Dictionary<string, EngineSnapshot>(StringComparer.Ordinal)
+            : (await pipeline.ReadLiveSnapshotsAsync(ct))
+                .Where(item => downloads.ContainsKey(item.DownloadId))
+                .ToDictionary(item => item.DownloadId, StringComparer.Ordinal);
+        Dictionary<string, int>? positions = null;
+        if (downloadIds.Length > 0 && targets.Any(target =>
+            target.State is not (TargetState.Done or TargetState.Wanted or TargetState.Searching or TargetState.Waiting) &&
+            DownloadFor(target) is { } dl &&
+            liveByDownload.GetValueOrDefault(dl.Id) is var live &&
+            live?.Checking != true &&
+            DownloadRowView.State(false, target.IsPaused(), target.State == TargetState.Filing, live) is "queued" or "paused"))
+        {
+            var queueSnapshot = await pipeline.ReadTransfersAsync(ct);
+            positions = queueSnapshot.Queue.Where(item => item.Eligible).OrderBy(item => item.Rank)
+                .Select((item, index) => (item.DownloadId, Position: index + 1))
+                .ToDictionary(item => item.DownloadId, item => item.Position);
+        }
 
         DownloadRow? DownloadFor(TargetRow target) =>
             target.State is TargetState.Wanted or TargetState.Searching or TargetState.Waiting ? null :
@@ -64,7 +96,7 @@ internal static class TitleTransfers
                     : new("queued", WaitingState(member), 0, null, null, null,
                         WaitReason: member.ReasonText, Reason: member.ReasonText);
 
-            var live = snapshot.Live.FirstOrDefault(item => item.DownloadId == download.Id);
+            var live = liveByDownload.GetValueOrDefault(download.Id);
             if (live?.Checking == true)
                 return new("downloading", "checking_files", 0, download.Hash, null, null,
                     Reason: member.ReasonText);
@@ -77,7 +109,7 @@ internal static class TitleTransfers
                 selected.Select(file => (file.FileIndex, file.Filed)));
             if (state is "queued" or "paused" || held is not null)
             {
-                int? position = held is null && positions.TryGetValue(download.Id, out var value) ? value : null;
+                int? position = held is null && positions is not null && positions.TryGetValue(download.Id, out var value) ? value : null;
                 return new("queued", "queued", 0, download.Hash, null, null, position, held?.StatusLabel);
             }
             var total = selected.Sum(file => Math.Max(0, file.ExpectedBytes));

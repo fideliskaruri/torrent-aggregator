@@ -29,12 +29,30 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
         internal int Pending;
     }
 
+    private const int L1Capacity = 512;
+    private sealed class Flight
+    {
+        internal readonly CancellationTokenSource Cts = new();
+        internal readonly Lazy<Task<ProviderAnswer>> Task;
+        internal int Waiters;
+        internal bool Cancelled;
+
+        internal Flight(Func<CancellationToken, Task<ProviderAnswer>> factory)
+        {
+            Task = new(() => factory(Cts.Token), LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+    }
+
     private readonly HttpClient client = new(new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All, ConnectTimeout = TimeSpan.FromSeconds(4),
         PooledConnectionLifetime = TimeSpan.FromMinutes(10),
     }) { Timeout = Timeout.InfiniteTimeSpan };
-    private readonly ConcurrentDictionary<string, Lazy<Task<ProviderAnswer>>> flights = new();
+    private readonly Lock flightsLock = new();
+    private readonly Dictionary<string, Flight> flights = new(StringComparer.Ordinal);
+    private readonly Lock l1Lock = new();
+    private readonly Dictionary<string, (MetadataCacheRow Row, LinkedListNode<string> Node)> l1 = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> l1Order = new();
     private readonly ConcurrentDictionary<string, (ProviderAnswer Answer, DateTimeOffset Until)> misses = new();
     private readonly Dictionary<string, Gate> gates = new(StringComparer.Ordinal)
     {
@@ -42,11 +60,112 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
         ["imdb"] = new(2, 100), ["tvmaze"] = new(2, 200), ["itunes"] = new(2, 200), ["fribb"] = new(1, 0),
     };
 
+    private bool TryGetL1(string id, out MetadataCacheRow? row)
+    {
+        lock (l1Lock)
+        {
+            if (l1.TryGetValue(id, out var entry))
+            {
+                l1Order.Remove(entry.Node);
+                l1Order.AddFirst(entry.Node);
+                row = entry.Row;
+                return true;
+            }
+        }
+        row = null;
+        return false;
+    }
+
+    private void PutL1(MetadataCacheRow row)
+    {
+        if (row.Kind == CacheKind.FribbMap) return;
+        lock (l1Lock)
+        {
+            if (l1.TryGetValue(row.Id, out var existing))
+            {
+                l1Order.Remove(existing.Node);
+                l1Order.AddFirst(existing.Node);
+                l1[row.Id] = (row, existing.Node);
+                return;
+            }
+            var node = l1Order.AddFirst(row.Id);
+            l1[row.Id] = (row, node);
+            while (l1.Count > L1Capacity && l1Order.Last is { } oldest)
+            {
+                l1.Remove(oldest.Value);
+                l1Order.RemoveLast();
+            }
+        }
+    }
+
+    private Flight AcquireFlight(string id, Func<CancellationToken, Task<ProviderAnswer>> factory)
+    {
+        lock (flightsLock)
+        {
+            if (!flights.TryGetValue(id, out var flight) || flight.Cancelled ||
+                (flight.Task.IsValueCreated && flight.Task.Value.IsCompleted))
+            {
+                flight = new Flight(factory);
+                flights[id] = flight;
+            }
+            flight.Waiters++;
+            return flight;
+        }
+    }
+
+    private void ReleaseFlight(string id, Flight flight)
+    {
+        var shouldCancel = false;
+        Task<ProviderAnswer>? taskToDisposeAfter = null;
+        var disposeNow = false;
+        lock (flightsLock)
+        {
+            flight.Waiters--;
+            var started = flight.Task.IsValueCreated;
+            var completed = started && flight.Task.Value.IsCompleted;
+            if (completed && flights.TryGetValue(id, out var current) && ReferenceEquals(current, flight))
+                flights.Remove(id);
+            if (flight.Waiters == 0)
+            {
+                if (!completed)
+                {
+                    flight.Cancelled = true;
+                    if (flights.TryGetValue(id, out var active) && ReferenceEquals(active, flight))
+                        flights.Remove(id);
+                    shouldCancel = true;
+                    if (started) taskToDisposeAfter = flight.Task.Value;
+                    else disposeNow = true;
+                }
+                else
+                {
+                    disposeNow = true;
+                }
+            }
+        }
+        if (shouldCancel)
+        {
+            try { flight.Cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        if (taskToDisposeAfter is not null)
+        {
+            _ = taskToDisposeAfter.ContinueWith(static (t, state) =>
+            {
+                _ = t.Exception;
+                ((CancellationTokenSource)state!).Dispose();
+            }, flight.Cts, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+        else if (disposeNow)
+        {
+            flight.Cts.Dispose();
+        }
+    }
+
     internal async Task<ProviderAnswer> FetchAsync(string provider, string key, Func<HttpRequestMessage> request,
         TimeSpan ttl, CancellationToken ct, int timeoutSeconds = 10, int maxBytes = 8 * 1024 * 1024,
         bool force = false, CacheKind kind = CacheKind.ProviderDetail, Func<JsonElement, bool>? validate = null)
     {
-        var configured = (await SettingsAsync(dbs, ct)).Sources.FirstOrDefault(s => s.Id == provider);
+        var settings = await SettingsAsync(dbs, ct);
+        var configured = settings.Sources.FirstOrDefault(s => s.Id == provider);
         if (configured is { Enabled: false })
             return new(null, false, false, new("provider_disabled", "This catalog is disabled in Settings.", null, true));
         if (configured is not null)
@@ -71,21 +190,25 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
         if (!force && misses.TryGetValue(id, out var missing) && missing.Until > DateTimeOffset.UtcNow)
             return missing.Answer;
         MetadataCacheRow? previous;
-        await using (var db = await dbs.CreateDbContextAsync(ct))
+        if (!TryGetL1(id, out previous))
+        {
+            await using var db = await dbs.CreateDbContextAsync(ct);
             previous = await db.MetadataCaches.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
+            if (previous is not null) PutL1(previous);
+        }
         if (!force && previous is { Complete: true } && previous.ExpiresAt > DateTimeOffset.UtcNow)
             return new(previous.Payload, false, true, null);
-        var flight = flights.GetOrAdd(id, _ => new Lazy<Task<ProviderAnswer>>(
-            () => SendAsync(provider, key, id, request, ttl, previous, timeoutSeconds, maxBytes, kind, validate),
-            LazyThreadSafetyMode.ExecutionAndPublication));
-        try { return await flight.Value.WaitAsync(ct); }
+        var providerEnabled = provider == "fribb" || settings.EnabledProviders.Contains(provider == "imdb" ? "cinemeta" : provider);
+        var flight = AcquireFlight(id, flightToken => SendAsync(provider, key, id, request, ttl, previous,
+            timeoutSeconds, maxBytes, kind, validate, providerEnabled, flightToken));
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            return await flight.Task.Value.WaitAsync(ct);
+        }
         finally
         {
-            if (flight.IsValueCreated && flight.Value.IsCompleted)
-                flights.TryRemove(new KeyValuePair<string, Lazy<Task<ProviderAnswer>>>(id, flight));
-            else _ = flight.Value.ContinueWith(_ => flights.TryRemove(
-                new KeyValuePair<string, Lazy<Task<ProviderAnswer>>>(id, flight)),
-                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            ReleaseFlight(id, flight);
         }
     }
 
@@ -99,9 +222,27 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
         var suffix = configured is null ? "" : "|" + JsonSerializer.Serialize(configured);
         var ids = keys.ToDictionary(pair => pair.Key, pair => Id(provider + ":" + pair.Value + suffix));
         var wanted = ids.Values.Distinct().ToArray();
-        await using var db = await dbs.CreateDbContextAsync(ct);
-        var rows = await db.MetadataCaches.AsNoTracking().Where(c => wanted.Contains(c.Id) && c.Complete)
-            .ToDictionaryAsync(c => c.Id, c => c.Payload, ct);
+        var rows = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var missing = new List<string>();
+        foreach (var cacheId in wanted)
+        {
+            if (TryGetL1(cacheId, out var cached) && cached is { Complete: true })
+                rows[cacheId] = cached.Payload;
+            else
+                missing.Add(cacheId);
+        }
+        if (missing.Count > 0)
+        {
+            await using var db = await dbs.CreateDbContextAsync(ct);
+            var fromDb = await db.MetadataCaches.AsNoTracking()
+                .Where(c => missing.Contains(c.Id) && c.Complete)
+                .ToListAsync(ct);
+            foreach (var item in fromDb)
+            {
+                PutL1(item);
+                rows[item.Id] = item.Payload;
+            }
+        }
         return ids.Where(p => rows.ContainsKey(p.Value)).ToDictionary(p => p.Key, p => rows[p.Value]);
     }
 
@@ -122,10 +263,12 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
 
     private async Task<ProviderAnswer> SendAsync(string provider, string key, string id,
         Func<HttpRequestMessage> create, TimeSpan ttl, MetadataCacheRow? previous,
-        int timeoutSeconds, int maxBytes, CacheKind kind, Func<JsonElement, bool>? validate)
+        int timeoutSeconds, int maxBytes, CacheKind kind, Func<JsonElement, bool>? validate,
+        bool providerEnabled, CancellationToken flightToken)
     {
         var gate = gates[provider];
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(flightToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         var ct = deadline.Token;
         var entered = false;
         var backgroundEntered = false;
@@ -134,8 +277,7 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
         {
             if (Volatile.Read(ref gate.Pending) > 64)
                 return Failed("provider_busy", "The catalog is busy. Try again shortly.", DateTimeOffset.UtcNow.AddSeconds(10));
-            var enabled = (await SettingsAsync(dbs, ct)).EnabledProviders;
-            if (provider != "fribb" && !enabled.Contains(provider == "imdb" ? "cinemeta" : provider))
+            if (!providerEnabled)
                 return Failed("provider_disabled", "This catalog is disabled in Settings.", null);
             if (gate.Cooldown is { } due && due > DateTimeOffset.UtcNow)
                 return Failed("rate_limited", "The catalog is busy. Try again after its cooldown.", due);
@@ -200,6 +342,7 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
             }
             gate.Strikes = 0;
             var row = new MetadataCacheRow { Id = id, Kind = kind, CacheKey = provider + ":" + key, Payload = payload, FetchedAt = now, ExpiresAt = now + ttl, Etag = response.Headers.ETag?.ToString() ?? previous?.Etag, LastModified = response.Content.Headers.LastModified?.ToString("R") ?? previous?.LastModified, Complete = true, Provider = provider };
+            PutL1(row);
             await using (var db = await dbs.CreateDbContextAsync(ct))
             {
                 if (previous is null) db.Add(row);

@@ -15,7 +15,7 @@ internal sealed class SourceTransport : IDisposable
         AutomaticDecompression = DecompressionMethods.All,
         MaxConnectionsPerServer = 24,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        ConnectTimeout = TimeSpan.FromSeconds(6)
+        ConnectTimeout = TimeSpan.FromSeconds(2.5)
     })
     { Timeout = Timeout.InfiniteTimeSpan };
 
