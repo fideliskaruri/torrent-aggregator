@@ -1,9 +1,5 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
-using Microsoft.EntityFrameworkCore;
 using TorrentFlow.Domain;
-using TorrentFlow.Store;
 
 namespace TorrentFlow.Api.Access;
 
@@ -12,8 +8,7 @@ public static class AccessIdentity
     public static string Role(HttpContext http) => http.User.FindFirst("tf:role")?.Value ?? "owner";
     public static string Via(HttpContext http) => http.User.FindFirst("tf:via")?.Value ?? "local";
     public static string UserId(HttpContext http) => http.User.FindFirst("tf:uid")?.Value ?? "local";
-    public static Actor Actor(HttpContext http) => new(UserId(http),
-        Role(http) == "requester" ? UserRole.Requester : UserRole.Owner, Via(http) == "local", InContainer);
+    public static Actor Actor(HttpContext http) => new(UserId(http), UserRole.Owner, Via(http) == "local", InContainer);
     public static bool InContainer => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
 }
 
@@ -21,7 +16,8 @@ public sealed class AccessMiddleware(RequestDelegate next, AccessState state, Ac
 {
     public async Task InvokeAsync(HttpContext http)
     {
-        http.Response.Headers.CacheControl = "no-store";
+        if (http.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+            http.Response.Headers.CacheControl = "no-store";
         var tunnel = state.Startup.Enabled && http.Connection.LocalPort == state.Startup.TunnelPort;
         var headers = http.Request.Headers;
         var cloudflare = headers.ContainsKey("Cf-Ray") || headers.ContainsKey("Cf-Connecting-Ip")
@@ -56,31 +52,12 @@ public sealed class AccessMiddleware(RequestDelegate next, AccessState state, Ac
                 return;
             }
             var owner = state.Current.OwnerEmails.Contains(result.Email, StringComparer.Ordinal);
-            if (!owner && !state.Current.AllowRequesters)
-            {
-                await Error(http, 403, "remote_access_not_enabled", "Your account is signed in, but access for people other than the owner is not enabled yet.");
-                return;
-            }
-            if (!owner && !RequesterAllowed(http.Request.Method, http.Request.Path))
-            {
-                await Error(http, 403, "requester_forbidden", "This part of TorrentFlow is only available to its owner.");
-                return;
-            }
-            var db = http.RequestServices.GetRequiredService<TorrentFlowDbContext>();
-            // Hash-derived IDs make concurrent first sign-ins converge without an unbounded email scan.
-            var id = owner ? "local" : "remote-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(result.Email))).ToLowerInvariant();
             if (!owner)
             {
-                if (!await db.Users.AnyAsync(u => u.Id == id, http.RequestAborted))
-                {
-                    var existing = await db.Users.AsNoTracking()
-                        .SingleOrDefaultAsync(u => u.NormalizedEmail == result.Email, http.RequestAborted);
-                    if (existing is not null) id = existing.Id;
-                }
-                if (id == "local") throw new InvalidOperationException("A requester email resolved to the local owner row.");
-                await AccessState.EnsureUserAsync(db, id, result.Email, UserRole.Requester, http.RequestAborted);
+                await Error(http, 403, "owner_only", "Remote access is only available to the owner of this TorrentFlow instance.");
+                return;
             }
-            SetIdentity(http, owner ? "owner" : "requester", "tunnel", result.Email, id);
+            SetIdentity(http, "owner", "tunnel", result.Email, "local");
             var segments = (http.Request.Path.Value ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (http.Request.Path.Equals("/api/settings/open-folder", StringComparison.OrdinalIgnoreCase))
             {
@@ -124,27 +101,10 @@ public sealed class AccessMiddleware(RequestDelegate next, AccessState state, Ac
             && string.Equals(origin.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool RequesterAllowed(string method, PathString path)
-    {
-        var parts = (path.Value ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0) return true;
-        if (parts[0].Contains('%') || parts[0].Contains('\\')) return false;
-        if (!parts[0].TrimEnd('.', ' ').Equals("api", StringComparison.OrdinalIgnoreCase)) return true;
-        if (!parts[0].Equals("api", StringComparison.OrdinalIgnoreCase) || parts.Length < 2) return false;
-        var p = string.Join('/', parts).ToLowerInvariant();
-        if (p == "api/requester" || p.StartsWith("api/requester/", StringComparison.Ordinal)
-            || p == "api/notifications" || p.StartsWith("api/notifications/", StringComparison.Ordinal)) return true;
-        if (method == "POST" && p == "api/artwork") return true;
-        if (method is not ("GET" or "HEAD")) return false;
-        if (p is "api/me" or "api/health" or "api/features" or "api/search/titles" or "api/suggest" or "api/browse" or "api/recommendations") return true;
-        return parts[1].Equals("title", StringComparison.OrdinalIgnoreCase)
-            && (parts.Length == 3 || parts.Length == 4 && parts[3].Equals("extras", StringComparison.OrdinalIgnoreCase));
-    }
-
     internal static Task Error(HttpContext http, int status, string code, string error) => Write(http, status, new { error, code });
     internal static Task Write(HttpContext http, int status, object body)
     {
         http.Response.StatusCode = status;
-        return http.Response.WriteAsJsonAsync(body, AccessState.Json, http.RequestAborted);
+        return http.Response.WriteAsJsonAsync(body, SharedJson.Web, http.RequestAborted);
     }
 }

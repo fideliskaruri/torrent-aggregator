@@ -13,8 +13,7 @@ namespace TorrentFlow.Api;
 
 internal static class ImportEndpoints
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-        { Converters = { new JsonStringEnumConverter() } };
+    private static readonly JsonSerializerOptions Json = SharedJson.WebEnums;
 
     internal static void MapImports(this WebApplication app, JellyfinLibrarySync jellyfinSync)
     {
@@ -48,7 +47,7 @@ internal static class ImportEndpoints
                 unmatched = scan.Items.Where(i => i.Group == ImportConfidence.Unmatched),
             }, Json) : Results.NotFound(new { message = "This scan expired. Scan the folder again." }));
         group.MapPost("/imports/{id}/confirm", async (string id, HttpContext http, ImportJobs jobs,
-            MediaImport importer, OldTorrentHandoff handoff, CancellationToken ct) =>
+            MediaImport importer, CancellationToken ct) =>
         {
             var input = await http.Request.ReadFromJsonAsync<ImportConfirmInput>(Json, ct) ??
                 throw new ArgumentException("Choose files to import.");
@@ -60,7 +59,6 @@ internal static class ImportEndpoints
             var reviews = scope.ServiceProvider.GetRequiredService<ImportReviewRepository>();
             foreach (var item in result.Items.Where(i => i.Error is null && (i.Imported || i.AlreadyInLibrary)))
                 await reviews.DecideAsync(id, item.ItemId, "confirmed", ct);
-            handoff.Kick();
             return Results.Json(result, Json);
         });
         group.MapPost("/imports/{id}/dismiss", async (string id, ImportDismissInput input, ImportJobs jobs,
@@ -73,13 +71,6 @@ internal static class ImportEndpoints
                 throw new ArgumentException("Choose files from this review.");
             foreach (var item in input.ItemIds) await reviews.DecideAsync(id, item, "dismissed", ct);
             return Results.Ok(new { dismissed = input.ItemIds.Length });
-        });
-        group.MapPost("/roots/{id}/rescan", async (string id, MediaImport importer, TargetPipeline targets,
-            CancellationToken ct) =>
-        {
-            var result = await importer.RescanAsync(id, ct);
-            if (result.Online) await targets.WakeStorageWaitsAsync(ct);
-            return Results.Json(result, Json);
         });
         group.MapGet("/roots", async (ILibraryPlacement library, ILibraryRepository inventory,
             IStorageStatus storage, CancellationToken ct) =>

@@ -12,9 +12,6 @@ namespace TorrentFlow.Api;
 
 internal static class EngineModule
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-        { Converters = { new JsonStringEnumConverter() } };
-
     internal static IServiceCollection AddEngine(this IServiceCollection services, string directory)
     {
         services.AddSingleton(sp => new MonoTorrentEngine(directory,
@@ -46,18 +43,30 @@ internal static class EngineModule
             var repository = (ILibraryDownloadRepository)scope.ServiceProvider.GetRequiredService<ILibraryRepository>();
             var recovery = await DownloadFiling.RecoveryAsync(repository, ct);
             var downloads = await store.ListAsync<DownloadRow>(null, ct);
-            var roots = await store.ListAsync<StorageRootRow>(null, ct);
-            var held = await store.ListAsync<TargetRow>(t => t.ReasonCode == WaitReason.RemovalIncomplete, ct);
-            var links = await store.ListAsync<DownloadTargetRow>(null, ct);
-            var heldIds = downloads.Where(d => held.Any(t => t.ChosenReleaseHash == d.Hash &&
-                links.Any(l => l.TargetId == t.Id && l.DownloadId == d.Id))).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+            var rootsById = (await store.ListAsync<StorageRootRow>(null, ct)).ToDictionary(r => r.Id, r => r.Path, StringComparer.Ordinal);
+            var heldByTargetId = (await store.ListAsync<TargetRow>(t => t.ReasonCode == WaitReason.RemovalIncomplete, ct))
+                .ToDictionary(t => t.Id, t => t.ChosenReleaseHash, StringComparer.Ordinal);
+            var downloadsById = downloads.ToDictionary(d => d.Id, StringComparer.Ordinal);
+            var heldIds = new HashSet<string>(StringComparer.Ordinal);
+            if (heldByTargetId.Count > 0)
+            {
+                var links = await store.ListAsync<DownloadTargetRow>(null, ct);
+                foreach (var link in links)
+                {
+                    if (heldByTargetId.TryGetValue(link.TargetId, out var hash) &&
+                        downloadsById.TryGetValue(link.DownloadId, out var download) &&
+                        download.Hash == hash)
+                        heldIds.Add(download.Id);
+                }
+            }
+            var recoveryIds = recovery.Select(r => r.DownloadId).ToHashSet(StringComparer.Ordinal);
             return [.. recovery.Concat(downloads.Where(d => heldIds.Contains(d.Id) &&
-                    recovery.All(r => r.DownloadId != d.Id)).Select(d => new EngineRecoveryFiles(d.Id, [])))
+                    !recoveryIds.Contains(d.Id)).Select(d => new EngineRecoveryFiles(d.Id, [])))
                 .Select(item => item with
             {
                 Suppressed = heldIds.Contains(item.DownloadId),
-                StorageRootPath = downloads.FirstOrDefault(download => download.Id == item.DownloadId)?.RootId is { } rootId
-                    ? roots.FirstOrDefault(root => root.Id == rootId)?.Path : null,
+                StorageRootPath = downloadsById.TryGetValue(item.DownloadId, out var dl) && dl.RootId is { } rootId
+                    ? rootsById.GetValueOrDefault(rootId) : null,
             })];
         }
     }
@@ -78,7 +87,7 @@ internal static class EngineModule
                     await using var db = await contexts.CreateDbContextAsync(token);
                     var old = await db.Settings.SingleAsync(s => s.Id == "engine", token);
                     var value = SettingsCatalog.Read<EngineSettings>(old) with { ListenPort = port };
-                    var next = old with { Value = JsonSerializer.SerializeToElement(value, Json),
+                    var next = old with { Value = JsonSerializer.SerializeToElement(value, SharedJson.WebEnums),
                         Revision = old.Revision + 1, UpdatedAt = DateTimeOffset.UtcNow };
                     SettingsCatalog.Validate(next);
                     db.Entry(old).CurrentValues.SetValues(next);

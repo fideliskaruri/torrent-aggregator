@@ -104,7 +104,6 @@ internal static class LibraryEndpoints
         group.MapPost("/ondemand", OnDemand);
         group.MapPost("/files/{mediaFileId}/find-another", FindAnother);
         group.MapPost("/files/{mediaFileId}/keep-new", KeepNew);
-        group.MapPost("/files/{mediaFileId}/keep-both", KeepBoth);
     }
 
     private sealed record KeepNewInput(bool DeleteAnyway = false);
@@ -137,14 +136,11 @@ internal static class LibraryEndpoints
         }
         try
         {
-            return FinalizationReply(await targets.FinalizeReplacementAsync(mediaFileId, false, ct,
+            return FinalizationReply(await targets.FinalizeReplacementAsync(mediaFileId, ct,
                 input.DeleteAnyway, DeletionIntent.OwnerExplicit));
         }
         catch (JellyfinDeleteRefusedException ex) { return DeleteRefusal(ex); }
     }
-
-    private static async Task<IResult> KeepBoth(string mediaFileId, TargetPipeline targets, CancellationToken ct) =>
-        FinalizationReply(await targets.FinalizeReplacementAsync(mediaFileId, true, ct));
 
     private static IResult FinalizationReply(ReplacementFinalizationResult result) =>
         result.Deletion is { } deletion ? Results.Json(deletion, statusCode: result.Status) :

@@ -82,14 +82,12 @@ public sealed partial class LibraryPlacement(ILibraryRepository repository, ISto
                     return Reject("PlacementRequired", "These items have different accepted destination folders.");
                 var explicitDownloads = await repository.DownloadsAsync(ct);
                 var explicitBindings = await repository.BindingsAsync(ct);
-                var stored = await repository.StoredBytesByRootAsync(ct);
                 var free = storage.Status(explicitRoot.Path).FreeBytes ?? LibraryPaths.FreeBytes(explicitRoot.Path);
                 var reserve = StorageCapacity.EffectiveReserve(explicitRoot, null);
                 var committed = StorageCapacity.CommittedBytes(explicitRoot.Id, explicitDownloads, explicitBindings);
                 var required = selected.Sum(file => input.Files.Single(item => item.Index == file.FileIndex).Bytes);
-                if (free < reserve || free - reserve < committed || free - reserve - committed < required ||
-                    explicitRoot.MaxAllocatedBytes is { } explicitLimit && stored.GetValueOrDefault(explicitRoot.Id) + committed + required > explicitLimit)
-                    return Wait(WaitReason.NoDriveSpace, "No drive has room. Increase Keep free or Use at most, or free space.");
+                if (free < reserve || free - reserve < committed || free - reserve - committed < required)
+                    return Wait(WaitReason.NoDriveSpace, "No drive has room. Free space or add another storage folder.");
                 var exact = await BuildFilesAsync(input, work, directory, work.Work.Kind == WorkKind.Film, ct);
                 return exact.Failure is not null ? exact : exact with
                     { RootId = explicitRoot.Id, ReservedBytes = required, Folders = [], ItemDirectory = directory };
@@ -137,12 +135,6 @@ public sealed partial class LibraryPlacement(ILibraryRepository repository, ISto
                 var reserve = StorageCapacity.EffectiveReserve(candidate, null);
                 var committed = committedByRoot.GetValueOrDefault(candidate.Id);
                 if (free < reserve || free - reserve < committed || free - reserve - committed < bytes) continue;
-                if (candidate.MaxAllocatedBytes is { } limit)
-                {
-                    var stored = media.Where(m => m.RootId == candidate.Id && m.Status != FilePresence.Missing)
-                        .Sum(m => m.Bytes);
-                    if (stored + committed + bytes > limit) continue;
-                }
                 root = candidate;
                 var title = work.Names.Where(n => n.Label == NameLabel.English).OrderBy(n => n.Ordinal).FirstOrDefault()?.Value ??
                     work.Names.OrderBy(n => n.Ordinal).FirstOrDefault()?.Value ?? "";
@@ -155,7 +147,7 @@ public sealed partial class LibraryPlacement(ILibraryRepository repository, ISto
             }
             if (root is null)
                 return offlineCouldFit ? Wait(WaitReason.DriveOffline, "A storage location that may have room is offline.")
-                    : Wait(WaitReason.NoDriveSpace, "No drive has room. Increase Keep free or Use at most, or free space.");
+                    : Wait(WaitReason.NoDriveSpace, "No drive has room. Free space or add another storage folder.");
             if (input.ExplicitDirectory is not null &&
                 LibraryPaths.PhysicalKey(input.ExplicitDirectory) != LibraryPaths.PhysicalKey(itemFolder!))
                 return Reject("PlacementRequired", "The selected folder does not match the title's library folder.");

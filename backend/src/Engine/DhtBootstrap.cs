@@ -24,38 +24,52 @@ internal sealed class DhtBootstrap(ReliableDhtEngine engine, string directory, A
         if (cached.Length % 26 != 0 || cached.Length > 26 * 4096)
             throw new InvalidDataException("The DHT compact routing cache is invalid.");
         ReloadedNodes = cached.Length / 26;
+        // 3.0.2's built-in save is bencoded but its loader expects raw 26-byte nodes.
+        // Add stores the seed list for subsequent client-driven DHT starts as well.
+        if (cached.Length > 0) engine.Add([cached]);
+        engine.BeforeStop = SaveAsync;
+        await engine.StartAsync();
+        log($"DHT started with {ReloadedNodes} cached nodes; resolving bootstrap routers in background.");
+        _ = ResolveBootstrapRoutersAsync();
+    }
+
+    private async Task ResolveBootstrapRoutersAsync()
+    {
         var routers = new (string Host, int Port)[]
         {
             ("dht.transmissionbt.com", 6881), ("dht.libtorrent.org", 25401),
             ("router.bittorrent.com", 6881), ("router.utorrent.com", 6881),
         };
-        var seeds = await Task.WhenAll(routers.Select(async router =>
+        try
         {
-            try
+            var seeds = await Task.WhenAll(routers.Select(async router =>
             {
-                var addresses = await Dns.GetHostAddressesAsync(router.Host, ct).WaitAsync(TimeSpan.FromSeconds(4), ct);
-                return addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(address =>
+                try
                 {
-                    var node = new byte[26];
-                    RandomNumberGenerator.Fill(node.AsSpan(0, 20));
-                    address.GetAddressBytes().CopyTo(node, 20);
-                    BinaryPrimitives.WriteUInt16BigEndian(node.AsSpan(24), (ushort)router.Port);
-                    return node;
-                }).ToArray();
-            }
-            catch (Exception ex) when (ex is SocketException or TimeoutException)
-            {
-                log($"DHT router {router.Host} resolution failed: {ex.Message}");
-                return [];
-            }
-        }));
-        var initial = cached.Concat(seeds.SelectMany(nodes => nodes).SelectMany(node => node)).ToArray();
-        // 3.0.2's built-in save is bencoded but its loader expects raw 26-byte nodes.
-        // Add stores the seed list for subsequent client-driven DHT starts as well.
-        engine.Add([initial]);
-        engine.BeforeStop = SaveAsync;
-        await engine.StartAsync();
-        log($"DHT started with {ReloadedNodes} cached nodes and {seeds.Sum(nodes => nodes.Length)} router endpoints.");
+                    var addresses = await Dns.GetHostAddressesAsync(router.Host).WaitAsync(TimeSpan.FromSeconds(4));
+                    return addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(address =>
+                    {
+                        var node = new byte[26];
+                        RandomNumberGenerator.Fill(node.AsSpan(0, 20));
+                        address.GetAddressBytes().CopyTo(node, 20);
+                        BinaryPrimitives.WriteUInt16BigEndian(node.AsSpan(24), (ushort)router.Port);
+                        return node;
+                    }).ToArray();
+                }
+                catch (Exception ex) when (ex is SocketException or TimeoutException or OperationCanceledException)
+                {
+                    log($"DHT router {router.Host} resolution failed: {ex.Message}");
+                    return [];
+                }
+            }));
+            var resolved = seeds.SelectMany(nodes => nodes).SelectMany(node => node).ToArray();
+            if (resolved.Length > 0) engine.Add([resolved]);
+            log($"DHT resolved {seeds.Sum(nodes => nodes.Length)} bootstrap router endpoints.");
+        }
+        catch (Exception ex)
+        {
+            log($"DHT background router resolution failed: {ex.Message}");
+        }
     }
 
     public async Task TickAsync(CancellationToken ct)

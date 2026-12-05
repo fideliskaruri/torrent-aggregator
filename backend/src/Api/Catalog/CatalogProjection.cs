@@ -8,7 +8,7 @@ namespace TorrentFlow.Api.Catalog;
 
 internal static class CatalogProjection
 {
-    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions Json = SharedJson.Web;
     internal static string Title(WorkSnapshot w) => w.Names.FirstOrDefault(n => n.Label == NameLabel.English)?.Value
         ?? w.Names.FirstOrDefault()?.Value ?? w.Work.WorkKey;
     internal static bool Series(WorkSnapshot w) => w.Work.Kind == WorkKind.Series;

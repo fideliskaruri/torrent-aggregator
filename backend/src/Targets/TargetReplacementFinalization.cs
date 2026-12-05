@@ -18,7 +18,7 @@ public sealed partial class TargetPipeline
         current.PickedReleaseHash == expected.PickedReleaseHash;
 
     public async Task<ReplacementFinalizationResult> FinalizeReplacementAsync(string mediaFileId,
-        bool keepBoth, CancellationToken ct, bool deleteWithoutPlaybackCheck = false,
+        CancellationToken ct, bool deleteWithoutPlaybackCheck = false,
         DeletionIntent intent = DeletionIntent.OwnerExplicit)
     {
         // Source selection and old-copy removal share this outer gate. Neither may replace
@@ -44,8 +44,6 @@ public sealed partial class TargetPipeline
                 oldFile = old;
                 var replacements = await store.ListAsync<TargetRow>(row =>
                     row.Kind == TargetKind.Replace && row.ReplaceMediaFileId == mediaFileId, ct);
-                if (replacements.Length == 0)
-                    return keepBoth ? new(true, 200) : new(false, 409, "not-ready", "The new copy isn't ready yet.");
                 if (replacements.Length != 1 || replacements[0].State != TargetState.Done)
                     return new(false, 409, "not-ready", "The new copy isn't ready yet.");
                 target = replacements[0];
@@ -57,15 +55,12 @@ public sealed partial class TargetPipeline
                 survivor = ready;
                 var roots = await library.RootsAsync(ct);
                 VerifySurvivorOnDisk(survivor, roots.SingleOrDefault(row => row.Id == survivor.RootId), storage);
-                if (!keepBoth)
-                {
-                    var sidecars = media.Where(file => file.ParentMediaFileId == oldFile.Id &&
-                        file.Status == FilePresence.Present && file.MissingSince is null);
-                    // Do not include the shared target: it also owns the surviving new copy.
-                    preview = LibraryRemoval.PreviewFiles([oldFile, .. sidecars],
-                        [.. await store.ListAsync<DownloadTargetRow>(null, ct)],
-                        await library.DownloadsAsync(ct), bindings);
-                }
+                var sidecars = media.Where(file => file.ParentMediaFileId == oldFile.Id &&
+                    file.Status == FilePresence.Present && file.MissingSince is null);
+                // Do not include the shared target: it also owns the surviving new copy.
+                preview = LibraryRemoval.PreviewFiles([oldFile, .. sidecars],
+                    [.. await store.ListAsync<DownloadTargetRow>(null, ct)],
+                    await library.DownloadsAsync(ct), bindings);
             }
             finally { stateGate.Release(); }
 
@@ -88,15 +83,11 @@ public sealed partial class TargetPipeline
                 finally { stateGate.Release(); }
             }
 
-            if (!keepBoth)
-            {
-                // Playback can await a remote server. Recheck the survivor and exact intent afterward.
-                var deleted = await DeleteLibraryCoreAsync(preview!, ct, deleteWithoutPlaybackCheck,
-                    intent, ValidateCurrentAsync);
-                if (!deleted.Ok) return new(false, 409, Deletion: deleted);
-                oldCopyRemoved = true;
-            }
-            else await ValidateCurrentAsync();
+            // Playback can await a remote server. Recheck the survivor and exact intent afterward.
+            var deleted = await DeleteLibraryCoreAsync(preview!, ct, deleteWithoutPlaybackCheck,
+                intent, ValidateCurrentAsync);
+            if (!deleted.Ok) return new(false, 409, Deletion: deleted);
+            oldCopyRemoved = true;
 
             await stateGate.WaitAsync(ct);
             try
@@ -104,7 +95,7 @@ public sealed partial class TargetPipeline
                 var current = (await store.ListAsync<TargetRow>(row => row.Id == target.Id, ct)).SingleOrDefault();
                 // Inventory removal clears the old-file foreign key in its own transaction.
                 // Recognize only that exact transition, never a newer replacement intent.
-                if (!keepBoth && current is { Kind: TargetKind.Acquire, State: TargetState.Done,
+                if (current is { Kind: TargetKind.Acquire, State: TargetState.Done,
                         ReplaceMediaFileId: null, ReplacementMode: null } &&
                     current.Version == target.Version + 1 && current.ChosenReleaseHash == target.ChosenReleaseHash)
                     return new(true, 200);

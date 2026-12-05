@@ -16,8 +16,7 @@ namespace TorrentFlow.Api;
 
 internal static class DownloadEndpoints
 {
-    private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web);
-    private static IResult Reply(object body) => Results.Json(body, Wire);
+    private static IResult Reply(object body) => Results.Json(body, SharedJson.Web);
 
     internal static void MapDownloads(this WebApplication app)
     {
@@ -58,7 +57,7 @@ internal static class DownloadEndpoints
                 return Results.BadRequest(new { message = "Choose a valid season, episode and quality." });
             if (input.DestinationDirectory is null && !DownloadsApi.SetupComplete(await library.RootsAsync(ct)))
             {
-                const string message = "Choose a download folder and a space limit first.";
+                const string message = "Choose a download folder first.";
                 return Results.Conflict(new { ok = false, message, storage = new { limit = "setup", message } });
             }
             var work = (await metadata.GetWorkAsync(workKey, false, ct)).Work;
@@ -92,112 +91,11 @@ internal static class DownloadEndpoints
             await targets.WakeStorageWaitsAsync(ct);
             return Reply(result);
         });
-        group.MapGet("/settings/download-recovery", async (DownloadsApi api, CancellationToken ct) =>
-            Reply(await api.RecoveryAsync(false, ct)));
-        group.MapPost("/settings/download-recovery", async (DownloadsApi api, CancellationToken ct) =>
-            Reply(await api.RecoveryAsync(true, ct)));
-        group.MapGet("/settings/download-recovery/sources", async (IConfiguration configuration,
-            MediaImport importer, ImportReviewRepository reviews, ILibraryRepository inventory,
-            TargetPipeline targets, CancellationToken ct) =>
-        {
-            var scan = new ExternalDownloadScanner().Scan(configuration["TorrentFlow:ExternalDownloadScan:ScanRoot"], ct,
-                OldAppDownloads.Read(configuration));
-            var adoption = new ExternalMediaAdoption(importer, inventory);
-            var downloadHashes = (await targets.ReadTransfersAsync(ct)).Downloads
-                .Select(d => d.Hash.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
-            var candidates = new List<object>();
-            foreach (var row in scan.Candidates)
-                candidates.Add(new { row.Id, row.Source, row.Hash, row.Name, row.SizeBytes, row.SavePath,
-                    row.DataExists, row.Complete, alreadyImported =
-                        downloadHashes.Contains(row.Hash.ToLowerInvariant()) ||
-                        await adoption.AlreadyOwnedAsync(row.Files, ct) });
-            return Reply(new { candidates, scan.Warnings });
-        });
-        group.MapPost("/settings/download-recovery/sources", async (RecoverySourcesInput input,
-            IConfiguration configuration, MediaImport importer, ImportReviewRepository reviews,
-            ILibraryRepository inventory, TargetPipeline targets, OldTorrentHandoff handoff,
-            HttpContext http, CancellationToken ct) =>
-        {
-            try
-            {
-                if (!input.Acknowledged)
-                    return Results.BadRequest(new { error = "Confirm that the other client will not write to these files." });
-                if (input.Ids is null || input.Ids.Length > 500 || input.Ids.Any(string.IsNullOrWhiteSpace))
-                    return Results.BadRequest(new { error = "Select between 1 and 500 torrents to import." });
-                if (input.Ids.Length == 0)
-                    return Results.Ok(new { imported = 0, paused = 0, skipped = 0, failed = 0, errors = Array.Empty<string>() });
-                var scan = new ExternalDownloadScanner().Scan(configuration["TorrentFlow:ExternalDownloadScan:ScanRoot"], ct,
-                    OldAppDownloads.Read(configuration));
-                var adoption = new ExternalMediaAdoption(importer, inventory);
-                var unfinished = scan.Candidates.Where(c => !c.Complete && input.Ids.Contains(c.Id)).ToArray();
-                var result = await adoption.ImportAsync(input.Ids.Where(id => unfinished.All(c => c.Id != id)),
-                    [.. scan.Candidates.Select(c => new ExternalAdoptionSource(c.Id, c.Name, c.SavePath, c.Complete, c.Files))],
-                    reviews.GetAsync, reviews.SaveAsync, reviews.DecideAsync, ct);
-                foreach (var candidate in unfinished)
-                {
-                    try
-                    {
-                        if ((await targets.ReadTransfersAsync(ct)).Downloads.Any(d =>
-                            d.Hash.Equals(candidate.Hash, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            result = result with { Skipped = result.Skipped + 1 };
-                            continue;
-                        }
-                        var selected = input.Selections?.Where(s => s.SourceId == candidate.Id).ToArray() ?? [];
-                        var source = new ExternalAdoptionSource(candidate.Id, candidate.Name,
-                            candidate.SavePath, candidate.Complete, candidate.Files);
-                        ImportScanView review;
-                        ImmutableArray<ExternalIdentityPick> picks;
-                        if (selected.Length == 0)
-                        {
-                            var suggestion = await adoption.SuggestPicksAsync(source,
-                                reviews.GetAsync, reviews.SaveAsync, ct);
-                            if (suggestion.Picks.IsEmpty)
-                            {
-                                result = result with { Failed = result.Failed + 1,
-                                    Errors = result.Errors.Add($"{candidate.Name}: confirm the matching title in Import, then import it again.") };
-                                continue;
-                            }
-                            review = suggestion.Review;
-                            picks = suggestion.Picks;
-                        }
-                        else
-                        {
-                            picks = [.. selected.Select(s =>
-                                new ExternalIdentityPick(s.FileIndex, s.WorkId, s.EpisodeId))];
-                            review = await adoption.ReviewTransferAsync(source, picks,
-                                reviews.GetAsync, reviews.SaveAsync, ct);
-                        }
-                        var reviewItemIds = review.Items.Where(i => picks.Any(p =>
-                                LibraryPaths.PhysicalKey(i.Path) ==
-                                LibraryPaths.PhysicalKey(candidate.Files[p.FileIndex])))
-                            .Select(i => i.Id).ToImmutableArray();
-                        var admitted = await targets.AdmitExternalAsync(new(candidate.Hash, candidate.Name,
-                            candidate.TorrentBytes, candidate.Files,
-                            [.. picks.Select(p => new ExternalTransferItem(p.FileIndex, p.WorkId, p.EpisodeId))],
-                            input.Paused, review.Id, reviewItemIds), AccessIdentity.Actor(http).UserId, ct);
-                        if (!admitted.Accepted) throw new IOException(admitted.Failure?.Message);
-                        result = result with { Imported = result.Imported + 1,
-                            Paused = result.Paused + (input.Paused ? 1 : 0) };
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-                    {
-                        result = result with { Failed = result.Failed + 1,
-                            Errors = result.Errors.Add($"{candidate.Name}: {ex.Message}") };
-                    }
-                }
-                return Reply(result);
-            }
-            finally { handoff.Kick(); }
-        });
     }
 
     internal sealed record DownloadAction(string Action, string? Hash = null, string[]? Hashes = null,
         string? OwnerClientType = null, bool DeleteFiles = false, string[]? TransferIds = null,
         bool ConfirmCurrentFiles = false);
-    internal sealed record RecoverySourcesInput(string[]? Ids, bool Acknowledged,
-        ExternalSelection[]? Selections = null, bool Paused = false);
-    internal sealed record ExternalSelection(string SourceId, int FileIndex, string WorkId, string? EpisodeId = null);
     internal sealed record TitleDownload(int? Season = null, int? Episode = null, int? PreferredResolution = null,
         string? Provider = null, string? ProviderId = null, string? MediaType = null, string? Title = null, int? Year = null,
         string? DestinationDirectory = null, long? NewLocationMaxBytes = null);
@@ -208,8 +106,6 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
     IStorageStatus storage)
 {
     private readonly SemaphoreSlim settingsGate = new(1, 1);
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-        { Converters = { new JsonStringEnumConverter() } };
     private static readonly ConcurrentDictionary<string, ParsedRelease> ParsedReleases = new(StringComparer.Ordinal);
 
     internal async Task<object> ListAsync(CancellationToken ct)
@@ -667,9 +563,9 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
                 }
                 if (body.TryGetProperty("verboseDiagnostics", out var verbose))
                     value = value with { VerboseDiagnostics = verbose.GetBoolean() };
-                var next = row with { Value = JsonSerializer.SerializeToElement(value, Json),
+                var next = row with { Value = JsonSerializer.SerializeToElement(value, SharedJson.WebEnums),
                     Revision = row.Revision + 1, UpdatedAt = DateTimeOffset.UtcNow };
-                var nextQuality = qualityRow with { Value = JsonSerializer.SerializeToElement(quality, Json),
+                var nextQuality = qualityRow with { Value = JsonSerializer.SerializeToElement(quality, SharedJson.WebEnums),
                     Revision = qualityRow.Revision + 1, UpdatedAt = next.UpdatedAt };
                 SettingsCatalog.Validate(next);
                 SettingsCatalog.Validate(nextQuality);
@@ -742,50 +638,19 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
     internal static bool SetupComplete(IEnumerable<StorageRootRow> roots) =>
         roots.Any(r => r.AutomaticPlacementAllowed && r.Enabled);
 
-    // v1 keeps one storage root: the download folder and space limit both live on it.
     private static async Task SaveRootAsync(LibraryPlacement library, JsonElement body, CancellationToken ct)
     {
         var path = body.TryGetProperty("baseDownloadPath", out var p) && p.ValueKind == JsonValueKind.String &&
             p.GetString() is { Length: > 0 } text ? text.Trim() : null;
-        long? cap = null;
-        if (body.TryGetProperty("maxStorageGb", out var g) && g.ValueKind != JsonValueKind.Null)
-        {
-            var gb = g.ValueKind == JsonValueKind.Number ? g.GetDouble() :
-                double.TryParse(g.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : -1;
-            if (gb <= 0) throw new ArgumentException("Set a space limit above 0 GB.");
-            cap = (long)(gb * 1_000_000_000d);
-        }
-        if (path is not null && !Path.IsPathFullyQualified(path))
+        if (path is null) return;
+        if (!Path.IsPathFullyQualified(path))
             throw new ArgumentException("Enter the full folder path, for example D:\\Media.");
-        if (path is null && cap is null) return;
         var current = (await library.RootsAsync(ct)).FirstOrDefault(r => r.AutomaticPlacementAllowed && r.Priority == 0);
-        if (current is not null && (path is null || string.Equals(Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar),
-                current.Path, StringComparison.OrdinalIgnoreCase)))
-        {
-            if (cap is null || cap == current.MaxAllocatedBytes) return;
-            Check(await library.ConfigureRootAsync(current.Id, new(current.Priority, current.ReserveBytes, true,
-                current.Kinds, current.Version, MaxAllocatedBytes: cap), ct));
+        if (current is not null && string.Equals(Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar),
+                current.Path, StringComparison.OrdinalIgnoreCase))
             return;
-        }
-        if (path is null) throw new ArgumentException("Choose a download folder.");
-        Check(await library.SetDownloadRootAsync(path, cap ?? current?.MaxAllocatedBytes, ct));
-
-        static StorageRootRow Check(LibraryRootResult result) =>
-            result.Root ?? throw new ArgumentException(result.Failure?.Message ?? "Could not save the download folder.");
-    }
-
-    internal async Task<object> RecoveryAsync(bool restore, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        if (restore)
-        {
-            await engine.RecoverAsync([.. await db.Downloads.AsNoTracking().OrderBy(d => d.Id).ToListAsync(ct)],
-                [.. await db.DownloadFiles.AsNoTracking().OrderBy(f => f.Id).ToListAsync(ct)], ct);
-            return new { ok = true, message = "Saved downloads restored." };
-        }
-        return new { dataDirectory = HostPaths.DataDirectory(configuration),
-            downloadDirectory = (await db.StorageRoots.AsNoTracking().OrderBy(r => r.Priority).ThenBy(r => r.Id)
-                .FirstOrDefaultAsync(r => r.AutomaticPlacementAllowed && r.Enabled, ct))?.Path,
-            hasMedia = await db.MediaFiles.AnyAsync(m => m.MissingSince == null, ct) };
+        var result = await library.SetDownloadRootAsync(path, null, ct);
+        if (result.Root is null)
+            throw new ArgumentException(result.Failure?.Message ?? "Could not save the download folder.");
     }
 }

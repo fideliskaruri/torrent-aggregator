@@ -13,7 +13,7 @@ using TorrentFile = TorrentFlow.Domain.TorrentFile;
 namespace TorrentFlow.Engine;
 
 /// <summary>One physical client. Targets owns intent; Library owns payload paths.</summary>
-public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmission, IAsyncDisposable
+public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 {
     private sealed class Entry(TorrentManager manager, string id, bool probe)
     {
@@ -514,9 +514,6 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
         finally { gate.Release(); }
         return [.. torrent.Files.Select((f, i) => new TorrentFile(i, f.Path, f.Length, f.OffsetInTorrent))];
     }
-
-    public Task<EngineResult> AdmitExternalAsync(EngineAdmission admission, CancellationToken ct) =>
-        StartAsync(admission, true, ct, true);
 
     private async Task<EngineResult> StartAsync(EngineAdmission admission, bool recovery, CancellationToken ct, bool forceCheck = false)
     {

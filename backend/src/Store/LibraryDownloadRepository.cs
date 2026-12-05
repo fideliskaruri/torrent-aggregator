@@ -6,38 +6,8 @@ using TorrentFlow.Domain;
 
 namespace TorrentFlow.Store;
 
-public interface ILibraryPlacementProposalRepository
+public sealed partial class LibraryRepository
 {
-    Task<ImmutableArray<RowWrite>?> ProposeExternalPlacementAsync(ImmutableArray<DownloadFileRow> files,
-        string? reviewId, ImmutableArray<string> reviewItemIds, CancellationToken ct);
-}
-
-public sealed partial class LibraryRepository : ILibraryPlacementProposalRepository
-{
-    public async Task<ImmutableArray<RowWrite>?> ProposeExternalPlacementAsync(ImmutableArray<DownloadFileRow> files,
-        string? reviewId, ImmutableArray<string> reviewItemIds, CancellationToken ct)
-    {
-        if (files.IsDefaultOrEmpty || files.Select(f => f.DownloadId).Distinct().Count() != 1 ||
-            files.Select(f => f.FileIndex).Distinct().Count() != files.Length ||
-            files.Select(f => f.PhysicalKey).Distinct().Count() != files.Length ||
-            files.Any(f => f.Filed || f.MediaFileId is not null || f.EnginePath is null ||
-                !System.IO.Path.IsPathFullyQualified(f.EnginePath) || f.Selected &&
-                (f.TargetId is null || f.PartialPath != f.EnginePath || f.FinalPath != f.EnginePath)))
-            throw new ArgumentException("External bindings must reserve their exact original paths before admission.");
-        var existing = await BindingsAsync(ct);
-        if (files.Any(f => existing.Any(b => b.Id == f.Id || b.PhysicalKey == f.PhysicalKey))) return null;
-        if (reviewId is not null)
-        {
-            var review = await new ImportReviewRepository(db).GetAsync(reviewId, ct);
-            if (review is null || reviewItemIds.IsDefaultOrEmpty ||
-                reviewItemIds.Distinct().Count() != reviewItemIds.Length ||
-                reviewItemIds.Any(id => !review.Items.Any(i => i.Id == id &&
-                    files.Any(f => f.Selected && f.EnginePath == i.Path))) ||
-                files.Any(f => f.Selected && !review.Items.Any(i => reviewItemIds.Contains(i.Id) && i.Path == f.EnginePath)))
-                throw new ArgumentException("The confirmed Import files no longer match this transfer. Review it again.");
-        }
-        return [.. files.Select(f => new RowWrite(f, null, null))];
-    }
 
     public async Task<bool> SavePlacementAsync(ImmutableArray<DownloadFileRow> files,
         ImmutableArray<WorkFolderRow> folders, CancellationToken ct)

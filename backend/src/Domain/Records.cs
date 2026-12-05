@@ -567,6 +567,9 @@ public sealed record MetadataExtras(WorkSnapshot Work, string? SeasonId,
     public bool SimilarComplete { get; init; } = true;
     public bool SimilarStale { get; init; }
     public Failure? SimilarFailure { get; init; }
+    public string? Status { get; init; }
+    public ImmutableArray<string> Directors { get; init; } = [];
+    public ImmutableArray<string> Cast { get; init; } = [];
 }
 public sealed record LinkCommand(string WorkId, string LinkId, bool Reject, long ExpectedWorkVersion);
 public sealed record RawRelease(string Name, string Hash, long? Bytes, int? ListedSeeders,

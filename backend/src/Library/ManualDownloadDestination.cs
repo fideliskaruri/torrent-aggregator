@@ -61,12 +61,8 @@ public sealed record ManualDownloadDestination(StorageRootRow Root, string Direc
         {
             VerifyRoot(root);
             if (!root.Kinds.Contains(kind)) throw new ArgumentException("This storage location does not accept this media type.");
-            if (newLocationMaxBytes is not null && newLocationMaxBytes != root.MaxAllocatedBytes)
-                throw new ArgumentException("This folder already has a storage limit. Change it in Storage settings instead.");
             return new(root, path, false);
         }
-        if (newLocationMaxBytes is not > 0)
-            throw new ArgumentException("Set a positive space limit for this new download folder.");
         var ancestor = new DirectoryInfo(path);
         while (!ancestor.Exists) ancestor = ancestor.Parent ?? throw new IOException("The destination drive is unavailable.");
         LibraryPaths.NoLinks(ancestor.FullName);
@@ -77,7 +73,7 @@ public sealed record ManualDownloadDestination(StorageRootRow Root, string Direc
             Id = Guid.NewGuid().ToString("N"), Path = path, PhysicalKey = LibraryPaths.PhysicalKey(path),
             Kinds = [kind], LibraryFolders = LibraryPaths.DefaultFolders, VolumeSerial = serial,
             Priority = int.MaxValue, AutomaticPlacementAllowed = false, ReserveBytes = 0,
-            MaxAllocatedBytes = newLocationMaxBytes, Enabled = true, Online = true, ReviewRequired = false,
+            MaxAllocatedBytes = null, Enabled = true, Online = true, ReviewRequired = false,
             LastCheckedAt = now, CreatedAt = now, UpdatedAt = now, Version = 1,
         };
         // Never replace an identity marker in a pre-existing directory.

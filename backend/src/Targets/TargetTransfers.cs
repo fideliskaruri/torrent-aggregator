@@ -489,6 +489,14 @@ internal sealed partial class TargetTransfers(IServiceScopeFactory scopes, IEngi
             filingCalled = true;
             await DownloadFiling.FileAsync(store, repository, engine, download, snapshot, files,
                 members, stateGate, ct, logger);
+            foreach (var replaceId in members
+                .Where(m => m.Kind == TargetKind.Replace && m.ReplaceMediaFileId is not null)
+                .Select(m => m.ReplaceMediaFileId!).Distinct(StringComparer.Ordinal))
+            {
+                try { await FinalizeReplacementAsync(replaceId, ct, intent: DeletionIntent.OwnerExplicit); }
+                catch (Exception ex) when (ex is TorrentFlow.Library.Jellyfin.JellyfinDeleteRefusedException or IOException or UnauthorizedAccessException)
+                { logger.LogWarning(ex, "Automatic replacement swap deferred for {MediaFileId}", replaceId); }
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)

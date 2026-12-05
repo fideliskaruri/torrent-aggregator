@@ -8,8 +8,7 @@ namespace TorrentFlow.Api.Desktop;
 
 public static class FolderEndpoints
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-    { DefaultIgnoreCondition = JsonIgnoreCondition.Never };
+    private static readonly JsonSerializerOptions Json = SharedJson.Web;
 
     public static IServiceCollection AddLocalFiles(this IServiceCollection services) =>
         services.AddScoped<ILocalFiles, LocalFiles>();

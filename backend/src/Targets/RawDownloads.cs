@@ -193,7 +193,6 @@ public sealed partial class RawDownloads(MonoTorrentEngine engine, IServiceScope
                 var storage = scope.ServiceProvider.GetRequiredService<IStorageStatus>();
                 var downloads = await libraryRepository.DownloadsAsync(ct);
                 var existingBindings = await libraryRepository.BindingsAsync(ct);
-                var media = await libraryRepository.MediaAsync(null, ct);
                 var bytes = torrentFiles.Sum(file => file.Bytes);
                 StorageRootRow? selectedRoot = null;
                 foreach (var candidateRoot in roots)
@@ -204,17 +203,11 @@ public sealed partial class RawDownloads(MonoTorrentEngine engine, IServiceScope
                     var reserve = StorageCapacity.EffectiveReserve(candidateRoot, null);
                     var committed = StorageCapacity.CommittedBytes(candidateRoot.Id, downloads, existingBindings);
                     if (free < reserve || free - reserve < committed || free - reserve - committed < bytes) continue;
-                    if (candidateRoot.MaxAllocatedBytes is { } limit)
-                    {
-                        var used = media.Where(file => file.RootId == candidateRoot.Id &&
-                            file.Status != FilePresence.Missing).Sum(file => file.Bytes);
-                        if (used + committed + bytes > limit) continue;
-                    }
                     selectedRoot = candidateRoot;
                     break;
                 }
                 if (selectedRoot is null)
-                    throw new IOException("No storage location has enough room for this torrent. Increase Keep free or Use at most, or free space.");
+                    throw new IOException("No storage location has enough room for this torrent. Free space or add another storage folder.");
                 var savePath = RawDownloadFiles.Destination(selectedRoot, hash);
                 SafePath(savePath);
                 if (Directory.Exists(savePath) && Directory.EnumerateFileSystemEntries(savePath).Any())

@@ -16,14 +16,6 @@ public sealed partial class TargetPipeline
     public async Task<TargetActionReply> AcquireAsync(AcquireInput input, string actor, CancellationToken ct)
         => await AcceptAsync(input, actor, IntentOrigin.Owner, null, null, null, ct);
 
-    public Task<TargetActionReply> AcceptAutomationAsync(AcquireInput input, IntentOrigin origin,
-        string? ruleId, int? minSeeders, long? maxBytes, CancellationToken ct)
-    {
-        if (origin is not (IntentOrigin.Rule or IntentOrigin.Hunter))
-            throw new ArgumentException("Choose a supported automatic origin.");
-        return AcceptAsync(input, "local", origin, ruleId, minSeeders, maxBytes, ct);
-    }
-
     public async Task<TargetActionReply> AcceptFollowAsync(AcquireInput input,
         FollowAdmissionExpectation follow, CancellationToken ct)
     {
@@ -267,9 +259,8 @@ public sealed partial class TargetPipeline
     {
         if (input.Quality is < 1 or > 4320 || minSeeders is < 0 || maxBytes is <= 0)
             throw new ArgumentException("Choose a valid quality, seed count and size.");
-        if (input.DestinationDirectory is null && (input.NewLocationMaxBytes is not null || input.DestinationRootId is not null) ||
-            input.NewLocationMaxBytes is <= 0)
-            throw new ArgumentException("Choose a destination folder and a positive new-location space limit.");
+        if (input.DestinationDirectory is null && input.DestinationRootId is not null)
+            throw new ArgumentException("Choose a destination folder.");
         if (input.DestinationDirectory is not null) ManualDownloadDestination.Normalize(input.DestinationDirectory);
     }
 

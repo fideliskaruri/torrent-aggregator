@@ -1,17 +1,19 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 using TorrentFlow.Api;
 using TorrentFlow.Api.Access;
 using TorrentFlow.Api.Catalog;
-using TorrentFlow.Api.Requests;
 using TorrentFlow.Api.Desktop;
 using TorrentFlow.Api.Notifications;
 using TorrentFlow.Api.Automation;
+using TorrentFlow.Find;
 using TorrentFlow.Library.Jellyfin;
 using TorrentFlow.Requests;
 using TorrentFlow.Store;
@@ -50,6 +52,23 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
     options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
 });
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(
+    [
+        "application/json",
+        "application/javascript",
+        "text/javascript",
+        "text/css",
+        "image/svg+xml",
+        "application/manifest+json",
+    ]);
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
 builder.Services.AddStore(Path.Combine(dataDirectory, "torrentflow.db"));
 builder.Services.AddSingleton(_ => JellyfinClient.Create(dataDirectory));
 builder.Services.AddSingleton<JellyfinWatchState>();
@@ -61,15 +80,13 @@ builder.Services.AddSingleton<IJellyfinPlaybackGuard>(sp => new JellyfinPlayback
     sp.GetRequiredService<JellyfinClient>(), dataDirectory));
 TorrentFlow.Metadata.MetadataModule.AddMetadata(builder.Services, dataDirectory);
 builder.Services.AddAccess();
-builder.Services.AddSources();
+builder.Services.AddFindSources();
 builder.Services.AddCatalog();
 builder.Services.AddRequests();
 builder.Services.AddEngine(dataDirectory);
 TorrentFlow.Targets.PlanComposition.AddPlanModule(builder.Services);
 TorrentFlow.Targets.TargetPipeline.AddTargets(builder.Services, builder.Configuration);
 builder.Services.AddSingleton<DownloadsApi>();
-builder.Services.AddSingleton<OldTorrentHandoff>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<OldTorrentHandoff>());
 builder.Services.AddLibrary(dataDirectory);
 builder.Services.AddScoped<WatchLaterReadService>();
 builder.Services.AddSingleton<WatchLaterJellyfinSnapshots>();
@@ -84,15 +101,14 @@ try
         await scope.ServiceProvider.GetRequiredService<StoreDatabase>().InitializeAsync(null,
             builder.Configuration.GetValue<bool>("TorrentFlow:Scheduler:Disabled"));
     app.Logger.LogInformation("TorrentFlow rebuild data directory: {DataDirectory}", dataDirectory);
+    app.UseResponseCompression();
     await app.UseAccessAsync();
     app.MapNotifications();
-    app.MapActivity();
     await app.Services.GetRequiredService<DesktopSettingsStore>().InitializeAsync();
     app.MapDesktopEndpoints();
     app.MapLocalFiles();
     await app.MapSettingsAsync();
     app.MapCatalog();
-    app.MapRequests();
     app.MapAutomation();
     app.MapTargets();
     app.MapDownloads();
@@ -105,7 +121,16 @@ try
         branch.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
         var types = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
         types.Mappings[".webmanifest"] = "application/manifest+json";
-        branch.UseStaticFiles(new StaticFileOptions { FileProvider = files, ContentTypeProvider = types });
+        branch.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = files,
+            ContentTypeProvider = types,
+            OnPrepareResponse = ctx =>
+            {
+                if (ctx.Context.Request.Path.StartsWithSegments("/assets", StringComparison.OrdinalIgnoreCase))
+                    ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            },
+        });
     });
     var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? "0.2.0";
@@ -126,8 +151,6 @@ try
     });
     app.Map("/api", () => Results.Json(new { error = "not_found", message = "This API route does not exist." }, statusCode: 404));
     app.Map("/api/{**rest}", () => Results.Json(new { error = "not_found", message = "This API route does not exist." }, statusCode: 404));
-    app.MapGet("/activity", () => Results.Redirect("/notifications", permanent: true, preserveMethod: true));
-    app.MapGet("/client", () => Results.Redirect("/downloads", permanent: true, preserveMethod: true));
     if (files is not null)
         app.MapFallbackToFile("{**path:nonfile:regex(^(?!api(?:/|$)|assets(?:/|$)).*$)}", "index.html",
             new StaticFileOptions { FileProvider = files });

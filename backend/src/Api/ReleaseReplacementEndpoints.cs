@@ -7,7 +7,7 @@ namespace TorrentFlow.Api;
 
 internal static class ReleaseReplacementEndpoints
 {
-    private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Wire = SharedJson.Web;
     private static readonly Regex TransferIdPattern = new(
         "^(?:builtin:)?([0-9a-f]{40}|[0-9a-f]{64})(?::(.+))?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);

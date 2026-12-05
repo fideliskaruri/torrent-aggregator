@@ -10,7 +10,7 @@ public static class StorageCapacity
         var ids = downloads.Where(d => d.RootId == rootId).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
         return bindings.Where(f => ids.Contains(f.DownloadId) && f.Selected && !f.Filed)
             .Sum(f => Math.Max(0, f.ExpectedBytes -
-                (f.PartialPath is { } path ? PhysicalFiles.AllocatedBytes(path) : 0)));
+                (f.PartialPath is { } path ? PhysicalFileAllocation.AllocatedBytes(path) : 0)));
     }
 
     public static long EffectiveReserve(StorageRootRow root, long? totalBytes)

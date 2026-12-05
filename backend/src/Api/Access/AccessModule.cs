@@ -19,11 +19,9 @@ public static class AccessModule
     {
         await app.Services.GetRequiredService<AccessState>().InitializeAsync(app);
         app.UseMiddleware<AccessMiddleware>();
-        app.UseMiddleware<RequesterCatalogGuard>();
-        app.MapGet("/api/me", async (HttpContext http, TorrentFlowDbContext db, CancellationToken ct) =>
+        app.MapGet("/api/me", async (HttpContext http, TorrentFlowDbContext db, IConfiguration configuration, CancellationToken ct) =>
         {
             var userId = AccessIdentity.UserId(http);
-            int? pending = null;
             int? unread = null;
             try
             {
@@ -33,17 +31,17 @@ public static class AccessModule
             {
                 app.Logger.LogWarning(ex, "Could not count session notifications.");
             }
-            return Reply(new { role = AccessIdentity.Role(http), via = AccessIdentity.Via(http),
-                email = http.User.FindFirst("email")?.Value, pendingRequests = pending, unreadNotifications = unread });
+            return Reply(new
+            {
+                role = "owner",
+                via = AccessIdentity.Via(http),
+                email = http.User.FindFirst("email")?.Value,
+                unreadNotifications = unread,
+                features = BuildFeatures(http, configuration),
+            });
         });
-        app.MapGet("/api/features", (HttpContext http, IConfiguration configuration) => Reply(new
-        {
-            runningInContainer = AccessIdentity.InContainer,
-            openFolder = !AccessIdentity.InContainer && AccessIdentity.Via(http) == "local" && AccessIdentity.Role(http) == "owner",
-            displayPathMappings = configuration.GetSection("TorrentFlow:DisplayPathMappings").GetChildren()
-                .Select(x => new { containerPath = x["ContainerPath"], hostPath = x["HostPath"] })
-                .Where(x => !string.IsNullOrWhiteSpace(x.containerPath) && !string.IsNullOrWhiteSpace(x.hostPath)).ToArray(),
-        }));
+        app.MapGet("/api/features", (HttpContext http, IConfiguration configuration) =>
+            Reply(BuildFeatures(http, configuration)));
         app.MapGet("/api/settings/remote-access", (HttpContext http, AccessState state) => Reply(Describe(state, http)));
         app.MapPut("/api/settings/remote-access", SaveAsync);
         app.MapGet("/api/settings/remote-access/check", CheckAsync);
@@ -57,7 +55,16 @@ public static class AccessModule
         });
     }
 
-    private static IResult Reply(object body, int status = 200) => Results.Json(body, AccessState.Json, statusCode: status);
+    private static object BuildFeatures(HttpContext http, IConfiguration configuration) => new
+    {
+        runningInContainer = AccessIdentity.InContainer,
+        openFolder = !AccessIdentity.InContainer && AccessIdentity.Via(http) == "local",
+        displayPathMappings = configuration.GetSection("TorrentFlow:DisplayPathMappings").GetChildren()
+            .Select(x => new { containerPath = x["ContainerPath"], hostPath = x["HostPath"] })
+            .Where(x => !string.IsNullOrWhiteSpace(x.containerPath) && !string.IsNullOrWhiteSpace(x.hostPath)).ToArray(),
+    };
+
+    private static IResult Reply(object body, int status = 200) => Results.Json(body, SharedJson.Web, statusCode: status);
     private static IResult Error(int status, string message) => Reply(new { error = message }, status);
 
     private static object Describe(AccessState state, HttpContext http)
@@ -67,7 +74,7 @@ public static class AccessModule
         return new
         {
             current.Enabled, current.TunnelPort, current.TunnelBindAddress, current.TeamDomain, current.Audience,
-            current.OwnerEmails, current.AllowRequesters, state.RestartRequired,
+            current.OwnerEmails, state.RestartRequired,
             running = new { startup.Enabled, startup.TunnelPort, startup.TunnelBindAddress,
                 listening = state.Listening, tunnelUrl = AccessState.Url(startup) },
             ownerPorts = state.OwnerPorts, editable = AccessIdentity.Via(http) == "local",
@@ -101,9 +108,12 @@ public static class AccessModule
                 switch (p.Name)
                 {
                     case "enabled":
+                        if (v.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return Error(400, "enabled must be a boolean");
+                        next = next with { Enabled = v.GetBoolean() };
+                        break;
                     case "allowRequesters":
-                        if (v.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return Error(400, $"{p.Name} must be a boolean");
-                        next = p.Name == "enabled" ? next with { Enabled = v.GetBoolean() } : next with { AllowRequesters = v.GetBoolean() };
+                        // Retired in 0.5.0 (Remote Access is owner-only); ignore if sent by an older client.
+                        next = next with { AllowRequesters = false };
                         break;
                     case "tunnelPort":
                         if (!v.TryGetInt32(out var port)) return Error(400, "tunnelPort must be an integer");

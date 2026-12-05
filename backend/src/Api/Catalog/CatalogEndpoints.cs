@@ -33,7 +33,6 @@ internal static class CatalogEndpoints
         app.MapGet("/api/suggest", Suggest);
         app.MapGet("/api/browse", Browse);
         app.MapGet("/api/recommendations", Recommend);
-        app.MapPost("/api/artwork", Artwork);
         app.MapGet("/api/title/{workKey}", Detail);
         app.MapGet("/api/title/{workKey}/extras", Extras);
         app.MapGet("/api/title/{workKey}/links", Links);
@@ -383,6 +382,10 @@ internal static class CatalogEndpoints
             genres = w?.Work.Genres ?? [], voteCount = extras?.VoteCount, ratingSource = w?.Work.RatingSource,
             certification = extras?.Certification, originalLanguage = w is null ? null :
                 CatalogProjection.PresentationLanguage(w)?.ToUpperInvariant(),
+            status = extras?.Status,
+            runtimeMin = w?.Work.RuntimeMinutes,
+            directors = extras is { Directors.IsDefault: false } ? extras.Directors.ToArray() : Array.Empty<string>(),
+            cast = extras is { Cast.IsDefault: false } ? extras.Cast.ToArray() : Array.Empty<string>(),
             resolved = extras?.Resolved ?? w is not null, generatedAt = DateTimeOffset.UtcNow,
         };
         var node = JsonSerializer.SerializeToNode(payload, CatalogProjection.Json)!;
@@ -398,7 +401,7 @@ internal static class CatalogEndpoints
         action,
     };
 
-    private static bool CanDownload(HttpContext http) => AccessIdentity.Role(http) != "requester";
+    private static bool CanDownload(HttpContext http) => true;
 
     private static async Task<IResult> Links(string workKey, HttpContext h, IMetadata metadata, CancellationToken ct)
     {
@@ -442,30 +445,6 @@ internal static class CatalogEndpoints
         return Json(body);
     }
 
-    private static async Task<IResult> Artwork(HttpContext h, IMetadata metadata, CancellationToken ct)
-    {
-        var art = new Dictionary<string, object>();
-        JsonElement body;
-        try { body = await JsonSerializer.DeserializeAsync<JsonElement>(h.Request.Body, cancellationToken: ct); }
-        catch (JsonException) { return Json(new { artwork = art }); }
-        if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-            return Json(new { artwork = art });
-        var count = 0;
-        foreach (var item in items.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object || Text(item, "title")?.Trim() is not { Length: > 0 } title) continue;
-            if (++count > 60) break;
-            int? year = null;
-            if (double.TryParse(Text(item, "year"), System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out var numeric) &&
-                numeric == Math.Floor(numeric) && numeric is > 1800 and < 2200) year = (int)numeric;
-            var kind = Text(item, "mediaType") is "tv" or "anime" ? WorkKind.Series : WorkKind.Film;
-            var result = await metadata.ResolveAsync(new(null, title, year, kind), ct);
-            var key = Regex.Replace(title.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-') + ":" + (year?.ToString() ?? "");
-            art[key] = new { posterUrl = result.Work?.Work.PosterUrl, backdropUrl = result.Work?.Work.BackdropUrl };
-        }
-        return Json(new { artwork = art });
-    }
     private static string? Text(JsonElement body, string key) => body.TryGetProperty(key, out var value) ?
         value.ValueKind == JsonValueKind.String ? value.GetString() : value.ValueKind == JsonValueKind.Number ? value.ToString() : null : null;
 

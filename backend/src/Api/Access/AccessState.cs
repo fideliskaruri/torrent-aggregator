@@ -11,11 +11,10 @@ namespace TorrentFlow.Api.Access;
 
 public sealed partial class AccessState(IConfiguration configuration, IDbContextFactory<TorrentFlowDbContext> contexts)
 {
-    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim gate = new(1, 1);
-    private RemoteAccessSettings current = new(false, 3939, null, null, [], true);
+    private RemoteAccessSettings current = new(false, 3939, null, null, [], false);
     public RemoteAccessSettings Current => Volatile.Read(ref current);
-    public RemoteAccessSettings Startup { get; private set; } = new(false, 3939, null, null, [], true);
+    public RemoteAccessSettings Startup { get; private set; } = new(false, 3939, null, null, [], false);
     public int[] OwnerPorts { get; private set; } = [];
     public bool Listening { get; private set; }
     public bool RestartRequired => !ListenerEquals(Current, Startup);
@@ -39,7 +38,6 @@ public sealed partial class AccessState(IConfiguration configuration, IDbContext
             if (section["TunnelBindAddress"] is { } bind) configured = configured with { TunnelBindAddress = bind };
             if (section["TeamDomain"] is { } team) configured = configured with { TeamDomain = team };
             if (section["Audience"] is { } audience) configured = configured with { Audience = audience };
-            if (bool.TryParse(section["AllowRequesters"], out var allow)) configured = configured with { AllowRequesters = allow };
             var emails = section.GetSection("OwnerEmails").GetChildren().Select(x => x.Value).OfType<string>().ToArray();
             if (emails.Length == 0 && section["OwnerEmails"] is { } list)
                 emails = list.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -75,7 +73,7 @@ public sealed partial class AccessState(IConfiguration configuration, IDbContext
         {
             await using var db = await contexts.CreateDbContextAsync(ct);
             var row = await db.Settings.SingleAsync(s => s.Id == "remoteAccess", ct);
-            var updated = row with { Value = JsonSerializer.SerializeToElement(next, Json),
+            var updated = row with { Value = JsonSerializer.SerializeToElement(next, SharedJson.Web),
                 Revision = row.Revision + 1, UpdatedAt = DateTimeOffset.UtcNow };
             SettingsCatalog.Validate(updated);
             db.Entry(row).CurrentValues.SetValues(updated);
