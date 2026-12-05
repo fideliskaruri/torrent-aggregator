@@ -27,8 +27,12 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
             }).ToImmutableArray();
         var request = new SearchRequest(Guid.NewGuid().ToString("N"), work, scope, policy, lane,
             SearchNamePhase.English, sourceIds.IsDefault ? [] : sourceIds, 0, 0) { Exhaust = exhaust };
+        var englishAudioFirst = AnimeAudioPolicy.EnglishFirst(work, policy.AudioLanguage) &&
+            targets.All(t => t.PickedReleaseHash is null);
+        var baseInput = new PlanInput(work, AcquisitionMode.Catalog, [], targets, [],
+            owned.IsDefault ? [] : owned, [], now) { AudioLanguage = policy.AudioLanguage };
         var batches = Channel.CreateUnbounded<SearchFeedback>();
-        batches.Writer.TryComplete();
+        if (englishAudioFirst || exhaust) batches.Writer.TryComplete();
         CandidateBatch? found = null;
 
         if (targets.Length > 0 && targets[0].PickedReleaseHash is { } picked)
@@ -40,21 +44,24 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
         }
         else
         {
-            await foreach (var batch in find.SearchAsync(request, batches.Reader.ReadAllAsync(cancellationToken),
-                               cancellationToken))
+            try
             {
-                found = batch;
-                if (onBatch is not null) await onBatch(batch);
+                await foreach (var batch in find.SearchAsync(request, batches.Reader.ReadAllAsync(cancellationToken),
+                                   cancellationToken))
+                {
+                    found = batch;
+                    if (onBatch is not null) await onBatch(batch);
+                    if (!englishAudioFirst && !exhaust && batch.TierComplete && !batch.Complete)
+                        EmitSearchFeedback(batches.Writer, batch, scope, targets, baseInput, excludedHashes);
+                }
             }
+            finally { batches.Writer.TryComplete(); }
         }
         found ??= new(request.SessionId, 0, [], [], true, request.NamePhase, SourceTier.Core);
         var pool = found.Candidates.Where(c => excludedHashes?.Contains(c.Release.Id) != true)
             .DistinctBy(c => c.Release.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(c => c.Release.Id, StringComparer.OrdinalIgnoreCase);
-        var input = new PlanInput(work, AcquisitionMode.Catalog, [], targets, [.. pool.Values],
-            owned.IsDefault ? [] : owned, [], now) { AudioLanguage = policy.AudioLanguage };
-        var englishAudioFirst = AnimeAudioPolicy.EnglishFirst(work, policy.AudioLanguage) &&
-            targets.All(t => t.PickedReleaseHash is null);
+        var input = baseInput with { Pool = [.. pool.Values] };
         var candidatesWithFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var attachments = new Dictionary<string, ProbeHandle>(StringComparer.OrdinalIgnoreCase);
         var attemptedMetadata = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -86,12 +93,22 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                         Scope = scope with { EpisodeIds = episodeIds, Film = false },
                     };
                     var secondBatches = new List<CandidateBatch>();
-                    await foreach (var batch in find.SearchAsync(secondRequest,
-                                       batches.Reader.ReadAllAsync(cancellationToken), cancellationToken))
+                    var secondFeedback = Channel.CreateUnbounded<SearchFeedback>();
+                    if (englishAudioFirst || exhaust) secondFeedback.Writer.TryComplete();
+                    var secondTargets = targets.Where(t => uncovered.Contains(t.Id)).ToImmutableArray();
+                    try
                     {
-                        secondBatches.Add(batch);
-                        if (onBatch is not null) await onBatch(batch);
+                        await foreach (var batch in find.SearchAsync(secondRequest,
+                                           secondFeedback.Reader.ReadAllAsync(cancellationToken), cancellationToken))
+                        {
+                            secondBatches.Add(batch);
+                            if (onBatch is not null) await onBatch(batch);
+                            if (!englishAudioFirst && !exhaust && batch.TierComplete && !batch.Complete)
+                                EmitSearchFeedback(secondFeedback.Writer, batch, secondRequest.Scope, secondTargets,
+                                    baseInput with { Targets = secondTargets }, excludedHashes);
+                        }
                     }
+                    finally { secondFeedback.Writer.TryComplete(); }
                     if (secondBatches.Count > 0)
                     {
                         var last = secondBatches[^1];
@@ -171,6 +188,40 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
             foreach (var handle in attachments.Values)
                 await engine.ReleaseProbeAsync(handle, CancellationToken.None);
             throw;
+        }
+
+        void EmitSearchFeedback(ChannelWriter<SearchFeedback> writer, CandidateBatch batch, TargetScope activeScope,
+            ImmutableArray<TargetRow> activeTargets, PlanInput planInput, ImmutableHashSet<string>? blocked)
+        {
+            var eligiblePool = batch.Candidates.Where(c => blocked?.Contains(c.Release.Id) != true)
+                .DistinctBy(c => c.Release.Id, StringComparer.OrdinalIgnoreCase).ToImmutableArray();
+            if (eligiblePool.IsEmpty)
+            {
+                writer.TryWrite(new(batch.PoolRevision, [], false, Stop: false, NeedFallbackTier: true));
+                return;
+            }
+            var preview = planner.Shortlist(planInput with { Pool = eligiblePool });
+            var seeded = preview.Candidates.Where(c => c.TrustedSeeders is >= 1).ToArray();
+            if (activeScope.Film)
+            {
+                var filmHealthy = seeded.Length > 0;
+                writer.TryWrite(new(batch.PoolRevision, [], filmHealthy, Stop: filmHealthy, NeedFallbackTier: !filmHealthy)
+                {
+                    HasHealthyRelease = filmHealthy,
+                });
+                return;
+            }
+            var coveredEpisodes = activeTargets
+                .Where(t => t.EpisodeId is not null && seeded.Any(c =>
+                    c.CoveredEpisodeIds.Contains(t.EpisodeId, StringComparer.Ordinal) ||
+                    c.CoveredEpisodeIds.Contains(t.Id, StringComparer.Ordinal) ||
+                    Covers(c.Release.Parsed, t)))
+                .Select(t => t.EpisodeId!).Distinct(StringComparer.Ordinal).ToImmutableArray();
+            var allCovered = activeScope.EpisodeIds.All(id => coveredEpisodes.Contains(id, StringComparer.Ordinal));
+            writer.TryWrite(new(batch.PoolRevision, coveredEpisodes, false, Stop: allCovered, NeedFallbackTier: !allCovered)
+            {
+                HasHealthyRelease = !coveredEpisodes.IsEmpty,
+            });
         }
 
         ImmutableArray<Candidate> AudioCandidates(ImmutableArray<TargetRow> scopeTargets) =>

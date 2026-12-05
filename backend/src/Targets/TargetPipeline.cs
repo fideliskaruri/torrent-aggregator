@@ -37,6 +37,18 @@ public sealed partial class TargetPipeline(IServiceScopeFactory scopes, Discover
     private readonly TargetTransfers transfers = new(scopes, engine, logger);
     private int maximumScopes = 8;
     private bool schedulerDisabled;
+    private int metadataWakePending;
+    private long lastMetadataReadyTicks;
+
+    internal void AttachProbes(ProbeRegistry probes) => probes.ProbeFinished += OnProbeFinished;
+
+    private void OnProbeFinished(string hash, bool hasFiles)
+    {
+        if (hasFiles)
+            Interlocked.Exchange(ref lastMetadataReadyTicks, DateTimeOffset.UtcNow.UtcTicks);
+        Volatile.Write(ref metadataWakePending, 1);
+        pipelineWakeup?.Signal();
+    }
 
     public static IServiceCollection AddTargets(IServiceCollection services, IConfiguration configuration)
     {
@@ -45,16 +57,21 @@ public sealed partial class TargetPipeline(IServiceScopeFactory scopes, Discover
         services.AddSingleton<DiscoveryPlan>();
         services.AddSingleton<ExternalIdentity>();
         services.AddSingleton<RawDownloads>();
-        services.AddSingleton<TargetPipeline>(sp => new(sp.GetRequiredService<IServiceScopeFactory>(),
-            sp.GetRequiredService<DiscoveryPlan>(), sp.GetRequiredService<IEngine>(),
-            sp.GetRequiredService<RawDownloads>(),
-            sp.GetRequiredService<ILogger<TargetPipeline>>(),
-            sp.GetRequiredService<IJellyfinOwnedStateReader>(),
-            sp.GetRequiredService<IJellyfinPlaybackGuard>(),
-            sp.GetService<TargetWakeup>())
+        services.AddSingleton<TargetPipeline>(sp =>
         {
-            maximumScopes = Math.Clamp(configuration.GetValue("TorrentFlow:Targets:MaximumScopes", 8), 1, 8),
-            schedulerDisabled = configuration.GetValue<bool>("TorrentFlow:Scheduler:Disabled"),
+            var pipeline = new TargetPipeline(sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<DiscoveryPlan>(), sp.GetRequiredService<IEngine>(),
+                sp.GetRequiredService<RawDownloads>(),
+                sp.GetRequiredService<ILogger<TargetPipeline>>(),
+                sp.GetRequiredService<IJellyfinOwnedStateReader>(),
+                sp.GetRequiredService<IJellyfinPlaybackGuard>(),
+                sp.GetService<TargetWakeup>())
+            {
+                maximumScopes = Math.Clamp(configuration.GetValue("TorrentFlow:Targets:MaximumScopes", 8), 1, 8),
+                schedulerDisabled = configuration.GetValue<bool>("TorrentFlow:Scheduler:Disabled"),
+            };
+            pipeline.AttachProbes(sp.GetRequiredService<ProbeRegistry>());
+            return pipeline;
         });
         services.AddHostedService<PipelineWorker>();
         return services;

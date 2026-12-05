@@ -47,8 +47,9 @@ internal sealed class SourcesService(SourceTransport transport, IConfiguration c
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var enqueued = Stopwatch.GetTimestamp();
+        var maxBudget = query.Lane == PriorityLane.Owner ? TimeSpan.FromMilliseconds(3500) : TimeSpan.FromSeconds(6);
         var budget = query.DeadlineAt - DateTimeOffset.UtcNow;
-        if (budget > TimeSpan.FromSeconds(6)) budget = TimeSpan.FromSeconds(6);
+        if (budget > maxBudget) budget = maxBudget;
         var channel = Channel.CreateUnbounded<SourceResult>(new() { SingleReader = true, SingleWriter = true });
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (budget <= TimeSpan.Zero) deadline.Cancel();

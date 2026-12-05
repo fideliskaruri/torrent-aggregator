@@ -12,6 +12,8 @@ public sealed class ProbeRegistry(IEngine engine, ILogger<ProbeRegistry> logger)
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
     private bool stopping;
 
+    public event Action<string, bool>? ProbeFinished;
+
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public ProbeTicket Start(Candidate candidate)
@@ -123,7 +125,11 @@ public sealed class ProbeRegistry(IEngine engine, ILogger<ProbeRegistry> logger)
                 entry.Cancellation.Dispose();
             }
         }
+        var hasFiles = result.Files is { } files && !files.IsDefaultOrEmpty;
         if (release is not null) await ReleaseAsync(release);
+        if (!stopping)
+            try { ProbeFinished?.Invoke(entry.Candidate.Release.Id, hasFiles); }
+            catch (Exception ex) { logger.LogDebug(ex, "Probe completion notification failed for {Hash}", entry.Candidate.Release.Id); }
         return result;
     }
 

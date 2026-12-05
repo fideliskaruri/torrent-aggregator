@@ -204,7 +204,8 @@ public sealed class StoreDatabase
             {
                 var existingRaw = await ReadSettingIdsAsync(raw, ct);
                 var expectedDefaults = SettingsCatalog.Defaults(null, false);
-                if (expectedDefaults.All(row => existingRaw.Contains(row.Id)))
+                var schedulerRow = await ReadSettingRawAsync<SchedulerSettings>("scheduler", ct);
+                if (expectedDefaults.All(row => existingRaw.Contains(row.Id)) && schedulerRow is { Enabled: true })
                 {
                     if (readiness is not null) readiness.Validated = true;
                     return;
@@ -247,17 +248,19 @@ public sealed class StoreDatabase
                 await db.SaveChangesAsync(ct);
             }
         }
-        if (schedulerDisabled)
+        var schedulerRowDb = await db.Settings.SingleAsync(s => s.Id == "scheduler", ct);
+        var schedulerValue = SettingsCatalog.Read<SchedulerSettings>(schedulerRowDb);
+        var desiredEnabled = !schedulerDisabled;
+        if (schedulerValue.Enabled != desiredEnabled)
         {
-            var row = await db.Settings.SingleAsync(s => s.Id == "scheduler", ct);
-            var value = SettingsCatalog.Read<SchedulerSettings>(row);
-            if (value.Enabled)
+            var updated = schedulerRowDb with
             {
-                var updated = row with { Value = System.Text.Json.JsonSerializer.SerializeToElement(value with { Enabled = false }, StoreJson.Options),
-                    Revision = row.Revision + 1, UpdatedAt = DateTimeOffset.UtcNow };
-                db.Entry(row).CurrentValues.SetValues(updated);
-                await db.SaveChangesAsync(ct);
-            }
+                Value = System.Text.Json.JsonSerializer.SerializeToElement(schedulerValue with { Enabled = desiredEnabled }, StoreJson.Options),
+                Revision = schedulerRowDb.Revision + 1,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            db.Entry(schedulerRowDb).CurrentValues.SetValues(updated);
+            await db.SaveChangesAsync(ct);
         }
         db.ChangeTracker.Clear();
         await db.Database.CloseConnectionAsync();

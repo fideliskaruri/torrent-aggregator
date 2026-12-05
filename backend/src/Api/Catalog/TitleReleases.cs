@@ -71,13 +71,30 @@ internal static class TitleReleases
             if (!scope.Film && (episodes.IsEmpty || work.Episodes.Any(row => episodes.Contains(row.Id) &&
                 row.MappingStatus != MappingStatus.Confirmed)))
                 return Results.Ok(new { query, releases = Array.Empty<object>() });
+            var englishAudioFirst = AnimeAudioPolicy.EnglishFirst(work, null);
             var feedback = Channel.CreateUnbounded<SearchFeedback>();
-            feedback.Writer.Complete();
-            await foreach (var batch in find.SearchAsync(request, feedback.Reader.ReadAllAsync(ct), ct))
+            if (englishAudioFirst) feedback.Writer.Complete();
+            try
             {
-                pool = batch.Candidates;
-                query = batch.Queries.FirstOrDefault()?.Query ?? query;
+                await foreach (var batch in find.SearchAsync(request, feedback.Reader.ReadAllAsync(ct), ct))
+                {
+                    pool = batch.Candidates;
+                    query = batch.Queries.FirstOrDefault()?.Query ?? query;
+                    if (!englishAudioFirst && batch.TierComplete && !batch.Complete)
+                    {
+                        var seededCount = batch.Candidates.Count(c => c.TrustedSeeders is >= 1);
+                        var enough = (batch.Tier == SourceTier.Core && seededCount >= 5) ||
+                            (batch.Tier == SourceTier.Fallback && seededCount >= 3);
+                        feedback.Writer.TryWrite(new(batch.PoolRevision,
+                            enough ? scope.EpisodeIds : [], enough && scope.Film,
+                            Stop: enough, NeedFallbackTier: !enough)
+                        {
+                            HasHealthyRelease = seededCount > 0,
+                        });
+                    }
+                }
             }
+            finally { feedback.Writer.TryComplete(); }
         }
         var protector = Protector(protection);
         return Results.Json(new { query, releases = pool.Select(candidate =>

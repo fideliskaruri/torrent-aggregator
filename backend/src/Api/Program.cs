@@ -102,8 +102,9 @@ try
     await using (var scope = app.Services.CreateAsyncScope())
     {
         var storeDb = scope.ServiceProvider.GetRequiredService<StoreDatabase>();
-        await storeDb.InitializeAsync(null,
-            builder.Configuration.GetValue<bool>("TorrentFlow:Scheduler:Disabled"));
+        // Never persist a transient TorrentFlow:Scheduler:Disabled launch flag into SQLite;
+        // TargetPipeline and HunterScheduler honor that config flag in-memory.
+        await storeDb.InitializeAsync(null, false);
         await app.Services.GetRequiredService<DesktopSettingsStore>().InitializeAsync(storeDb);
     }
     app.Logger.LogInformation("TorrentFlow rebuild data directory: {DataDirectory}", dataDirectory);

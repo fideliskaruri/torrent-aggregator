@@ -184,11 +184,11 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                     yield return Snapshot(false, true);
                     Feedback();
                     if (early || provisional) break;
-                    // Let already-started checks answer at a tier boundary, at most twenty seconds.
+                    // Let already-started checks answer at a tier boundary, at most five seconds.
                     if (!englishAudioFirst && !request.Exhaust && !pool.Candidates.IsEmpty && !feedbackEnded && !needFallback)
                     {
                         using var wait = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                        wait.CancelAfter(TimeSpan.FromSeconds(20));
+                        wait.CancelAfter(TimeSpan.FromSeconds(5));
                         while (!early && !feedbackEnded && !needFallback)
                         {
                             try { await signals.Reader.WaitToReadAsync(wait.Token); }
@@ -220,9 +220,11 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
             var category = request.Work.Work.Anime == true && (settings.Categories.Contains("anime") ||
                 settings.Categories.Contains("all")) ? "anime" : request.Scope.Film ? "films" : "series";
             var imdb = request.Work.Links.FirstOrDefault(l => l.Provider == "imdb" && l.Status == LinkStatus.Verified);
+            var sourceBudget = request.Lane == PriorityLane.Owner
+                ? TimeSpan.FromMilliseconds(3500) : TimeSpan.FromSeconds(6);
             var call = new SourceQuery(query, category,
                 imdb is null ? null : new("imdb", imdb.ExternalId, request.Scope.Film ? "movie" : "series"),
-                request.Lane, 80, DateTimeOffset.UtcNow.AddSeconds(6), request.SourceRevision, request.CredentialRevision);
+                request.Lane, 80, DateTimeOffset.UtcNow + sourceBudget, request.SourceRevision, request.CredentialRevision);
             var seasonIds = request.Work.Episodes.Where(e => request.Scope.EpisodeIds.Contains(e.Id))
                 .Select(e => e.SeasonId).Distinct().Order(StringComparer.Ordinal).ToArray();
             var key = JsonSerializer.Serialize(new
@@ -247,7 +249,7 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
             {
                 var answer = await searches.GetAsync(key, async stopping =>
                 {
-                    var sourceQuery = call with { DeadlineAt = DateTimeOffset.UtcNow.AddSeconds(6) };
+                    var sourceQuery = call with { DeadlineAt = DateTimeOffset.UtcNow + sourceBudget };
                     var result = await sources.SearchAsync(settings, sourceQuery, stopping);
                     await facts.SaveAsync(source, sourceQuery, result, stopping);
                     return result;
@@ -334,11 +336,11 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
         var results = await Task.WhenAll(selected.Select(async source =>
         {
             var call = new SourceQuery(query.Query.Trim(), query.Category, null, PriorityLane.Owner,
-                80, DateTimeOffset.UtcNow.AddSeconds(6), 0, 0);
+                80, DateTimeOffset.UtcNow.AddMilliseconds(3500), 0, 0);
             var key = JsonSerializer.Serialize(new { raw = SearchQueries.Fold(query.Query), query.Category, source });
             var answer = await searches.GetAsync(key, async stopping =>
             {
-                var sourceQuery = call with { DeadlineAt = DateTimeOffset.UtcNow.AddSeconds(6) };
+                var sourceQuery = call with { DeadlineAt = DateTimeOffset.UtcNow.AddMilliseconds(3500) };
                 var sourceResult = await sources.SearchAsync(source, sourceQuery, stopping);
                 await facts.SaveAsync(source.Id, sourceQuery, sourceResult, stopping);
                 return sourceResult;

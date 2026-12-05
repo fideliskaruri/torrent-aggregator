@@ -62,8 +62,10 @@ public sealed partial class TargetPipeline
             snapshot = await ReadTransfersAsync(ct);
         }
         var now = DateTimeOffset.UtcNow;
+        var wakeMetadataWaits = Interlocked.Exchange(ref metadataWakePending, 0) != 0;
         var dueTargets = TargetQueue.Order(snapshot.Targets.Where(t => t.State == TargetState.Wanted ||
-            t.State == TargetState.Waiting && t.NextTryAt <= now &&
+            t.State == TargetState.Waiting &&
+                (t.NextTryAt <= now || (wakeMetadataWaits && t.ReasonCode == WaitReason.MetadataUnavailable)) &&
                 t.ReasonCode != WaitReason.Paused &&
                 t.ResumeState is not (TargetState.Filing or TargetState.Fetching))).ToArray();
         Dictionary<string, string> episodeSeasons = [];
@@ -222,6 +224,7 @@ public sealed partial class TargetPipeline
                 (r.SubstantiveMisses > 0 || r.Origin is IntentOrigin.Follow or IntentOrigin.Rule or IntentOrigin.Hunter or IntentOrigin.Upgrade))
                 ? PriorityLane.Background : PriorityLane.Owner;
             var blocked = await ExcludedAsync(store, work.Work.WorkKey, null, lifetime.Token);
+            var probeEpoch = DateTimeOffset.UtcNow.UtcTicks;
             var result = await discovery.RunAsync(work, targetScope, policy, lane,
                 false, lifetime.Token, actualTargets: rows, owned: owned, excludedHashes: blocked);
             var plannedAt = DateTimeOffset.UtcNow;
@@ -262,8 +265,17 @@ public sealed partial class TargetPipeline
                         rejection?.Explanation ?? (waitReason == WaitReason.WaitingForSeeders
                             ? "No seeders yet, checking again soon"
                             : "No eligible source covers this item. Trying again later.");
+                    var metadataReadySinceStart = result.MetadataTimedOut &&
+                        Volatile.Read(ref lastMetadataReadyTicks) >= probeEpoch;
                     await WaitAsync(row, token, waitReason, text, lifetime.Token,
-                        result.MetadataTimedOut ? TimeSpan.FromSeconds(15) : null);
+                        result.MetadataTimedOut
+                            ? (metadataReadySinceStart ? TimeSpan.Zero : TimeSpan.FromSeconds(15))
+                            : null);
+                    if (metadataReadySinceStart)
+                    {
+                        Volatile.Write(ref metadataWakePending, 1);
+                        pipelineWakeup?.Signal();
+                    }
                 }
             }
             finally
