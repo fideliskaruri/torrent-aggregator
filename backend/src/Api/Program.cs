@@ -14,6 +14,7 @@ using TorrentFlow.Api.Desktop;
 using TorrentFlow.Api.Events;
 using TorrentFlow.Api.Notifications;
 using TorrentFlow.Api.Automation;
+using TorrentFlow.Domain;
 using TorrentFlow.Find;
 using TorrentFlow.Library.Jellyfin;
 using TorrentFlow.Requests;
@@ -167,14 +168,23 @@ try
         using var process = Process.GetCurrentProcess();
         app.Logger.LogInformation("Ready in {StartupMs} ms; working set {WorkingSetBytes} bytes",
             clock.ElapsedMilliseconds, process.WorkingSet64);
-        // Warm EF Core model in background so the first API query after boot is instant.
+        // Warm SQLite pool, EF Core query plans, and JSON serializer metadata in background so
+        // the first /api/health, /api/client/torrents, /api/browse, and /api/title requests are instant.
         _ = Task.Run(async () =>
         {
             try
             {
-                await using var db = await app.Services.GetRequiredService<IDbContextFactory<TorrentFlowDbContext>>()
-                    .CreateDbContextAsync();
+                _ = JsonSerializer.Serialize(new { status = "ok", live = true, ready = true }, SharedJson.Web);
+                _ = JsonSerializer.Serialize(new { ok = true }, CatalogProjection.Json);
+                await using var scope = app.Services.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<TorrentFlowDbContext>();
                 _ = db.Model;
+                await scope.ServiceProvider.GetRequiredService<StoreDatabase>().IsReadyAsync(CancellationToken.None);
+                _ = await db.Settings.AsNoTracking().Take(1).ToListAsync();
+                _ = await db.StorageRoots.AsNoTracking().Take(1).ToListAsync();
+                _ = await db.Targets.AsNoTracking().Take(1).ToListAsync();
+                _ = await db.Downloads.AsNoTracking().Take(1).ToListAsync();
+                _ = await db.Works.AsNoTracking().Take(1).ToListAsync();
             }
             catch { }
         });

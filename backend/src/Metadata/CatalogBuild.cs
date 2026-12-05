@@ -144,12 +144,16 @@ internal sealed partial class Catalog
             var tmdbLinked = builder.Links.FirstOrDefault(l => l.Provider == "tmdb");
             var canUseTmdb = tmdbLinked is not null && await tmdb.EnabledAsync(ct) &&
                 await CanUseListingAsync(new("tmdb", tmdbLinked.ExternalId, JsonFacts.Kind(kind)));
-            var imdbNamesTask = cinemeta.NamesAsync(identity.ExternalId, ct);
+            using var namesTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            namesTimeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+            var imdbNamesTask = cinemeta.NamesAsync(identity.ExternalId, namesTimeout.Token);
             var tmdbTask = canUseTmdb ? tmdb.DetailAsync(tmdbLinked!.ExternalId, kind, ct, refresh) : null;
             var animeTask = builder.Work.Anime == true && mapped.FirstOrDefault(e => e.AniList is not null)?.AniList is { } animeId
                 ? anilist.DetailAsync(animeId.ToString(), ct, refresh) : null;
-            var imdbNames = await imdbNamesTask;
-            if (imdbNames.Json?.Obj("data").Obj("title") is { ValueKind: JsonValueKind.Object } names)
+            ProviderAnswer? imdbNames = null;
+            try { imdbNames = await imdbNamesTask; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            if (imdbNames?.Json?.Obj("data").Obj("title") is { ValueKind: JsonValueKind.Object } names)
             {
                 var link = builder.Links.First(l => l.Provider == "imdb").Id;
                 builder.Name(names.Obj("titleText").Text("text"), NameLabel.English, link);
@@ -241,7 +245,9 @@ internal sealed partial class Catalog
         if (persisted is null)
             persisted = await PersistAsync(proposal, ct, anchorWorkId: known?.WorkId);
         if (persisted is null) return Missing("catalog_conflict", "This title changed while it was being refreshed. Try again.", false);
-        return new(await WithPremiereAsync(persisted, ct), answer.Failure,
+        var withPremiere = await WithPremiereAsync(persisted, ct);
+        RememberWork(withPremiere);
+        return new(withPremiere, answer.Failure,
             builder.Complete && persisted.Work.RefreshedAt is not null, builder.Stale);
 
         ImmutableArray<AnimeMapEntry> AllowedMap(ImmutableArray<AnimeMapEntry> entries) => [.. entries.Where(e =>
@@ -257,7 +263,7 @@ internal sealed partial class Catalog
     {
         if (builder.Work.Anime != true) return;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(4));
+        deadline.CancelAfter(TimeSpan.FromMilliseconds(1500));
         var names = builder.Names.Select(n => n.NormalizedValue).ToHashSet();
         var title = builder.Names.OrderBy(n => n.Label == NameLabel.English ? 0 : 1).FirstOrDefault()?.Value;
         if (title is null) return;

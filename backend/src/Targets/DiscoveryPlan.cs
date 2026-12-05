@@ -6,7 +6,8 @@ namespace TorrentFlow.Targets;
 
 public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, ProbeRegistry probes)
 {
-    private const int MetadataBatchSize = 3;
+    private const int MetadataBatchSize = 5;
+    private static readonly TimeSpan CoveredHigherProbeGrace = TimeSpan.FromMilliseconds(1500);
 
     public async Task<DiscoveryResult> RunAsync(WorkSnapshot work, TargetScope scope, Policy policy,
         PriorityLane lane, bool exhaust, CancellationToken cancellationToken,
@@ -46,6 +47,7 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
         }
         else
         {
+            var hedgeSent = false;
             try
             {
                 await foreach (var batch in find.SearchAsync(request, batches.Reader.ReadAllAsync(cancellationToken),
@@ -53,8 +55,20 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                 {
                     found = batch;
                     if (onBatch is not null) await onBatch(batch);
-                    if (!exhaust && !batch.Complete && (batch.TierComplete || (englishAudioFirst && batch.WaveComplete)))
-                        await EmitSearchFeedbackAsync(batches.Writer, batch, scope, targets, baseInput, excludedHashes);
+                    if (!exhaust && !batch.Complete)
+                    {
+                        if (batch.TierComplete || (englishAudioFirst && batch.WaveComplete))
+                        {
+                            hedgeSent = false;
+                            await EmitSearchFeedbackAsync(batches.Writer, batch, scope, targets, baseInput, excludedHashes,
+                                hedgeOnly: false);
+                        }
+                        else if (!hedgeSent && batch.Tier == SourceTier.Core && !batch.Candidates.IsEmpty)
+                        {
+                            hedgeSent = await EmitSearchFeedbackAsync(batches.Writer, batch, scope, targets, baseInput,
+                                excludedHashes, hedgeOnly: true);
+                        }
+                    }
                 }
             }
             finally { batches.Writer.TryComplete(); }
@@ -81,23 +95,33 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
             plan = shortlist.Candidates.IsEmpty
                 ? new([], shortlist.Rejections, [.. targets.Select(t => t.Id)])
                 : await ProbeCandidates(shortlist.Candidates);
-            if (!scope.Film && targets.All(t => t.PickedReleaseHash is null) &&
-                plan.UncoveredTargetIds.Length is > 0 and <= 6)
+            var englishOnlyExhaustEscalation = found.EarlyStopped && !plan.UncoveredTargetIds.IsEmpty && !exhaust;
+            if (targets.All(t => t.PickedReleaseHash is null) &&
+                (englishOnlyExhaustEscalation || (!scope.Film && plan.UncoveredTargetIds.Length is > 0 and <= 6)))
             {
                 var uncovered = plan.UncoveredTargetIds.ToHashSet(StringComparer.Ordinal);
-                var episodeIds = targets.Where(t => uncovered.Contains(t.Id) && t.EpisodeId is not null)
-                    .Select(t => t.EpisodeId!).Distinct(StringComparer.Ordinal).ToImmutableArray();
-                if (!episodeIds.IsEmpty && (!englishAudioFirst || !episodeIds.SequenceEqual(scope.EpisodeIds)))
+                var episodeIds = scope.Film
+                    ? ImmutableArray<string>.Empty
+                    : targets.Where(t => uncovered.Contains(t.Id) && t.EpisodeId is not null)
+                        .Select(t => t.EpisodeId!).Distinct(StringComparer.Ordinal).ToImmutableArray();
+                if (englishOnlyExhaustEscalation ||
+                    (!episodeIds.IsEmpty && (!englishAudioFirst || !episodeIds.SequenceEqual(scope.EpisodeIds))))
                 {
+                    var secondExcluded = englishOnlyExhaustEscalation && attemptedMetadata.Count > 0
+                        ? (excludedHashes ?? ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase))
+                            .Union(attemptedMetadata)
+                        : excludedHashes;
                     var secondRequest = request with
                     {
                         SessionId = Guid.NewGuid().ToString("N"),
-                        Scope = scope with { EpisodeIds = episodeIds, Film = false },
+                        Scope = scope.Film ? scope : scope with { EpisodeIds = episodeIds, Film = false },
+                        Exhaust = exhaust,
                     };
                     var secondBatches = new List<CandidateBatch>();
                     var secondFeedback = Channel.CreateUnbounded<SearchFeedback>();
                     if (exhaust) secondFeedback.Writer.TryComplete();
                     var secondTargets = targets.Where(t => uncovered.Contains(t.Id)).ToImmutableArray();
+                    var secondHedgeSent = false;
                     try
                     {
                         await foreach (var batch in find.SearchAsync(secondRequest,
@@ -105,9 +129,20 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                         {
                             secondBatches.Add(batch);
                             if (onBatch is not null) await onBatch(batch);
-                            if (!exhaust && !batch.Complete && (batch.TierComplete || (englishAudioFirst && batch.WaveComplete)))
-                                await EmitSearchFeedbackAsync(secondFeedback.Writer, batch, secondRequest.Scope, secondTargets,
-                                    baseInput with { Targets = secondTargets }, excludedHashes);
+                            if (!exhaust && !batch.Complete)
+                            {
+                                if (batch.TierComplete || (englishAudioFirst && batch.WaveComplete))
+                                {
+                                    secondHedgeSent = false;
+                                    await EmitSearchFeedbackAsync(secondFeedback.Writer, batch, secondRequest.Scope, secondTargets,
+                                        baseInput with { Targets = secondTargets }, secondExcluded, hedgeOnly: false);
+                                }
+                                else if (!secondHedgeSent && batch.Tier == SourceTier.Core && !batch.Candidates.IsEmpty)
+                                {
+                                    secondHedgeSent = await EmitSearchFeedbackAsync(secondFeedback.Writer, batch, secondRequest.Scope,
+                                        secondTargets, baseInput with { Targets = secondTargets }, secondExcluded, hedgeOnly: true);
+                                }
+                            }
                         }
                     }
                     finally { secondFeedback.Writer.TryComplete(); }
@@ -137,7 +172,7 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                             SourceRequests = found.SourceRequests + last.SourceRequests,
                             WindowSourceRequests = found.WindowSourceRequests + last.WindowSourceRequests,
                             RequestBudgetExhausted = found.RequestBudgetExhausted || last.RequestBudgetExhausted,
-                            EarlyStopped = found.EarlyStopped || last.EarlyStopped,
+                            EarlyStopped = englishOnlyExhaustEscalation ? last.EarlyStopped : (found.EarlyStopped || last.EarlyStopped),
                             ProvisionalStopped = found.ProvisionalStopped || last.ProvisionalStopped,
                         };
                         remainingProbeBudget += 6;
@@ -250,29 +285,34 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
             return results.ToImmutable();
         }
 
-        async Task EmitSearchFeedbackAsync(ChannelWriter<SearchFeedback> writer, CandidateBatch batch, TargetScope activeScope,
-            ImmutableArray<TargetRow> activeTargets, PlanInput planInput, ImmutableHashSet<string>? blocked)
+        async Task<bool> EmitSearchFeedbackAsync(ChannelWriter<SearchFeedback> writer, CandidateBatch batch, TargetScope activeScope,
+            ImmutableArray<TargetRow> activeTargets, PlanInput planInput, ImmutableHashSet<string>? blocked, bool hedgeOnly)
         {
             var eligiblePool = batch.Candidates.Where(c => blocked?.Contains(c.Release.Id) != true)
                 .DistinctBy(c => c.Release.Id, StringComparer.OrdinalIgnoreCase)
                 .Select(ApplyEnriched).ToImmutableArray();
             if (eligiblePool.IsEmpty)
             {
-                writer.TryWrite(new(batch.PoolRevision, [], false, Stop: false, NeedFallbackTier: true));
-                return;
+                if (!hedgeOnly)
+                    writer.TryWrite(new(batch.PoolRevision, [], false, Stop: false, NeedFallbackTier: true));
+                return false;
             }
             if (!englishAudioFirst)
             {
                 var preview = planner.Shortlist(planInput with { Pool = eligiblePool });
-                var seeded = preview.Candidates.Where(c => c.TrustedSeeders is >= 1).ToArray();
+                var minSeeders = hedgeOnly ? 5 : 1;
+                var seeded = preview.Candidates.Where(c => c.TrustedSeeders >= minSeeders).ToArray();
                 if (activeScope.Film)
                 {
                     var filmHealthy = seeded.Length > 0;
-                    writer.TryWrite(new(batch.PoolRevision, [], filmHealthy, Stop: filmHealthy, NeedFallbackTier: !filmHealthy)
+                    if (hedgeOnly && !filmHealthy) return false;
+                    writer.TryWrite(new(batch.PoolRevision, [], filmHealthy, Stop: !hedgeOnly && filmHealthy,
+                        NeedFallbackTier: !hedgeOnly && !filmHealthy)
                     {
                         HasHealthyRelease = filmHealthy,
+                        HedgeReady = hedgeOnly && filmHealthy,
                     });
-                    return;
+                    return hedgeOnly && filmHealthy;
                 }
                 var coveredEpisodes = activeTargets
                     .Where(t => t.EpisodeId is not null && seeded.Any(c =>
@@ -281,16 +321,19 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                         Covers(c.Release.Parsed, t)))
                     .Select(t => t.EpisodeId!).Distinct(StringComparer.Ordinal).ToImmutableArray();
                 var allCovered = activeScope.EpisodeIds.All(id => coveredEpisodes.Contains(id, StringComparer.Ordinal));
-                writer.TryWrite(new(batch.PoolRevision, coveredEpisodes, false, Stop: allCovered, NeedFallbackTier: !allCovered)
+                if (hedgeOnly && !allCovered) return false;
+                writer.TryWrite(new(batch.PoolRevision, coveredEpisodes, false, Stop: !hedgeOnly && allCovered,
+                    NeedFallbackTier: !hedgeOnly && !allCovered)
                 {
                     HasHealthyRelease = !coveredEpisodes.IsEmpty,
+                    HedgeReady = hedgeOnly && allCovered,
                 });
-                return;
+                return hedgeOnly && allCovered;
             }
 
             // English-first anime: never early-stop on unverified, unknown-audio, or Japanese-only releases.
             // Inspect up to 3 promising Nyaa candidates per checkpoint using the shared detail budget when
-            // confirmed Rank-0 English coverage is not yet established.
+            // confirmed Rank-0 English coverage is not yet established (never mid-wave during hedgeOnly).
             ImmutableArray<string> ConfirmedEpisodes(Candidate[] confirmed) => activeTargets
                 .Where(t => t.EpisodeId is not null && confirmed.Any(c =>
                     c.CoveredEpisodeIds.Contains(t.EpisodeId, StringComparer.Ordinal) ||
@@ -299,13 +342,14 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                 .Select(t => t.EpisodeId!).Distinct(StringComparer.Ordinal).ToImmutableArray();
 
             var englishPreview = planner.Shortlist(planInput with { Pool = eligiblePool });
-            var confirmedEnglish = englishPreview.Candidates.Where(IsConfirmedEnglish).ToArray();
+            var confirmedEnglish = englishPreview.Candidates.Where(c =>
+                IsConfirmedEnglish(c) && (!hedgeOnly || c.TrustedSeeders is >= 5)).ToArray();
             var coveredEnglish = activeScope.Film ? [] : ConfirmedEpisodes(confirmedEnglish);
             var allEnglishCovered = activeScope.Film
                 ? confirmedEnglish.Length > 0
                 : activeScope.EpisodeIds.All(id => coveredEnglish.Contains(id, StringComparer.Ordinal));
 
-            if (!allEnglishCovered && remainingAudioDetailBudget > 0)
+            if (!hedgeOnly && !allEnglishCovered && remainingAudioDetailBudget > 0)
             {
                 var uncoveredTargets = activeTargets
                     .Where(t => activeScope.Film || (t.EpisodeId is not null && !coveredEnglish.Contains(t.EpisodeId, StringComparer.Ordinal)))
@@ -334,12 +378,32 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                 }
             }
 
+            if (hedgeOnly && !allEnglishCovered) return false;
+            // Do not early-stop mid-tier on a sole low-seeder (<3) unprobed season pack while
+            // more waves remain in the current tier (prevents premature stop on bad single packs).
+            var strongEnoughToStop = allEnglishCovered;
+            if (strongEnoughToStop && !batch.TierComplete && !activeScope.Film)
+            {
+                strongEnoughToStop = activeTargets.All(t =>
+                {
+                    if (t.EpisodeId is null) return true;
+                    var matching = confirmedEnglish.Where(c =>
+                        c.CoveredEpisodeIds.Contains(t.EpisodeId, StringComparer.Ordinal) ||
+                        c.CoveredEpisodeIds.Contains(t.Id, StringComparer.Ordinal) ||
+                        Covers(c.Release.Parsed, t)).ToArray();
+                    return matching.Length >= 2 || matching.Any(c =>
+                        c.TrustedSeeders is >= 3 ||
+                        !(c.Release.Parsed.Pack || c.Release.Parsed.Kind is ReleaseKind.SeasonPack or ReleaseKind.MultiSeason or ReleaseKind.CompleteSeries));
+                });
+            }
             writer.TryWrite(new(batch.PoolRevision, coveredEnglish, activeScope.Film && allEnglishCovered,
-                Stop: allEnglishCovered, NeedFallbackTier: !allEnglishCovered)
+                Stop: !hedgeOnly && strongEnoughToStop, NeedFallbackTier: !hedgeOnly && !strongEnoughToStop)
             {
                 HasHealthyRelease = activeScope.Film ? allEnglishCovered : !coveredEnglish.IsEmpty,
-                ConfirmedEnglishAudio = allEnglishCovered,
+                ConfirmedEnglishAudio = strongEnoughToStop,
+                HedgeReady = hedgeOnly && strongEnoughToStop,
             });
+            return hedgeOnly && strongEnoughToStop;
         }
 
         ImmutableArray<Candidate> AudioCandidates(ImmutableArray<TargetRow> scopeTargets) =>
@@ -413,22 +477,31 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
 
             var remaining = ranked.Where(NeedsMetadata).ToList();
             var currentPlan = PlanReady(ranked);
+            DateTimeOffset? coveredGraceDeadline = null;
             try
             {
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!currentPlan.Assignments.IsEmpty && currentPlan.UncoveredTargetIds.IsEmpty &&
-                        !HasHigherPendingCandidate(ranked, currentPlan))
+                    var allAssigned = !currentPlan.Assignments.IsEmpty && currentPlan.UncoveredTargetIds.IsEmpty;
+                    if (allAssigned && !HasHigherPendingCandidate(ranked, currentPlan))
                         break;
+                    if (allAssigned && !HasHigherAudioRankPending(ranked, currentPlan))
+                    {
+                        coveredGraceDeadline ??= DateTimeOffset.UtcNow + CoveredHigherProbeGrace;
+                        if (DateTimeOffset.UtcNow >= coveredGraceDeadline.Value) break;
+                    }
 
                     LaunchProbes(remaining, ranked, currentPlan);
                     if (pendingProbes.Count == 0) break;
 
-                    var wait = metadataDeadline!.Value - DateTimeOffset.UtcNow;
+                    var effectiveDeadline = metadataDeadline!.Value;
+                    if (coveredGraceDeadline is { } grace && grace < effectiveDeadline)
+                        effectiveDeadline = grace;
+                    var wait = effectiveDeadline - DateTimeOffset.UtcNow;
                     if (wait <= TimeSpan.Zero)
                     {
-                        timedOut = true;
+                        if (!allAssigned) timedOut = true;
                         break;
                     }
 
@@ -438,7 +511,7 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                     cancellationToken.ThrowIfCancellationRequested();
                     if (completed == timer)
                     {
-                        timedOut = pendingProbes.Count > 0;
+                        if (!allAssigned) timedOut = pendingProbes.Count > 0;
                         break;
                     }
 
@@ -534,6 +607,26 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                 targets.All(t => t.PickedReleaseHash == candidate.Release.Id)) &&
             !candidatesWithFiles.Contains(candidate.Release.Id) &&
             !attemptedMetadata.Contains(candidate.Release.Id);
+
+        bool HasHigherAudioRankPending(ImmutableArray<Candidate> ranked, PlanResult currentPlan)
+        {
+            if (!englishAudioFirst || remainingProbeBudget <= 0) return false;
+            foreach (var assignment in currentPlan.Assignments)
+            {
+                if (pool.TryGetValue(assignment.Hash, out var assignedCandidate) &&
+                    AnimeAudioPolicy.Match(assignedCandidate) == AnimeAudioMatch.English)
+                    continue;
+                var selectedIndex = IndexOf(ranked, assignment.Hash);
+                if (selectedIndex <= 0) continue;
+                var assignedTargets = assignment.TargetIds.ToHashSet(StringComparer.Ordinal);
+                if (ranked.Take(selectedIndex).Any(candidate =>
+                        AnimeAudioPolicy.Match(candidate) == AnimeAudioMatch.English &&
+                        (NeedsMetadata(candidate) || pendingProbes.Values.Any(p => p.Release.Id.Equals(candidate.Release.Id, StringComparison.OrdinalIgnoreCase))) &&
+                        CoverageCount(candidate, assignedTargets) > 0))
+                    return true;
+            }
+            return false;
+        }
 
         bool HasHigherPendingCandidate(ImmutableArray<Candidate> ranked, PlanResult currentPlan)
         {

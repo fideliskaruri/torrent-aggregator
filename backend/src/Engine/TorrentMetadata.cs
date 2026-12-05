@@ -8,30 +8,35 @@ internal static class TorrentMetadata
 {
     internal sealed record Result(Torrent? Torrent, MagnetLink? Magnet, byte[]? Bytes = null);
 
+    private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        MaxConnectionsPerServer = 16,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(2),
+        ConnectCallback = async (context, token) =>
+        {
+            var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
+            if (addresses.Length == 0 || addresses.Any(IsPrivate)) throw new IOException("Private metadata addresses are not allowed.");
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                await socket.ConnectAsync(addresses, context.DnsEndPoint.Port, token);
+                return new NetworkStream(socket, true);
+            }
+            catch { socket.Dispose(); throw; }
+        },
+    })
+    { Timeout = Timeout.InfiniteTimeSpan };
+
     internal static async Task<Result> LoadAsync(string address, string? expectedHash, CancellationToken ct)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri))
             throw new ArgumentException("Torrent metadata requires a public HTTP or HTTPS address.");
-        using var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            ConnectCallback = async (context, token) =>
-            {
-                var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-                if (addresses.Length == 0 || addresses.Any(IsPrivate)) throw new IOException("Private metadata addresses are not allowed.");
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
-                try
-                {
-                    await socket.ConnectAsync(addresses, context.DnsEndPoint.Port, token);
-                    return new NetworkStream(socket, true);
-                }
-                catch { socket.Dispose(); throw; }
-            },
-        };
         const int sizeLimit = 20 * 1024 * 1024;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(6));
-        using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        var http = SharedHttp;
         for (var redirects = 0; ; redirects++)
         {
             if (uri.Scheme == "magnet")

@@ -16,7 +16,24 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
     private readonly ConcurrentDictionary<string, Lazy<Task<MetadataResult>>> resolutions = new();
     private readonly ConcurrentDictionary<string, (MetadataResult Result, DateTimeOffset Until)> partialAnswers = new();
     private readonly ConcurrentDictionary<string, (string WorkId, DateTimeOffset Until)> resolvedQueries = new();
+    private readonly ConcurrentDictionary<string, (WorkSnapshot Work, DateTimeOffset Until)> workCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (CatalogResult Result, DateTimeOffset Until)> searchCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> backgroundRefreshes = new(StringComparer.Ordinal);
+
+    private void RememberWork(WorkSnapshot snapshot)
+    {
+        if (workCache.Count >= 512)
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var pair in workCache)
+                if (pair.Value.Until <= now) workCache.TryRemove(pair.Key, out _);
+            if (workCache.Count >= 512) workCache.Clear();
+        }
+        var until = DateTimeOffset.UtcNow.AddMinutes(3);
+        workCache[snapshot.Work.Id] = (snapshot, until);
+        if (!string.IsNullOrEmpty(snapshot.Work.WorkKey))
+            workCache[snapshot.Work.WorkKey] = (snapshot, until);
+    }
 
     public Task<BrowseResult> BrowseAsync(BrowseQuery query, CancellationToken cancellationToken) => browse.BrowseAsync(query, cancellationToken);
     public Task<MetadataExtras?> ExtrasAsync(MetadataQuery query, int? season, CancellationToken cancellationToken) => browse.ExtrasAsync(query, season, cancellationToken, ResolveAsync);
@@ -91,6 +108,19 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
 
     public async Task<MetadataResult> GetWorkAsync(string workId, bool refresh, CancellationToken cancellationToken)
     {
+        if (!refresh && workCache.TryGetValue(workId, out var mem) && mem.Until > DateTimeOffset.UtcNow &&
+            IsUsableCache(mem.Work))
+        {
+            var fresh = IsFresh(mem.Work, DateTimeOffset.UtcNow);
+            if (!fresh)
+            {
+                var stalePrimary = mem.Work.Links.FirstOrDefault(l => l.IsPrimary && l.Status == LinkStatus.Verified);
+                if (stalePrimary is not null)
+                    ScheduleBackgroundRefresh(new(stalePrimary.Provider, stalePrimary.ExternalId,
+                        stalePrimary.ProviderKind ?? JsonFacts.Kind(mem.Work.Work.Kind)));
+            }
+            return new(mem.Work, null, true, !fresh);
+        }
         var cached = await SnapshotAsync(workId, cancellationToken);
         if (cached is null)
         {
@@ -111,7 +141,9 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
                     ScheduleBackgroundRefresh(new(stalePrimary.Provider, stalePrimary.ExternalId,
                         stalePrimary.ProviderKind ?? JsonFacts.Kind(cached.Work.Kind)));
             }
-            return new(await WithPremiereAsync(cached, cancellationToken), null, true, !fresh);
+            var enriched = await WithPremiereAsync(cached, cancellationToken);
+            RememberWork(enriched);
+            return new(enriched, null, true, !fresh);
         }
         var primary = cached.Links.FirstOrDefault(l => l.IsPrimary && l.Status == LinkStatus.Verified);
         if (primary is null) return new(cached, null, false, true);

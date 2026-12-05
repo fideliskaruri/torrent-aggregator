@@ -17,11 +17,16 @@ internal sealed record TitleTransferProjection(TitleTransfer? Film,
 internal static class TitleTransfers
 {
     internal static async Task<TitleTransferProjection> ReadAsync(string workId, TargetPipeline pipeline,
-        TorrentFlowDbContext db, CancellationToken ct)
+        TorrentFlowDbContext db, CancellationToken ct,
+        IReadOnlyList<TargetRow>? preloadedTargets = null,
+        IReadOnlyList<MediaFileRow>? preloadedMedia = null,
+        WorkSnapshot? preloadedWork = null)
     {
-        var rawTargets = await db.Targets.AsNoTracking()
-            .Where(target => target.WorkId == workId && target.State != TargetState.Removed)
-            .ToListAsync(ct);
+        var rawTargets = preloadedTargets is not null
+            ? preloadedTargets.Where(target => target.State != TargetState.Removed).ToList()
+            : await db.Targets.AsNoTracking()
+                .Where(target => target.WorkId == workId && target.State != TargetState.Removed)
+                .ToListAsync(ct);
         var targets = rawTargets
             .GroupBy(target => target.EpisodeId)
             .Select(group => group.OrderByDescending(target => target.UpdatedAt).First())
@@ -42,19 +47,31 @@ internal static class TitleTransfers
             : await db.DownloadFiles.AsNoTracking().Where(file => downloadIds.Contains(file.DownloadId))
                 .ToListAsync(ct);
         var present = targets.Any(target => target.State == TargetState.Done)
-            ? (await db.MediaFiles.AsNoTracking()
-                .Where(file => file.WorkId == workId && file.Status == FilePresence.Present)
-                .Select(file => file.EpisodeId).ToListAsync(ct)).ToHashSet()
+            ? preloadedMedia is not null
+                ? preloadedMedia.Where(file => file.Status == FilePresence.Present).Select(file => file.EpisodeId).ToHashSet()
+                : (await db.MediaFiles.AsNoTracking()
+                    .Where(file => file.WorkId == workId && file.Status == FilePresence.Present)
+                    .Select(file => file.EpisodeId).ToListAsync(ct)).ToHashSet()
             : new HashSet<string?>();
         Dictionary<string, (int Season, int Number)> episodes = [];
         if (targets.Any(target => target.EpisodeId is not null))
         {
-            var seasons = await db.Seasons.AsNoTracking().Where(season => season.WorkId == workId)
-                .ToDictionaryAsync(season => season.Id, season => season.Number, ct);
-            var seasonIds = seasons.Keys.ToArray();
-            if (seasonIds.Length > 0)
-                episodes = await db.Episodes.AsNoTracking().Where(episode => seasonIds.Contains(episode.SeasonId))
-                    .ToDictionaryAsync(episode => episode.Id, episode => (Season: seasons[episode.SeasonId], episode.Number), ct);
+            if (preloadedWork is not null)
+            {
+                var seasons = preloadedWork.Seasons.ToDictionary(season => season.Id, season => season.Number);
+                foreach (var episode in preloadedWork.Episodes)
+                    if (seasons.TryGetValue(episode.SeasonId, out var seasonNumber))
+                        episodes[episode.Id] = (seasonNumber, episode.Number);
+            }
+            else
+            {
+                var seasons = await db.Seasons.AsNoTracking().Where(season => season.WorkId == workId)
+                    .ToDictionaryAsync(season => season.Id, season => season.Number, ct);
+                var seasonIds = seasons.Keys.ToArray();
+                if (seasonIds.Length > 0)
+                    episodes = await db.Episodes.AsNoTracking().Where(episode => seasonIds.Contains(episode.SeasonId))
+                        .ToDictionaryAsync(episode => episode.Id, episode => (Season: seasons[episode.SeasonId], episode.Number), ct);
+            }
         }
         var liveByDownload = downloadIds.Length == 0
             ? new Dictionary<string, EngineSnapshot>(StringComparer.Ordinal)
