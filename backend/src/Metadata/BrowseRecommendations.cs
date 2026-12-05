@@ -152,17 +152,35 @@ internal sealed partial class Browse
         var primary = work.Links.FirstOrDefault(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified);
         int? votes = null;
         string? certification = null;
+        string? status = null;
+        ImmutableArray<string> directors = [];
+        ImmutableArray<string> cast = [];
         WorkSnapshot? partOf = null;
         // Title similarity is provider-backed only. Home's generic fallback is a different task.
-        var recommendations = await ProviderRecommendationsAsync(work, cancellationToken);
+        var recommendationsTask = ProviderRecommendationsAsync(work, cancellationToken);
+        var detailTask = primary?.Provider == "tmdb"
+            ? tmdb.DetailAsync(primary.ExternalId, work.Work.Kind, cancellationToken, false)
+            : null;
+        var recommendations = await recommendationsTask;
         var similar = await StoreRecommendationsAsync(recommendations.Works, [work.Work.Id], 12, cancellationToken);
-        if (primary?.Provider == "tmdb")
+        if (detailTask is not null)
         {
-            var detail = await tmdb.DetailAsync(primary.ExternalId, work.Work.Kind, cancellationToken, false);
+            var detail = await detailTask;
             votes = detail.Json?.Int("vote_count");
+            if (work.Work.Kind == WorkKind.Series) status = detail.Json?.Text("status");
             certification = detail.Json?.Obj("release_dates").Obj("results").Items()
                 .Where(c => c.Text("iso_3166_1") == "US").SelectMany(c => c.Obj("release_dates").Items())
                 .Select(c => c.Text("certification")).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
+            if (detail.Json?.Obj("credits") is { ValueKind: JsonValueKind.Object } credits)
+            {
+                directors = [.. credits.Obj("crew").Items()
+                    .Where(c => string.Equals(c.Text("job"), "Director", StringComparison.OrdinalIgnoreCase))
+                    .Select(c => c.Text("name")).OfType<string>()
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(3)];
+                cast = [.. credits.Obj("cast").Items()
+                    .Select(c => c.Text("name")).OfType<string>()
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(6)];
+            }
             if (detail.Json?.Obj("belongs_to_collection") is { ValueKind: JsonValueKind.Object } collection)
             {
                 var collectionId = collection.Text("id");
@@ -188,6 +206,9 @@ internal sealed partial class Browse
             SimilarComplete = recommendations.Complete,
             SimilarStale = recommendations.Stale,
             SimilarFailure = recommendations.Failure,
+            Status = status,
+            Directors = directors,
+            Cast = cast,
         };
     }
 

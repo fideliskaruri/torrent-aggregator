@@ -866,86 +866,6 @@ namespace TorrentFlow.Store.Migrations
                         });
                 });
 
-            modelBuilder.Entity("TorrentFlow.Domain.JellyfinLibraryPathRow", b =>
-                {
-                    b.Property<string>("Id")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("AddedAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("addedAt");
-
-                    b.Property<string>("Kind")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("kind");
-
-                    b.Property<string>("LibraryItemId")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("libraryItemId");
-
-                    b.Property<string>("LibraryName")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("libraryName");
-
-                    b.Property<string>("RootId")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("rootId");
-
-                    b.Property<string>("ServerId")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("serverId");
-
-                    b.Property<string>("ServerPath")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("serverPath");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex(new[] { "ServerId", "LibraryItemId", "ServerPath" }, "IX_JellyfinLibraryPaths_serverId_libraryItemId_serverPath")
-                        .IsUnique();
-
-                    b.ToTable("JellyfinLibraryPaths", null, t =>
-                        {
-                            t.Property("Id")
-                                .HasColumnName("id");
-                        });
-                });
-
-            modelBuilder.Entity("TorrentFlow.Domain.JellyfinSuggestionDismissalRow", b =>
-                {
-                    b.Property<string>("UserId")
-                        .HasColumnType("TEXT")
-                        .HasColumnName("userId");
-
-                    b.Property<string>("WorkId")
-                        .HasColumnType("TEXT")
-                        .HasColumnName("workId");
-
-                    b.Property<int>("Season")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("season");
-
-                    b.Property<int>("Episode")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("episode");
-
-                    b.Property<string>("DismissedAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("dismissedAt");
-
-                    b.HasKey("UserId", "WorkId", "Season", "Episode");
-
-                    b.ToTable("JellyfinSuggestionDismissals", (string)null);
-                });
-
             modelBuilder.Entity("TorrentFlow.Domain.MediaFileRow", b =>
                 {
                     b.Property<string>("Id")
@@ -1747,83 +1667,6 @@ namespace TorrentFlow.Store.Migrations
                         });
                 });
 
-            modelBuilder.Entity("TorrentFlow.Domain.SearchCacheRow", b =>
-                {
-                    b.Property<string>("Id")
-                        .HasColumnType("TEXT");
-
-                    b.Property<bool>("Complete")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("complete");
-
-                    b.Property<string>("CreatedAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("createdAt");
-
-                    b.Property<long>("CredentialRevision")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("credentialRevision");
-
-                    b.Property<string>("ExpiresAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("expiresAt");
-
-                    b.Property<string>("NormalizedQuery")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("normalizedQuery");
-
-                    b.Property<int>("ParserVersion")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("parserVersion");
-
-                    b.Property<string>("Payload")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("payloadJson");
-
-                    b.Property<string>("ScopeKey")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("scopeKey");
-
-                    b.Property<string>("SourceId")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("sourceId");
-
-                    b.Property<long>("SourceRevision")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("sourceRevision");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex(new[] { "ExpiresAt" }, "IX_SearchCache_expiresAt_all");
-
-                    b.HasIndex(new[] { "NormalizedQuery", "ExpiresAt" }, "IX_SearchCache_normalizedQuery_expiresAt_all");
-
-                    b.HasIndex(new[] { "NormalizedQuery", "ScopeKey", "SourceId", "SourceRevision", "CredentialRevision", "ParserVersion" }, "IX_SearchCache_normalizedQuery_scopeKey_sourceId_sourceRevision_credentialRevision_parserVersion_all")
-                        .IsUnique();
-
-                    b.ToTable("SearchCache", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_SearchCache_complete", "\"complete\" IN (0,1)");
-
-                            t.HasCheckConstraint("CK_SearchCache_credentialRevision", "\"credentialRevision\" >= 0");
-
-                            t.HasCheckConstraint("CK_SearchCache_parserVersion", "\"parserVersion\" >= 0");
-
-                            t.HasCheckConstraint("CK_SearchCache_payloadJson", "json_valid(\"payloadJson\")");
-
-                            t.HasCheckConstraint("CK_SearchCache_sourceRevision", "\"sourceRevision\" >= 0");
-
-                            t.Property("Id")
-                                .HasColumnName("id");
-                        });
-                });
-
             modelBuilder.Entity("TorrentFlow.Domain.SeasonRow", b =>
                 {
                     b.Property<string>("Id")
@@ -2208,9 +2051,9 @@ namespace TorrentFlow.Store.Migrations
 
                     b.HasIndex(new[] { "BatchId" }, "IX_Target_batchId_all");
 
-                    b.HasIndex(new[] { "DestinationRootId" }, "IX_Target_destinationRootId_all");
-
                     b.HasIndex(new[] { "ChosenReleaseHash" }, "IX_Target_chosenReleaseHash_all");
+
+                    b.HasIndex(new[] { "DestinationRootId" }, "IX_Target_destinationRootId_all");
 
                     b.HasIndex(new[] { "EpisodeId" }, "IX_Target_episodeId_episodeIdISNOTNULL")
                         .IsUnique()
@@ -2303,94 +2146,6 @@ namespace TorrentFlow.Store.Migrations
 
                             t.Property("Id")
                                 .HasColumnName("id");
-                        });
-                });
-
-            modelBuilder.Entity("TorrentFlow.Domain.VerdictRow", b =>
-                {
-                    b.Property<string>("Id")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Band")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("band");
-
-                    b.Property<int>("ByteSendingPeers")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("byteSendingPeers");
-
-                    b.Property<long>("BytesDelivered")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("bytesDelivered");
-
-                    b.Property<string>("CheckedAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("checkedAt");
-
-                    b.Property<int>("ConnectedPeers")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("connectedPeers");
-
-                    b.Property<int>("ConnectedSeeders")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("connectedSeeders");
-
-                    b.Property<string>("ExpiresAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("expiresAt");
-
-                    b.Property<string>("ProbeMetrics")
-                        .HasColumnType("TEXT")
-                        .HasColumnName("probeMetricsJson");
-
-                    b.Property<int>("ProbeVersion")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("probeVersion");
-
-                    b.Property<string>("Reason")
-                        .IsRequired()
-                        .HasColumnType("TEXT")
-                        .HasColumnName("reason");
-
-                    b.Property<int>("SampleMilliseconds")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("sampleMilliseconds");
-
-                    b.Property<int?>("ScrapedSeeders")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("scrapedSeeders");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex(new[] { "CheckedAt" }, "IX_Verdict_checkedAt_all");
-
-                    b.HasIndex(new[] { "ExpiresAt" }, "IX_Verdict_expiresAt_all");
-
-                    b.ToTable("Verdict", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_Verdict_band", "\"band\" IN ('good','weak','dead','unknown')");
-
-                            t.HasCheckConstraint("CK_Verdict_byteSendingPeers", "\"byteSendingPeers\" >= 0");
-
-                            t.HasCheckConstraint("CK_Verdict_bytesDelivered", "\"bytesDelivered\" >= 0");
-
-                            t.HasCheckConstraint("CK_Verdict_connectedPeers", "\"connectedPeers\" >= 0");
-
-                            t.HasCheckConstraint("CK_Verdict_connectedSeeders", "\"connectedSeeders\" >= 0");
-
-                            t.HasCheckConstraint("CK_Verdict_probeMetricsJson", "json_valid(\"probeMetricsJson\")");
-
-                            t.HasCheckConstraint("CK_Verdict_probeVersion", "\"probeVersion\" >= 0");
-
-                            t.HasCheckConstraint("CK_Verdict_sampleMilliseconds", "\"sampleMilliseconds\" >= 0");
-
-                            t.HasCheckConstraint("CK_Verdict_scrapedSeeders", "\"scrapedSeeders\" >= 0");
-
-                            t.Property("Id")
-                                .HasColumnName("hash");
                         });
                 });
 
@@ -2584,6 +2339,8 @@ namespace TorrentFlow.Store.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("SeasonId");
+
+                    b.HasIndex(new[] { "Provider", "ExternalId" }, "IX_WorkLink_provider_externalId_all");
 
                     b.HasIndex(new[] { "WorkId" }, "IX_WorkLink_workId_isPrimary1")
                         .IsUnique()
@@ -3220,16 +2977,6 @@ namespace TorrentFlow.Store.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_Target_Work_workId");
-                });
-
-            modelBuilder.Entity("TorrentFlow.Domain.VerdictRow", b =>
-                {
-                    b.HasOne("TorrentFlow.Domain.ReleaseRow", null)
-                        .WithMany()
-                        .HasForeignKey("Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("FK_Verdict_Release_hash");
                 });
 
             modelBuilder.Entity("TorrentFlow.Domain.WatchItemRow", b =>

@@ -48,7 +48,7 @@ internal sealed class TmdbClient(ProviderHttp http, IDbContextFactory<TorrentFlo
             (year is { } y ? "&" + (kind == WorkKind.Series ? "first_air_date_year" : "year") + "=" + y : ""),
             ct, ttl: TimeSpan.FromMinutes(5));
 
-    private static string DetailQuery(WorkKind kind) => "append_to_response=alternative_titles,external_ids," +
+    private static string DetailQuery(WorkKind kind) => "append_to_response=alternative_titles,external_ids,credits," +
         (kind == WorkKind.Series ? "content_ratings" : "release_dates");
 
     internal Task<ProviderAnswer> DetailAsync(string id, WorkKind kind, CancellationToken ct, bool force) =>
