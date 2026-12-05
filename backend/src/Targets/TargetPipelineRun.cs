@@ -16,6 +16,7 @@ public sealed partial class TargetPipeline
     public Task<TargetSnapshot> ReadAsync(CancellationToken ct) => ReadCoreAsync(ct, true);
     // Transfer/list consumers do not need the potentially large diagnostic attempt payloads.
     public Task<TargetSnapshot> ReadTransfersAsync(CancellationToken ct) => ReadCoreAsync(ct, false);
+    public Task<ImmutableArray<EngineSnapshot>> ReadLiveSnapshotsAsync(CancellationToken ct) => engine.ReadSnapshotAsync(ct);
     private async Task<TargetSnapshot> ReadCoreAsync(CancellationToken ct, bool history)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -41,28 +42,46 @@ public sealed partial class TargetPipeline
         await transfers.RecoverAsync(ChangeTransferAsync, ct);
     }
 
-    internal async Task TickAsync(CancellationToken ct)
+    private static readonly TimeSpan ActiveWait = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan MaxIdleWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MinIdleWait = TimeSpan.FromMilliseconds(50);
+
+    internal async Task TickAsync(CancellationToken ct) => _ = await TickAndComputeWaitAsync(ct);
+
+    private async Task<TimeSpan> TickAndComputeWaitAsync(CancellationToken ct)
     {
         await rawDownloads.TickAsync(ct);
-        if (!await CanRunAsync(ct)) return;
+        if (!await CanRunAsync(ct)) return MaxIdleWait;
         foreach (var flight in flights.Where(f => f.Value.IsCompleted)) flights.TryRemove(flight.Key, out _);
         await transfers.TickAsync(ChangeTransferAsync, stateGate, ct);
         var snapshot = await ReadTransfersAsync(ct);
-        await RecoverStallsAsync(snapshot, ct);
-        await using var scope = scopes.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<TargetStore>();
+        if (snapshot.Live.Any(l => l.Active && !l.Complete && (l.StalledMetadata || l.StalledProgress)))
+        {
+            await RecoverStallsAsync(snapshot, ct);
+            snapshot = await ReadTransfersAsync(ct);
+        }
         var now = DateTimeOffset.UtcNow;
-        snapshot = await ReadTransfersAsync(ct);
-        var episodes = await store.ListAsync<EpisodeRow>(null, ct);
-        var due = TargetQueue.Order(snapshot.Targets.Where(t => t.State == TargetState.Wanted ||
+        var dueTargets = TargetQueue.Order(snapshot.Targets.Where(t => t.State == TargetState.Wanted ||
             t.State == TargetState.Waiting && t.NextTryAt <= now &&
                 t.ReasonCode != WaitReason.Paused &&
-                t.ResumeState is not (TargetState.Filing or TargetState.Fetching)))
-            // A picked source is searched on its own: discovery fetches only that release for the whole group.
-            // Targets with different manual destinations are also kept separate so placement never mixes folders.
-            .GroupBy(t => (t.WorkId, SeasonId: t.EpisodeId is null ? null :
-                episodes.FirstOrDefault(e => e.Id == t.EpisodeId)?.SeasonId, t.PickedReleaseHash,
-                t.DestinationRootId, DestinationKey: t.DestinationDirectory is { } path ? LibraryPaths.PhysicalKey(path) : null));
+                t.ResumeState is not (TargetState.Filing or TargetState.Fetching))).ToArray();
+        Dictionary<string, string> episodeSeasons = [];
+        if (dueTargets.Length > 0)
+        {
+            var episodeIds = dueTargets.Where(t => t.EpisodeId is not null).Select(t => t.EpisodeId!).Distinct().ToArray();
+            if (episodeIds.Length > 0)
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var store = scope.ServiceProvider.GetRequiredService<TargetStore>();
+                var episodes = await store.ListAsync<EpisodeRow>(e => episodeIds.Contains(e.Id), ct);
+                episodeSeasons = episodes.ToDictionary(e => e.Id, e => e.SeasonId);
+            }
+        }
+        // A picked source is searched on its own: discovery fetches only that release for the whole group.
+        // Targets with different manual destinations are also kept separate so placement never mixes folders.
+        var due = dueTargets.GroupBy(t => (t.WorkId, SeasonId: t.EpisodeId is null ? null :
+            episodeSeasons.GetValueOrDefault(t.EpisodeId), t.PickedReleaseHash,
+            t.DestinationRootId, DestinationKey: t.DestinationDirectory is { } path ? LibraryPaths.PhysicalKey(path) : null));
         foreach (var group in due)
         {
             if (flights.Count >= maximumScopes) break;
@@ -80,6 +99,33 @@ public sealed partial class TargetPipeline
             var key = "scope:" + intent.Id;
             if (!flights.ContainsKey(key)) flights[key] = MaterializeAsync([intent], ct);
         }
+        if (!flights.IsEmpty ||
+            snapshot.Targets.Any(t => t.State is TargetState.Wanted or TargetState.Searching or TargetState.Fetching or TargetState.Filing) ||
+            snapshot.RawIntents.Any(r => snapshot.Downloads.Any(d => d.Id == r.Id && d.FinishedAt is null)) ||
+            snapshot.Live.Any(l => l.Active))
+            return ActiveWait;
+
+        DateTimeOffset? earliest = null;
+        foreach (var target in snapshot.Targets)
+        {
+            if (target.State == TargetState.Waiting &&
+                target.ReasonCode != WaitReason.Paused &&
+                target.ResumeState is not (TargetState.Filing or TargetState.Fetching) &&
+                target.NextTryAt is { } next &&
+                (earliest is null || next < earliest.Value))
+                earliest = next;
+        }
+        foreach (var intent in snapshot.Scopes)
+        {
+            if (intent.State == ScopeIntentState.Pending &&
+                intent.NextTryAt is { } next &&
+                (earliest is null || next < earliest.Value))
+                earliest = next;
+        }
+        if (earliest is null) return MaxIdleWait;
+        var wait = earliest.Value - DateTimeOffset.UtcNow;
+        if (wait < MinIdleWait) return MinIdleWait;
+        return wait > MaxIdleWait ? MaxIdleWait : wait;
     }
 
     private async Task MaterializeAsync(IEnumerable<ScopeIntentRow> pending, CancellationToken ct)
@@ -122,7 +168,11 @@ public sealed partial class TargetPipeline
                     Version = intent.Version + 1,
                 }, intent.Version, null)], [], ct);
             }
-            finally { stateGate.Release(); }
+            finally
+            {
+                stateGate.Release();
+                pipelineWakeup?.Signal();
+            }
         }
     }
 
@@ -242,6 +292,7 @@ public sealed partial class TargetPipeline
                     t.State == TargetState.Searching))
                     await ChangeAsync(row.Id, token, TargetState.Wanted, CancellationToken.None);
             }
+            pipelineWakeup?.Signal();
         }
     }
 
@@ -276,12 +327,24 @@ public sealed partial class TargetPipeline
             try
             {
                 await pipeline.RecoverAsync(stoppingToken);
-                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
-                while (await timer.WaitForNextTickAsync(stoppingToken))
+                while (!stoppingToken.IsCancellationRequested)
                 {
-                    try { await pipeline.TickAsync(stoppingToken); }
+                    var delay = ActiveWait;
+                    try { delay = await pipeline.TickAndComputeWaitAsync(stoppingToken); }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-                    catch (Exception ex) { logger.LogWarning(ex, "Targets worker tick failed"); }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Targets worker tick failed");
+                        delay = ActiveWait;
+                    }
+                    try
+                    {
+                        if (pipeline.pipelineWakeup is { } signal)
+                            await signal.WaitAsync(delay, stoppingToken);
+                        else
+                            await Task.Delay(delay, stoppingToken);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
                 }
             }
             finally

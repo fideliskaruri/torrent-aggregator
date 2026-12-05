@@ -7,7 +7,7 @@ namespace TorrentFlow.Metadata;
 
 internal sealed partial class Browse
 {
-    private async Task<(BrowseRail? Rail, bool Stale)> RailAsync(RailSpec spec, string? genre, CancellationToken ct,
+    private async Task<(BrowseRail? Rail, bool Stale, bool FromCache)> RailAsync(RailSpec spec, string? genre, CancellationToken ct,
         Lazy<Dictionary<string, Task<ProviderAnswer[]>>>? anime, MetadataSettings configured, bool hasTmdb,
         bool replenish = false)
     {
@@ -20,10 +20,10 @@ internal sealed partial class Browse
         if (!replenish && previous is not null && previous.ExpiresAt > DateTimeOffset.UtcNow && previous.Payload.Text("feed") == feed &&
             previous.Provider == preferred && previous.Complete && previous.Payload.Obj("entries") is { ValueKind: JsonValueKind.Array } entries &&
             entries.GetArrayLength() > 0)
-            return (await ReadRailAsync(previous, spec.Title, ct), false);
+            return (await ReadRailAsync(previous, spec.Title, ct), false, true);
         if (spec.Type == "anime" && !configured.EnabledProviders.Contains("anilist") ||
             spec.Type != "anime" && !hasTmdb && (spec.CineCatalog.Length == 0 || !configured.EnabledProviders.Contains("cinemeta")))
-            return (null, false);
+            return (null, false, true);
         var candidates = new List<WorkSnapshot>();
         if (replenish && previous is not null && await ReadRailAsync(previous, spec.Title, ct) is { } priorRail)
             candidates.AddRange(priorRail.Works);
@@ -55,8 +55,8 @@ internal sealed partial class Browse
                 provider = fetched.Provider;
             }
         }
-        if (failed && previous is not null) return (await ReadRailAsync(previous, spec.Title, ct), true);
-        if (failed || candidates.Count == 0) return (null, true);
+        if (failed && previous is not null) return (await ReadRailAsync(previous, spec.Title, ct), true, true);
+        if (failed || candidates.Count == 0) return (null, true, false);
         var stored = candidates.Where(w => !string.IsNullOrWhiteSpace(w.Work.PosterUrl))
             .DistinctBy(w => w.Work.WorkKey).Take(96).ToArray();
         var now = DateTimeOffset.UtcNow;
@@ -74,7 +74,7 @@ internal sealed partial class Browse
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException ex) when (ProviderHttp.Conflict(ex)) { }
         }
-        return (new(spec.Id, spec.Title, [.. stored]), false);
+        return (new(spec.Id, spec.Title, [.. stored]), false, false);
     }
 
     private async Task<RailCandidates> AnimeRailAsync(RailSpec spec,

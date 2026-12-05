@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using TorrentFlow.Domain;
 
 namespace TorrentFlow.Metadata;
@@ -10,8 +11,8 @@ internal sealed partial class Catalog
 {
     private async Task<MetadataResult> BuildAsync(ProviderId identity, bool refresh, CancellationToken ct)
     {
-        var priorLinks = await LinksAsync(ct);
-        var known = priorLinks.FirstOrDefault(l => l.Status == LinkStatus.Verified && SameId(l, identity));
+        var identityLinks = await FindLinksAsync(IdentityPairs(identity), ct, verifiedOnly: true);
+        var known = identityLinks.FirstOrDefault(l => l.Status == LinkStatus.Verified && SameId(l, identity));
         if (!refresh && known is not null)
         {
             var knownWork = await SnapshotAsync(known.WorkId, ct);
@@ -21,6 +22,12 @@ internal sealed partial class Catalog
                 && (knownWork.Work.Kind == WorkKind.Film || !knownWork.Seasons.IsEmpty)
                 && knownWork.Seasons.All(s => s.MappingStatus == MappingStatus.Confirmed))
                 return new(await WithPremiereAsync(knownWork, ct), null, true, false);
+        }
+        List<WorkLinkRow> knownLinks = [];
+        if (known is not null)
+        {
+            await using var db = await dbs.CreateDbContextAsync(ct);
+            knownLinks = await db.WorkLinks.AsNoTracking().Where(l => l.WorkId == known.WorkId).ToListAsync(ct);
         }
         await map.LoadAsync(ct);
         if (map.Version == "none" && identity.Provider is "anilist" or "mal" or "tvdb")
@@ -37,7 +44,7 @@ internal sealed partial class Catalog
             return FromAnswer(lookup);
         }
         var builder = new WorkBuilder(identity);
-        builder.RejectedAnimeIds.UnionWith(priorLinks.Where(l => l.WorkId == known?.WorkId &&
+        builder.RejectedAnimeIds.UnionWith(knownLinks.Where(l =>
             l.Provider == "anilist" && l.Status == LinkStatus.Rejected).Select(l => l.ExternalId));
         ProviderAnswer answer;
         if (identity.Provider is "anilist" or "mal")
@@ -50,10 +57,18 @@ internal sealed partial class Catalog
             MapAnime(builder, media);
             mapped = AllowedMap(map.Find(new("anilist", aniId, null)));
             ApplyMap(builder, mapped, map);
-            if (builder.Work.Kind == WorkKind.Series &&
-                mapped.SelectMany(e => e.Imdb).FirstOrDefault() is { } imdb)
+            var imdbForCinemeta = builder.Work.Kind == WorkKind.Series
+                ? mapped.SelectMany(e => e.Imdb).FirstOrDefault() : null;
+            var tmdbLinked = builder.Links.FirstOrDefault(l => l.Provider == "tmdb");
+            var canUseTmdb = tmdbLinked is not null && await tmdb.EnabledAsync(ct) &&
+                await CanUseListingAsync(new("tmdb", tmdbLinked.ExternalId, JsonFacts.Kind(builder.Work.Kind)));
+            var cinemetaTask = imdbForCinemeta is not null
+                ? cinemeta.DetailAsync(imdbForCinemeta, WorkKind.Series, ct, refresh) : null;
+            var tmdbTask = canUseTmdb
+                ? tmdb.DetailAsync(tmdbLinked!.ExternalId, builder.Work.Kind, ct, refresh) : null;
+            if (cinemetaTask is not null)
             {
-                var listing = await cinemeta.DetailAsync(imdb, WorkKind.Series, ct, refresh);
+                var listing = await cinemetaTask;
                 if (listing.Json?.Obj("meta") is { ValueKind: JsonValueKind.Object } show)
                 {
                     var animeWork = builder.Work;
@@ -66,10 +81,9 @@ internal sealed partial class Catalog
                 }
                 else builder.Complete = false;
             }
-            if (await tmdb.EnabledAsync(ct) && builder.Links.FirstOrDefault(l => l.Provider == "tmdb") is { } linked &&
-                CanUseListing(new("tmdb", linked.ExternalId, JsonFacts.Kind(builder.Work.Kind))))
+            if (tmdbTask is not null)
             {
-                var detail = await tmdb.DetailAsync(linked.ExternalId, builder.Work.Kind, ct, refresh);
+                var detail = await tmdbTask;
                 if (detail.Json is { ValueKind: JsonValueKind.Object } row)
                 {
                     var animeWork = builder.Work;
@@ -98,10 +112,12 @@ internal sealed partial class Catalog
             }
             else if (builder.Work.Anime == true) map.RefreshInBackground();
             ApplyMap(builder, mapped, map);
+            var animeTask = builder.Work.Anime == true && mapped.FirstOrDefault(e => e.AniList is not null)?.AniList is { } animeId
+                ? anilist.DetailAsync(animeId.ToString(), ct, refresh) : null;
             if (kind == WorkKind.Series) await TmdbSeasonsAsync(builder, detail, refresh, ct);
-            if (builder.Work.Anime == true && mapped.FirstOrDefault(e => e.AniList is not null)?.AniList is { } animeId)
+            if (animeTask is not null)
             {
-                var anime = await anilist.DetailAsync(animeId.ToString(), ct, refresh);
+                var anime = await animeTask;
                 if (anime.Json?.Obj("data").Obj("Media") is { ValueKind: JsonValueKind.Object } media)
                 {
                     MapAnime(builder, media, overlay: true);
@@ -123,7 +139,14 @@ internal sealed partial class Catalog
             }
             else if (builder.Work.Anime == true) map.RefreshInBackground();
             ApplyMap(builder, mapped, map);
-            var imdbNames = await cinemeta.NamesAsync(identity.ExternalId, ct);
+            var tmdbLinked = builder.Links.FirstOrDefault(l => l.Provider == "tmdb");
+            var canUseTmdb = tmdbLinked is not null && await tmdb.EnabledAsync(ct) &&
+                await CanUseListingAsync(new("tmdb", tmdbLinked.ExternalId, JsonFacts.Kind(kind)));
+            var imdbNamesTask = cinemeta.NamesAsync(identity.ExternalId, ct);
+            var tmdbTask = canUseTmdb ? tmdb.DetailAsync(tmdbLinked!.ExternalId, kind, ct, refresh) : null;
+            var animeTask = builder.Work.Anime == true && mapped.FirstOrDefault(e => e.AniList is not null)?.AniList is { } animeId
+                ? anilist.DetailAsync(animeId.ToString(), ct, refresh) : null;
+            var imdbNames = await imdbNamesTask;
             if (imdbNames.Json?.Obj("data").Obj("title") is { ValueKind: JsonValueKind.Object } names)
             {
                 var link = builder.Links.First(l => l.Provider == "imdb").Id;
@@ -132,10 +155,9 @@ internal sealed partial class Catalog
                 foreach (var name in names.Obj("akas").Obj("edges").Items())
                     builder.Name(name.Obj("node").Text("text"), NameLabel.Synonym, link);
             }
-            if (await tmdb.EnabledAsync(ct) && builder.Links.FirstOrDefault(l => l.Provider == "tmdb") is { } linked &&
-                CanUseListing(new("tmdb", linked.ExternalId, JsonFacts.Kind(kind))))
+            if (tmdbTask is not null)
             {
-                var tmdbAnswer = await tmdb.DetailAsync(linked.ExternalId, kind, ct, refresh);
+                var tmdbAnswer = await tmdbTask;
                 if (tmdbAnswer.Json is { ValueKind: JsonValueKind.Object } row)
                 {
                     MapTmdb(builder, row, kind);
@@ -145,9 +167,9 @@ internal sealed partial class Catalog
             }
             if (kind == WorkKind.Series && builder.Episodes.Count == 0)
                 await TvmazeEpisodesAsync(builder, identity.ExternalId, ct);
-            if (builder.Work.Anime == true && mapped.FirstOrDefault(e => e.AniList is not null)?.AniList is { } animeId)
+            if (animeTask is not null)
             {
-                var anime = await anilist.DetailAsync(animeId.ToString(), ct, refresh);
+                var anime = await animeTask;
                 if (anime.Json?.Obj("data").Obj("Media") is { ValueKind: JsonValueKind.Object } media)
                 {
                     MapAnime(builder, media, overlay: true);
@@ -168,13 +190,13 @@ internal sealed partial class Catalog
                 ApplyMap(builder, mapped, map);
             }
             else if (builder.Work.Anime == true) map.RefreshInBackground();
-            var animeLink = priorLinks.FirstOrDefault(l => known is not null && l.WorkId == known.WorkId &&
+            var animeLink = knownLinks.FirstOrDefault(l =>
                 l.Provider == "anilist" && l.Status == LinkStatus.Verified && l.SeasonId is null);
             if (builder.Work.Anime == true && animeLink is not null)
                 return await BuildAsync(new("anilist", animeLink.ExternalId, null), refresh, ct);
             if (await tmdb.EnabledAsync(ct))
             {
-                var tmdbId = priorLinks.FirstOrDefault(l => known is not null && l.WorkId == known.WorkId &&
+                var tmdbId = knownLinks.FirstOrDefault(l =>
                     l.Provider == "tmdb" && l.Status == LinkStatus.Verified && l.ProviderKind is "tv" or "series")?.ExternalId;
                 if (tmdbId is null && show.Obj("externals").Text("imdb") is { } imdb)
                 {
@@ -184,7 +206,7 @@ internal sealed partial class Catalog
                 if (tmdbId is not null)
                 {
                     builder.Link("tmdb", tmdbId, "tv");
-                    if (!CanUseListing(new("tmdb", tmdbId, "tv"))) tmdbId = null;
+                    if (!await CanUseListingAsync(new("tmdb", tmdbId, "tv"))) tmdbId = null;
                 }
                 if (tmdbId is not null)
                 {
@@ -221,11 +243,12 @@ internal sealed partial class Catalog
             builder.Complete && persisted.Work.RefreshedAt is not null, builder.Stale);
 
         ImmutableArray<AnimeMapEntry> AllowedMap(ImmutableArray<AnimeMapEntry> entries) => [.. entries.Where(e =>
-            !priorLinks.Any(l => l.WorkId == known?.WorkId && l.Status == LinkStatus.Rejected &&
+            !knownLinks.Any(l => l.Status == LinkStatus.Rejected &&
                 l.Provider == "anilist" && l.ExternalId == e.AniList?.ToString()))];
 
-        bool CanUseListing(ProviderId listing) => !priorLinks.Any(l =>
-            l.Status == LinkStatus.Verified && SameId(l, listing) && l.WorkId != known?.WorkId);
+        async Task<bool> CanUseListingAsync(ProviderId listing) =>
+            !(await FindLinksAsync(IdentityPairs(listing), ct, verifiedOnly: true))
+                .Any(l => l.Status == LinkStatus.Verified && SameId(l, listing) && l.WorkId != known?.WorkId);
     }
 
     private async Task SuggestLinksAsync(WorkBuilder builder, CancellationToken ct)

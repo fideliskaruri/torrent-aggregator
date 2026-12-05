@@ -143,7 +143,41 @@ internal sealed partial class Catalog
             .OrderBy(s => s.Int("season_number")).ToArray();
         var seasonNodes = allSeasons.Take(40).ToArray();
         b.Complete &= allSeasons.Length <= 40;
-        var answers = await Task.WhenAll(seasonNodes.Select(s => tmdb.SeasonAsync(id, s.Int("season_number")!.Value, ct, force)));
+        var numbers = seasonNodes.Select(s => s.Int("season_number")!.Value).ToArray();
+        var chunks = numbers.Chunk(20).ToArray();
+        var batchAnswers = await Task.WhenAll(chunks.Select(chunk => tmdb.SeasonsBatchAsync(id, chunk, ct, force)));
+        var answers = new ProviderAnswer[seasonNodes.Length];
+        var fallbackIndexes = new List<int>();
+        var cursor = 0;
+        for (var c = 0; c < chunks.Length; c++)
+        {
+            var batch = batchAnswers[c];
+            for (var j = 0; j < chunks[c].Length; j++)
+            {
+                var number = chunks[c][j];
+                if (batch.Json is { ValueKind: JsonValueKind.Object } root &&
+                    root.TryGetProperty("season/" + number, out var seasonEl) &&
+                    seasonEl.ValueKind == JsonValueKind.Object)
+                {
+                    answers[cursor] = new(seasonEl, batch.Stale, batch.Complete, batch.Failure);
+                }
+                else if (batch.Json is { ValueKind: JsonValueKind.Object })
+                {
+                    fallbackIndexes.Add(cursor);
+                }
+                else
+                {
+                    answers[cursor] = batch;
+                }
+                cursor++;
+            }
+        }
+        if (fallbackIndexes.Count > 0)
+        {
+            var fallbacks = await Task.WhenAll(fallbackIndexes.Select(idx => tmdb.SeasonAsync(id, numbers[idx], ct, force)));
+            for (var k = 0; k < fallbackIndexes.Count; k++)
+                answers[fallbackIndexes[k]] = fallbacks[k];
+        }
         var priorEpisodes = b.Episodes.ToDictionary(e =>
             (Season: b.Seasons.First(s => s.Id == e.SeasonId).Number, Episode: e.Number));
         b.Seasons.Clear();

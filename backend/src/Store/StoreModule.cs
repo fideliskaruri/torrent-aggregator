@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -16,11 +18,15 @@ public static class StoreModule
         }.ToString();
         services.AddDbContextFactory<TorrentFlowDbContext>(options => options.UseSqlite(connection)
             .AddInterceptors(new SqlitePragmas()));
-        services.AddScoped(sp => new StoreDatabase(sp.GetRequiredService<TorrentFlowDbContext>()));
+        services.AddSingleton<StoreReadiness>();
+        services.AddScoped(sp => new StoreDatabase(sp.GetRequiredService<TorrentFlowDbContext>(),
+            sp.GetRequiredService<StoreReadiness>()));
         services.AddScoped(sp => new TargetStore(sp.GetRequiredService<TorrentFlowDbContext>(),
             sp.GetRequiredService<ITargetEvents>()));
         services.AddSingleton<IJellyfinJobWakeup, JellyfinJobWakeup>();
-        services.AddSingleton<ITargetEvents, TargetEvents>();
+        services.AddSingleton<TargetWakeup>();
+        services.AddSingleton<TargetEvents>();
+        services.AddSingleton<ITargetEvents, SignallingTargetEvents>();
         services.AddScoped<NotificationRepository>(sp => new NotificationRepository(sp.GetRequiredService<TorrentFlowDbContext>()));
         services.AddScoped<ILibraryRepository>(sp => new LibraryRepository(sp.GetRequiredService<TorrentFlowDbContext>()));
         services.AddScoped<ImportReviewRepository>(sp => new ImportReviewRepository(sp.GetRequiredService<TorrentFlowDbContext>()));
@@ -28,12 +34,53 @@ public static class StoreModule
     }
 }
 
+internal sealed class StoreReadiness
+{
+    internal volatile bool Validated;
+}
+
+public sealed class TargetWakeup
+{
+    private readonly Channel<bool> signal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true,
+        AllowSynchronousContinuations = false,
+        FullMode = BoundedChannelFullMode.DropWrite,
+    });
+
+    public void Signal() => signal.Writer.TryWrite(true);
+
+    public async Task<bool> WaitAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (timeout <= TimeSpan.Zero) return signal.Reader.TryRead(out _);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        try { return await signal.Reader.ReadAsync(deadline.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return false; }
+    }
+}
+
+internal sealed class SignallingTargetEvents(TargetEvents inner, TargetWakeup wakeup) : ITargetEvents
+{
+    public void Publish(ImmutableArray<StoreRow> rows)
+    {
+        inner.Publish(rows);
+        if (rows.Any(r => r is TargetRow or DownloadRow or ScopeIntentRow or RawIntentRow or SettingRow))
+            wakeup.Signal();
+    }
+
+    public IAsyncEnumerable<ImmutableArray<StoreRow>> ReadAllAsync(CancellationToken cancellationToken) =>
+        inner.ReadAllAsync(cancellationToken);
+}
+
 internal sealed class SqlitePragmas : DbConnectionInterceptor
 {
+    private const string Pragmas = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000;";
+
     public override void ConnectionOpened(System.Data.Common.DbConnection connection, ConnectionEndEventData eventData)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
+        command.CommandText = Pragmas;
         command.ExecuteNonQuery();
     }
 
@@ -41,7 +88,7 @@ internal sealed class SqlitePragmas : DbConnectionInterceptor
         ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
+        command.CommandText = Pragmas;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }
@@ -49,7 +96,12 @@ internal sealed class SqlitePragmas : DbConnectionInterceptor
 public sealed class StoreDatabase
 {
     private readonly TorrentFlowDbContext db;
-    internal StoreDatabase(TorrentFlowDbContext db) => this.db = db;
+    private readonly StoreReadiness? readiness;
+    internal StoreDatabase(TorrentFlowDbContext db, StoreReadiness? readiness = null)
+    {
+        this.db = db;
+        this.readiness = readiness;
+    }
 
     public async Task InitializeAsync(SecretReference? tmdb, bool schedulerDisabled, CancellationToken ct = default)
     {
@@ -97,12 +149,18 @@ public sealed class StoreDatabase
         }
         db.ChangeTracker.Clear();
         await db.Database.CloseConnectionAsync();
+        if (readiness is not null) readiness.Validated = true;
     }
 
     public async Task<bool> IsReadyAsync(CancellationToken ct = default)
     {
         try
         {
+            if (readiness is { Validated: true })
+            {
+                var ok = await db.Database.SqlQueryRaw<int>("SELECT 1 AS Value").SingleAsync(ct);
+                return ok == 1;
+            }
             if ((await db.Database.GetPendingMigrationsAsync(ct)).Any()) return false;
             var existingTables = await db.Database.SqlQueryRaw<string>(
                 "SELECT name AS Value FROM sqlite_master WHERE type='table'").ToListAsync(ct);
@@ -115,6 +173,7 @@ public sealed class StoreDatabase
             var actual = rows.Select(r => r.Id).ToHashSet();
             if (!actual.SetEquals(required)) return false;
             foreach (var row in rows) SettingsCatalog.Validate(row);
+            if (readiness is not null) readiness.Validated = true;
             return true;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is SqliteException or InvalidOperationException or System.Text.Json.JsonException or ArgumentException)

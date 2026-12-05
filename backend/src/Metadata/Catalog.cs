@@ -1,19 +1,23 @@
 using System.Collections.Immutable;
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using TorrentFlow.Domain;
 
 namespace TorrentFlow.Metadata;
 
 internal sealed partial class Catalog
 {
+    private static readonly TimeSpan SuggestSoftDeadline = TimeSpan.FromMilliseconds(1350);
+
     public async Task<CatalogResult> SearchAsync(CatalogQuery query, CancellationToken cancellationToken)
     {
         var term = SearchText.Canonical(query.Query);
         if (term.Length is < 1 or > 200 || JsonFacts.Fold(term).Length == 0) return new([], false, false, []);
+        var suggest = query.Category == "suggest";
         var settings = await ProviderHttp.SettingsAsync(dbs, cancellationToken);
         var signals = new ConcurrentDictionary<string, SearchCandidate>();
-        var tasks = new List<Task<(string Provider, ProviderAnswer Answer, WorkSnapshot[] Works)>>();
+        var tasks = new List<(string Provider, Task<(string Provider, ProviderAnswer Answer, WorkSnapshot[] Works)> Task)>();
         var kinds = query.Category switch
         {
             "films" or "movie" => new[] { WorkKind.Film },
@@ -21,27 +25,48 @@ internal sealed partial class Catalog
             "anime" => [],
             _ => [WorkKind.Film, WorkKind.Series],
         };
+        using var softCts = suggest ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+        var searchCt = softCts?.Token ?? cancellationToken;
         if (settings.EnabledProviders.Contains("tmdb") && await tmdb.EnabledAsync(cancellationToken))
-            foreach (var kind in kinds) tasks.Add(SearchTmdb(kind));
+            foreach (var kind in kinds) tasks.Add(("tmdb", SearchTmdb(kind, searchCt)));
         if (settings.EnabledProviders.Contains("cinemeta"))
         {
-            foreach (var kind in kinds) tasks.Add(SearchCinemeta(kind));
-            if (kinds.Length > 0) tasks.Add(SearchImdb());
+            var suggestionTask = kinds.Length > 0 ? cinemeta.SuggestAsync(term, searchCt) : null;
+            foreach (var kind in kinds) tasks.Add(("cinemeta", SearchCinemeta(kind, suggestionTask!, searchCt)));
+            if (suggestionTask is not null) tasks.Add(("imdb", SearchImdb(suggestionTask)));
         }
-        if (settings.EnabledProviders.Contains("anilist") && query.Category is "all" or "anime")
-            tasks.Add(SearchAnime());
+        if (settings.EnabledProviders.Contains("anilist") && query.Category is "all" or "anime" or "suggest")
+            tasks.Add(("anilist", SearchAnime(searchCt)));
         if (settings.EnabledProviders.Contains("tvmaze") && kinds.Contains(WorkKind.Series))
-            tasks.Add(SearchTvmaze());
+            tasks.Add(("tvmaze", SearchTvmaze(searchCt)));
         if (settings.EnabledProviders.Contains("itunes") && kinds.Contains(WorkKind.Film))
-            tasks.Add(SearchItunes());
-        var answered = await Task.WhenAll(tasks);
+            tasks.Add(("itunes", SearchItunes(searchCt)));
+        (string Provider, ProviderAnswer Answer, WorkSnapshot[] Works)[] answered;
+        if (suggest && tasks.Count > 0)
+        {
+            var all = Task.WhenAll(tasks.Select(t => t.Task));
+            var winner = await Task.WhenAny(all, Task.Delay(SuggestSoftDeadline, cancellationToken));
+            if (winner != all)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                softCts!.Cancel();
+                _ = all.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                answered = tasks.Select(t => t.Task.IsCompletedSuccessfully
+                    ? t.Task.Result
+                    : (t.Provider, new ProviderAnswer(null, false, false, null), Array.Empty<WorkSnapshot>())).ToArray();
+            }
+            else answered = await all;
+        }
+        else answered = await Task.WhenAll(tasks.Select(t => t.Task));
         var anyFresh = answered.Any(a => a.Answer.Complete && !a.Answer.Stale);
         var partial = answered.Any(a => !a.Answer.Complete);
         var failed = answered.Where(a => !a.Answer.Complete).Select(a => a.Provider).Distinct().ToImmutableArray();
         var rows = answered.SelectMany(a => a.Works)
             .Where(w => query.Category != "anime" || w.Work.Anime == true)
             .Where(w => kinds.Length == 0 || kinds.Contains(w.Work.Kind)).ToArray();
-        if (!rows.Any(w => SearchText.BestTier(term, w.Names.Select(n => n.Value)) < 5))
+        if (!suggest && !rows.Any(w => SearchText.BestTier(term, w.Names.Select(n => n.Value)) < 5))
         {
             var candidates = rows.Where(w => w.Links.Any(l => l.Provider == "imdb")).Take(3).ToArray();
             var names = await Task.WhenAll(candidates.Select(w => cinemeta.NamesAsync(
@@ -61,22 +86,57 @@ internal sealed partial class Catalog
                 rows[Array.IndexOf(rows, old)] = b.Build();
             }
         }
-        var existing = await LinksAsync(cancellationToken);
-        var rankedCandidates = new List<SearchCandidate>();
-        foreach (var row in rows)
+        var linkPairs = rows
+            .SelectMany(row => row.Links)
+            .Where(p => p.Source != "fribb")
+            .Select(p => (p.Provider, p.ExternalId));
+        var existingLinks = await FindLinksAsync(linkPairs, cancellationToken, verifiedOnly: true, workLevelOnly: true);
+        var linksByKey = existingLinks
+            .GroupBy(l => (l.Provider, l.ExternalId, l.ProviderKind))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(l => l.IsPrimary).First());
+        var matchedWorkIdByRow = new string?[rows.Length];
+        var matchedWorkIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < rows.Length; i++)
         {
-            var old = existing.Where(l => l.Status == LinkStatus.Verified && l.SeasonId is null &&
-                row.Links.Any(p => p.Source != "fribb" && p.Provider == l.Provider &&
-                    p.ExternalId == l.ExternalId && p.ProviderKind == l.ProviderKind))
-                .OrderByDescending(l => l.IsPrimary).FirstOrDefault();
-            var stored = old is null ? null : await SnapshotAsync(old.WorkId, cancellationToken);
+            WorkLinkRow? best = null;
+            foreach (var p in rows[i].Links)
+            {
+                if (p.Source == "fribb") continue;
+                if (linksByKey.TryGetValue((p.Provider, p.ExternalId, p.ProviderKind), out var candidate) &&
+                    (best is null || (!best.IsPrimary && candidate.IsPrimary)))
+                {
+                    best = candidate;
+                    if (best.IsPrimary) break;
+                }
+            }
+            if (best is not null)
+            {
+                matchedWorkIdByRow[i] = best.WorkId;
+                matchedWorkIds.Add(best.WorkId);
+            }
+        }
+        var storedWorks = new Dictionary<string, WorkRow>(StringComparer.Ordinal);
+        if (matchedWorkIds.Count > 0)
+        {
+            await using var db = await dbs.CreateDbContextAsync(cancellationToken);
+            foreach (var chunk in matchedWorkIds.Chunk(500))
+            {
+                var batch = await db.Works.AsNoTracking().Where(w => chunk.Contains(w.Id)).ToListAsync(cancellationToken);
+                foreach (var w in batch) storedWorks[w.Id] = w;
+            }
+        }
+        var rankedCandidates = new List<SearchCandidate>(rows.Length);
+        for (var i = 0; i < rows.Length; i++)
+        {
+            var row = rows[i];
+            var stored = matchedWorkIdByRow[i] is { } workId ? storedWorks.GetValueOrDefault(workId) : null;
             var signal = signals[row.Work.Id] with { Work = row };
-            if (stored?.Work.Kind == row.Work.Kind && (row.Work.Year is null || stored.Work.Year is null ||
-                Math.Abs(row.Work.Year.Value - stored.Work.Year.Value) <= 1))
+            if (stored?.Kind == row.Work.Kind && (row.Work.Year is null || stored.Year is null ||
+                Math.Abs(row.Work.Year.Value - stored.Year.Value) <= 1))
                 signal = signal with
                 {
-                    Work = row with { Work = row.Work with { Id = stored.Work.Id, WorkKey = stored.Work.WorkKey,
-                        PosterUrl = stored.Work.PosterUrl ?? row.Work.PosterUrl } },
+                    Work = row with { Work = row.Work with { Id = stored.Id, WorkKey = stored.WorkKey,
+                        PosterUrl = stored.PosterUrl ?? row.Work.PosterUrl } },
                     Stored = true,
                 };
             rankedCandidates.Add(signal);
@@ -85,7 +145,7 @@ internal sealed partial class Catalog
             .Where(e => e.Text("id") is not null && e.Int("rank") is > 0)
             .DistinctBy(e => e.Text("id")).ToDictionary(e => e.Text("id")!, e => e.Int("rank")!.Value)
             ?? new Dictionary<string, int>();
-        var categories = query.Category == "all" ? new[] { "movies", "series", "anime" } : new[] { query.Category };
+        var categories = query.Category is "all" or "suggest" ? new[] { "movies", "series", "anime" } : new[] { query.Category };
         var groups = categories.Select(category => (IReadOnlyList<SearchCandidate>)rankedCandidates.Where(r =>
             category == "anime" ? r.Provider == "anilist" : category is "movies" or "films"
                 ? r.Work.Work.Kind == WorkKind.Film && r.Provider != "anilist"
@@ -103,9 +163,9 @@ internal sealed partial class Catalog
             return work;
         }
 
-        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchTmdb(WorkKind kind)
+        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchTmdb(WorkKind kind, CancellationToken ct)
         {
-            var answer = await tmdb.SearchAsync(term, kind, null, cancellationToken);
+            var answer = await tmdb.SearchAsync(term, kind, null, ct);
             var results = answer.Json?.Obj("results").Items() ?? [];
             var mapped = results.Where(e => e.Obj("adult").ValueKind != JsonValueKind.True).Select((e, index) =>
             {
@@ -115,11 +175,11 @@ internal sealed partial class Catalog
                 return Candidate(b, SearchRanking.PositionPrior(index), released:
                     JsonFacts.Date(e.Text(kind == WorkKind.Film ? "release_date" : "first_air_date")));
             }).ToArray();
-            if (mapped.FirstOrDefault() is { } top && SearchText.BestTier(term, top.Names.Select(n => n.Value)) >= 5)
+            if (!suggest && mapped.FirstOrDefault() is { } top && SearchText.BestTier(term, top.Names.Select(n => n.Value)) >= 5)
             {
                 var id = top.Links.First(l => l.IsPrimary).ExternalId;
                 var names = await tmdb.GetAsync("/" + JsonFacts.Kind(kind) + "/" + id + "/alternative_titles",
-                    "", cancellationToken);
+                    "", ct);
                 var b = new WorkBuilder(new("tmdb", id, JsonFacts.Kind(kind))) { Work = top.Work };
                 b.Links.AddRange(top.Links);
                 b.Names.AddRange(top.Names);
@@ -129,10 +189,10 @@ internal sealed partial class Catalog
             }
             return ("tmdb", answer, mapped);
         }
-        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchCinemeta(WorkKind kind)
+        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchCinemeta(WorkKind kind,
+            Task<ProviderAnswer> suggestionTask, CancellationToken ct)
         {
-            var suggestionTask = cinemeta.SuggestAsync(term, cancellationToken);
-            var answer = await cinemeta.SearchAsync(term, kind, cancellationToken);
+            var answer = await cinemeta.SearchAsync(term, kind, ct);
             var mapped = (answer.Json?.Obj("metas").Items() ?? []).Where(e => e.Text("id") is { } id && ImdbId().IsMatch(id))
                 .Select((e, index) =>
                 {
@@ -182,10 +242,10 @@ internal sealed partial class Catalog
                 {
                     Work = combined[i], Popularity = SearchRanking.PositionPrior(i),
                 };
-            if (suggested.FirstOrDefault() is { } top && SearchText.BestTier(term, top.Names.Select(n => n.Value)) >= 5)
+            if (!suggest && suggested.FirstOrDefault() is { } top && SearchText.BestTier(term, top.Names.Select(n => n.Value)) >= 5)
             {
                 var id = top.Links.First(l => l.Provider == "imdb").ExternalId;
-                var names = await cinemeta.NamesAsync(id, cancellationToken);
+                var names = await cinemeta.NamesAsync(id, ct);
                 var index = Array.FindIndex(combined, r => r.Links.Any(l => l.Provider == "imdb" && l.ExternalId == id));
                 if (index >= 0 && names.Json?.Obj("data").Obj("title") is { ValueKind: JsonValueKind.Object } detail)
                 {
@@ -200,14 +260,14 @@ internal sealed partial class Catalog
             }
             return ("cinemeta", answer, combined);
         }
-        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchImdb()
+        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchImdb(Task<ProviderAnswer> suggestionTask)
         {
-            var answer = await cinemeta.SuggestAsync(term, cancellationToken);
+            var answer = await suggestionTask;
             return ("imdb", answer, []);
         }
-        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchAnime()
+        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchAnime(CancellationToken ct)
         {
-            var answer = await anilist.SearchAsync(term, 30, cancellationToken);
+            var answer = await anilist.SearchAsync(term, 30, ct);
             var mapped = (answer.Json?.Obj("data").Obj("Page").Obj("media").Items() ?? []).Select(e =>
             {
                 var b = new WorkBuilder(new("anilist", e.Text("id")!, null));
@@ -218,9 +278,9 @@ internal sealed partial class Catalog
             }).ToArray();
             return ("anilist", answer, mapped);
         }
-        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchTvmaze()
+        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchTvmaze(CancellationToken ct)
         {
-            var answer = await cinemeta.TvmazeAsync("/search/shows?q=" + Uri.EscapeDataString(term), cancellationToken);
+            var answer = await cinemeta.TvmazeAsync("/search/shows?q=" + Uri.EscapeDataString(term), ct);
             var mapped = (answer.Json?.Items() ?? []).Select(e => e.Obj("show")).Select(e =>
             {
                 var b = new WorkBuilder(new("tvmaze", e.Text("id")!, null));
@@ -229,10 +289,10 @@ internal sealed partial class Catalog
                 return Candidate(b, SearchRanking.TvmazeWeight(e.Int("weight")), e.Text("type") == "Animation",
                     released: JsonFacts.Date(e.Text("premiered")));
             }).ToArray();
-            if (mapped.FirstOrDefault() is { } top && SearchText.BestTier(term, top.Names.Select(n => n.Value)) == 6)
+            if (!suggest && mapped.FirstOrDefault() is { } top && SearchText.BestTier(term, top.Names.Select(n => n.Value)) == 6)
             {
                 var id = top.Links.First(l => l.IsPrimary).ExternalId;
-                var names = await cinemeta.TvmazeAsync("/shows/" + id + "/akas", cancellationToken);
+                var names = await cinemeta.TvmazeAsync("/shows/" + id + "/akas", ct);
                 var b = new WorkBuilder(new("tvmaze", id, null)) { Work = top.Work };
                 b.Links.AddRange(top.Links);
                 b.Names.AddRange(top.Names);
@@ -242,9 +302,9 @@ internal sealed partial class Catalog
             }
             return ("tvmaze", answer, mapped);
         }
-        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchItunes()
+        async Task<(string, ProviderAnswer, WorkSnapshot[])> SearchItunes(CancellationToken ct)
         {
-            var answer = await cinemeta.ItunesAsync(term, cancellationToken);
+            var answer = await cinemeta.ItunesAsync(term, ct);
             return ("itunes", answer, (answer.Json?.Obj("results").Items() ?? []).Select((e, index) =>
             {
                 var b = new WorkBuilder(new("itunes", e.Text("trackId")!, null));

@@ -27,9 +27,11 @@ public sealed record TargetSnapshot(ImmutableArray<TargetRow> Targets,
 
 public sealed partial class TargetPipeline(IServiceScopeFactory scopes, DiscoveryPlan discovery,
     IEngine engine, RawDownloads rawDownloads, ILogger<TargetPipeline> logger,
-    IJellyfinOwnedStateReader jellyfinOwnedStateReader, IJellyfinPlaybackGuard playbackGuard)
+    IJellyfinOwnedStateReader jellyfinOwnedStateReader, IJellyfinPlaybackGuard playbackGuard,
+    TargetWakeup? wakeup = null)
 {
     private readonly SemaphoreSlim stateGate = new(1, 1);
+    private readonly TargetWakeup? pipelineWakeup = wakeup;
     private readonly ConcurrentDictionary<string, Task> flights = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> cancellations = new();
     private readonly TargetTransfers transfers = new(scopes, engine, logger);
@@ -44,11 +46,12 @@ public sealed partial class TargetPipeline(IServiceScopeFactory scopes, Discover
         services.AddSingleton<ExternalIdentity>();
         services.AddSingleton<RawDownloads>();
         services.AddSingleton<TargetPipeline>(sp => new(sp.GetRequiredService<IServiceScopeFactory>(),
-            sp.GetRequiredService<DiscoveryPlan>(),             sp.GetRequiredService<IEngine>(),
+            sp.GetRequiredService<DiscoveryPlan>(), sp.GetRequiredService<IEngine>(),
             sp.GetRequiredService<RawDownloads>(),
             sp.GetRequiredService<ILogger<TargetPipeline>>(),
             sp.GetRequiredService<IJellyfinOwnedStateReader>(),
-            sp.GetRequiredService<IJellyfinPlaybackGuard>())
+            sp.GetRequiredService<IJellyfinPlaybackGuard>(),
+            sp.GetService<TargetWakeup>())
         {
             maximumScopes = Math.Clamp(configuration.GetValue("TorrentFlow:Targets:MaximumScopes", 8), 1, 8),
             schedulerDisabled = configuration.GetValue<bool>("TorrentFlow:Scheduler:Disabled"),

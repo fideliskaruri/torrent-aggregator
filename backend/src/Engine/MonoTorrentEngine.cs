@@ -794,9 +794,10 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
     {
         var manager = entry.Manager;
         var peers = await manager.GetPeersAsync();
+        var received = manager.Monitor.DataBytesReceived;
         var files = manager.Files.Select((f, i) => new EngineFileSnapshot(i, f.Length,
             CompletedFileBytes(manager, f),
-            PhysicalFiles.AllocatedBytes(f.FullPath),
+            PhysicalFiles.AllocatedBytes(manager, i, f.FullPath, received),
             f.Priority != Priority.DoNotDownload || entry.Held.Contains(i), f.FullPath, f.BitField.AllTrue,
             entry.Held.Contains(i))).ToImmutableArray();
         var selected = files.Where(f => f.Selected).ToArray();

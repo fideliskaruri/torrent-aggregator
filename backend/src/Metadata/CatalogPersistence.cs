@@ -13,7 +13,9 @@ internal sealed partial class Catalog
         try
         {
             await using var db = await dbs.CreateDbContextAsync(ct);
-            var existingLinks = await LinksAsync(ct);
+            var existingLinks = await FindLinksAsync(
+                proposed.Links.SelectMany(l => IdentityPairs(new(l.Provider, l.ExternalId, l.ProviderKind))),
+                ct, verifiedOnly: true);
             var matchingWorkIds = existingLinks.Where(l => l.Status == LinkStatus.Verified &&
                 proposed.Links.Any(p => p.Status == LinkStatus.Verified &&
                     SameId(l, new(p.Provider, p.ExternalId, p.ProviderKind))))

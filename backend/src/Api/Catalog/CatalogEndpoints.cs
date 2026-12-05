@@ -88,7 +88,7 @@ internal static class CatalogEndpoints
         var q = Param(h, "q")?.Trim() ?? "";
         if (q.Length < 2) return Json(new { suggestions = Array.Empty<object>() });
         if (q.Length > 200) return Json(new { error = "Query too long", suggestions = Array.Empty<object>() }, 400);
-        var result = await metadata.SearchAsync(new(q, "all", 8), ct);
+        var result = await metadata.SearchAsync(new(q, "suggest", 8), ct);
         if (result.Works.IsEmpty && result.Partial) return Json(new
         {
             error = "Suggest failed", message = "The catalogs are unavailable. Try again shortly.",

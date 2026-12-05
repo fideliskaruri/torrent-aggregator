@@ -119,7 +119,7 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
         }
         var cinemas = new List<WorkSnapshot>();
         var now = DateTimeOffset.UtcNow;
-        foreach (var (rail, _) in rails)
+        foreach (var (rail, _, _) in rails)
         {
             if (rail is null) continue;
             cinemas.AddRange(rail.Works.Where(w => !string.IsNullOrWhiteSpace(w.Work.PosterUrl) && InCinemas(w, now)));
@@ -130,13 +130,16 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
         if (query.Genre is null && type is "all" or "films" && cinemas.Count > 0)
             result.Add(new("films-cinemas", "In cinemas", [.. cinemas.DistinctBy(w =>
                 RailKeys(w).Check.Last()).Take(24)]));
-        var canonical = (await Catalog.PersistListingsAsync(dbs, result.SelectMany(r => r.Works), cancellationToken))
-            .ToDictionary(w => w.Work.WorkKey);
-        result = result.Select(r => r with
+        if (!rails.All(r => r.FromCache))
         {
-            Works = [.. r.Works.Where(w => canonical.ContainsKey(w.Work.WorkKey))
-                .Select(w => w with { Work = w.Work with { Id = canonical[w.Work.WorkKey].Work.Id } })],
-        }).Where(r => !r.Works.IsEmpty).ToList();
+            var canonical = (await Catalog.PersistListingsAsync(dbs, result.SelectMany(r => r.Works), cancellationToken))
+                .ToDictionary(w => w.Work.WorkKey);
+            result = result.Select(r => r with
+            {
+                Works = [.. r.Works.Where(w => canonical.ContainsKey(w.Work.WorkKey))
+                    .Select(w => w with { Work = w.Work with { Id = canonical[w.Work.WorkKey].Work.Id } })],
+            }).Where(r => !r.Works.IsEmpty).ToList();
+        }
         return new([.. result], rails.Any(r => r.Stale));
     }
 
@@ -146,8 +149,8 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
                 !(w.Work.Kind == WorkKind.Film && w.Work.TheatricalAt > now))
             .OrderBy(w => w.PremiereAt is { } premiere ? premiere > now : w.Work.Year > now.Year).Take(limit)];
 
-    private async Task<(BrowseRail? Rail, bool Stale)[]> ApplyCachedHomeReleasesAsync(
-        (BrowseRail? Rail, bool Stale)[] rails, CancellationToken cancellationToken)
+    private async Task<(BrowseRail? Rail, bool Stale, bool FromCache)[]> ApplyCachedHomeReleasesAsync(
+        (BrowseRail? Rail, bool Stale, bool FromCache)[] rails, CancellationToken cancellationToken)
     {
         var presentations = rails.Where(r => r.Rail is not null).SelectMany(r => r.Rail!.Works)
             .DistinctBy(w => w.Work.WorkKey).ToDictionary(w => w.Work.WorkKey);
@@ -163,7 +166,7 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
                     return NeedsHomeRelease(presentation) && releaseDetails.TryGetValue(
                         presentation.Links.First(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified).ExternalId, out var detail)
                         ? ApplyHomeRelease(presentation, detail) : presentation;
-                })] }, rails[i].Stale);
+                })] }, rails[i].Stale, rails[i].FromCache);
         return rails;
     }
 
