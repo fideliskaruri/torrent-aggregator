@@ -40,8 +40,8 @@ export function TitleDetailSkeleton(props: TitleDetailSkeletonProps = {}) {
                 <Skeleton className="h-7 w-24 rounded-full" />
                 <Skeleton className="h-4 w-28 rounded" />
               </div>
-              <div className="mt-4 flex items-center gap-2 md:mt-5">
-                <Skeleton className="h-11 w-full rounded-lg md:w-40" />
+              <div className="mt-4 flex flex-nowrap items-center gap-2 md:mt-5">
+                <Skeleton className="h-11 flex-1 rounded-lg md:w-40 md:flex-none" />
                 <Skeleton className="size-11 shrink-0 rounded-lg" />
               </div>
             </div>
