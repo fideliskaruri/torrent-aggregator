@@ -39,6 +39,11 @@ internal static class SettingsEndpoints
                 throw new ArgumentException("Enter a usable TMDB key."), false, ct)))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
         group.MapDelete("/tmdb", async (CancellationToken ct) => Results.Json(await service.TmdbAsync(null, true, ct)));
+        group.MapPost("/tmdb/test", async (JsonElement body, CancellationToken ct) =>
+        {
+            var result = await service.TestTmdbAsync(body.TryGetProperty("apiKey", out var key) ? key.GetString() : null, ct);
+            return Results.Json(result, statusCode: result.HttpStatus);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
         group.MapGet("/sources", async (CancellationToken ct) => Results.Json(await service.SourcesAsync(null, null, false, ct)));
         group.MapPut("/sources/{id}", async (string id, JsonElement body, CancellationToken ct) =>
             Results.Json(await service.SourcesAsync(id, body, false, ct)))
