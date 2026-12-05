@@ -49,7 +49,10 @@ export function WatchStateChip({ state, nextUp, href, className }: {
 
 /** The Jellyfin page for the up next episode, built from the series' own Jellyfin link. */
 export function nextUpHref(playUrl: string | null | undefined, nextUp: JellyfinNextUp | null | undefined): string | null {
-  const itemId = nextUp?.jellyfinItemId;
+  return jellyfinItemHref(playUrl, nextUp?.jellyfinItemId);
+}
+
+export function jellyfinItemHref(playUrl: string | null | undefined, itemId: string | null | undefined): string | null {
   if (!playUrl || !itemId) return null;
   return playUrl.replace(/([?&])id=[^&]*/, `$1id=${encodeURIComponent(itemId)}`);
 }

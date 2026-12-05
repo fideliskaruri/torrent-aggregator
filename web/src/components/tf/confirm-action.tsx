@@ -1,6 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { ComponentProps } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
 
@@ -13,6 +12,7 @@ export function ConfirmAction({
   confirmLabel = "Confirm",
   onConfirm,
   variant = "destructive",
+  confirmVariant = variant === "destructive" ? "destructive" : "default",
   buttonProps,
 }: {
   label: ReactNode;
@@ -21,13 +21,18 @@ export function ConfirmAction({
   confirmLabel?: string;
   onConfirm: () => Promise<void>;
   variant?: ButtonProps["variant"];
-  buttonProps?: Omit<ButtonProps, "children" | "onClick" | "type" | "variant">;
+  confirmVariant?: "default" | "destructive";
+  buttonProps?: Omit<ButtonProps, "children" | "onClick" | "type" | "variant"> &
+    { [key: `data-${string}`]: string | boolean | undefined };
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
 
   async function confirm() {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     try {
@@ -36,6 +41,7 @@ export function ConfirmAction({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The action failed. Try again.");
     } finally {
+      pendingRef.current = false;
       setPending(false);
     }
   }
@@ -47,13 +53,14 @@ export function ConfirmAction({
         open={open}
         onOpenChange={setOpen}
         title={title}
-        description={error ? (
-          <div className="space-y-3">
-            {description}
-            <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>
+        description={<div className="space-y-2">
+          {description}
+          <div className="min-h-5" aria-live="polite">
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           </div>
-        ) : description}
+        </div>}
         confirmLabel={confirmLabel}
+        variant={confirmVariant}
         busy={pending}
         onConfirm={() => void confirm()}
       />

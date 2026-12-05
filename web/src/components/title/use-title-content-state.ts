@@ -22,6 +22,7 @@ export function useTitleContentState({
   progress,
   extrasLoading,
   extrasRefreshing,
+  extrasFetching = extrasLoading || extrasRefreshing,
   extrasError,
   extrasSettled,
   extrasSeason,
@@ -43,6 +44,7 @@ export function useTitleContentState({
   progress: TitleProgressPayload | null;
   extrasLoading: boolean;
   extrasRefreshing: boolean;
+  extrasFetching?: boolean;
   extrasError: string | null;
     extrasSettled: boolean;
     extrasSeason: number | null;
@@ -77,7 +79,7 @@ export function useTitleContentState({
     | { kind: "season"; season: number }
     | null
   >(null);
-  const [openingFile, setOpeningFile] = useState<OpenDownloadMode | null>(null);
+  const [openingFile, setOpeningFile] = useState<OpenDownloadMode | "play" | null>(null);
   const handleDownloadAction = useCallback(
     (action: TitleAction, key: string, label: string, resolution?: number) => {
       if (resolution != null) {
@@ -154,8 +156,8 @@ export function useTitleContentState({
   );
   const workKey = payload.workKey;
   const handlePickEpisodeRelease = useCallback(
-    (season: number, episode: number) =>
-      openReleasePicker({ workKey, title, season, episode, onPicked: onLibraryChanged }),
+    (season: number, episode: number, replaceMediaFileId?: string) =>
+      openReleasePicker({ workKey, title, season, episode, replaceMediaFileId, onPicked: onLibraryChanged }),
     [workKey, title, onLibraryChanged],
   );
   const [removingEpisode, setRemovingEpisode] = useState<{ season: number; episode: number } | null>(null);
@@ -198,7 +200,7 @@ export function useTitleContentState({
   };
 
   return {
-    payload, extras, progress, extrasLoading, extrasRefreshing, extrasError, extrasSettled, extrasSeason, refetchExtras,
+    payload, extras, progress, extrasLoading, extrasRefreshing, extrasFetching, extrasError, extrasSettled, extrasSeason, refetchExtras,
     season, refreshing, statusFor, seasonStatusFor, onSeasonChange, onSeasonGrab, onAction, onLibraryChanged, onFindAnother,
     routeTitle, caps, openFolder, preferredResolution, alwaysPreferred, setAlwaysPreferred,
     qualityPickerOpen, closeDownloadQuality, confirmDownloadQuality,

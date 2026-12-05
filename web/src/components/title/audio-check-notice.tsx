@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AudioLines, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
+import { CurrentFilesConsent, useCurrentFilesConsent } from "@/components/tf/current-files-consent";
 import { PlaybackUncheckedNote } from "@/components/tf/playback-unchecked-note";
 import { PlaybackUncheckedError } from "@/lib/api/delete-refusal";
 import { findAnotherCopy, keepBothCopies, keepNewCopy } from "@/lib/api/library-files";
@@ -11,30 +12,70 @@ import { cn } from "@/lib/utils";
 import { ButtonBody } from "./button-body";
 
 type Busy = "find" | "keep-new" | "keep-both" | null;
+type PendingKind = Exclude<Busy, null>;
+type Confirmation = { fileId: string; generation: number; session: number; unchecked: string | null };
 
-/** The actions for a file Jellyfin flagged for its audio. Shared by the film hero and the episode menu. */
-export function useAudioCheckActions(check: AudioCheck, name: string, onChanged: () => void) {
-  const [busy, setBusy] = useState<Busy>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [unchecked, setUnchecked] = useState<string | null>(null);
+/** Shared film/episode replacement actions; an accepted command outlives its initiating view. */
+export function useAudioCheckActions(check: AudioCheck, name: string, onChanged: () => void,
+  keepBothFeedback: "inline" | "toast" = "inline") {
   const fileId = check.kind === "ok" ? null : check.fileId;
+  const view = useRef({ fileId, generation: 0 });
+  if (view.current.fileId !== fileId) view.current = { fileId, generation: view.current.generation + 1 };
+  const generation = view.current.generation;
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // Only in-flight operations are retained. The ref closes the same-tick duplicate window;
+  // the state supplies per-file feedback when the consumer switches A → B → A.
+  const operations = useRef(new Map<string, { kind: PendingKind; token: symbol }>());
+  const [pending, setPending] = useState<ReadonlyMap<string, PendingKind>>(() => new Map());
+  const busy: Busy = fileId ? pending.get(fileId) ?? null : null;
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [failure, setFailure] = useState<{
+    fileId: string; generation: number; kind: PendingKind; message: string;
+  } | null>(null);
+  const failureHere = failure?.fileId === fileId && failure.generation === generation ? failure : null;
+  const nextSession = useRef(0);
+  const confirmOpen = confirmation !== null && confirmation.fileId === fileId && confirmation.generation === generation;
+  const unchecked = confirmOpen ? confirmation.unchecked : null;
+  const consentScope = confirmOpen ? `${confirmation.fileId}:${confirmation.generation}:${confirmation.session}` : null;
+  const [confirmCurrentFiles, setConfirmCurrentFiles] = useCurrentFilesConsent(consentScope);
+  const isCurrentView = () => mounted.current && view.current.fileId === fileId && view.current.generation === generation;
+  const sameConfirmation = (current: Confirmation | null, expected: Confirmation) =>
+    current !== null && current.fileId === expected.fileId && current.generation === expected.generation &&
+    current.session === expected.session;
 
-  async function run(kind: Exclude<Busy, null>, action: () => Promise<void>, done: string) {
-    setBusy(kind);
+  async function run(kind: PendingKind, action: () => Promise<void>, done: string,
+    initiatingConfirmation?: Confirmation): Promise<boolean> {
+    if (!fileId || operations.current.has(fileId)) return false;
+    const token = Symbol(kind);
+    operations.current.set(fileId, { kind, token });
+    if (isCurrentView()) setFailure(null);
+    setPending((current) => new Map(current).set(fileId, kind));
     try {
       await action();
-      toast.success(done);
+      // The original callback refreshes the original consumer's authoritative facts.
+      // It never retargets this command or closes whichever dialog is open later.
       onChanged();
+      if (isCurrentView()) toast.success(done);
       return true;
     } catch (error) {
-      if (error instanceof PlaybackUncheckedError) {
-        setUnchecked(error.message);
+      if (error instanceof PlaybackUncheckedError && kind === "keep-new" && initiatingConfirmation) {
+        if (isCurrentView()) setConfirmation((current) => sameConfirmation(current, initiatingConfirmation)
+          ? { ...current!, unchecked: error.message } : current);
         return false;
       }
-      toast.error(error instanceof Error ? error.message : "Something went wrong. Try again.");
+      if (kind !== "find") onChanged();
+      if (isCurrentView()) {
+        const message = error instanceof Error ? error.message : "Something went wrong. Try again.";
+        if (kind === "find" || kind === "keep-both" && keepBothFeedback === "toast") toast.error(message);
+        else setFailure({ fileId, generation, kind, message });
+      }
       return false;
     } finally {
-      setBusy(null);
+      if (operations.current.get(fileId)?.token === token) {
+        operations.current.delete(fileId);
+        if (mounted.current) setPending((current) => { const next = new Map(current); next.delete(fileId); return next; });
+      }
     }
   }
 
@@ -43,37 +84,49 @@ export function useAudioCheckActions(check: AudioCheck, name: string, onChanged:
     canFind: check.kind === "wrong-audio" || check.kind === "failed",
     canChoose: check.kind === "ready",
     findAnother: () => {
-      if (fileId) void run("find", () => findAnotherCopy(fileId, name), `Looking for another copy of ${name}`);
+      if (fileId) return run("find", () => findAnotherCopy(fileId, name), `Looking for another copy of ${name}`);
     },
     keepBoth: () => {
-      if (fileId) void run("keep-both", () => keepBothCopies(fileId, name), `Keeping both copies of ${name}`);
+      if (fileId) return run("keep-both", () => keepBothCopies(fileId, name), `Keeping both copies of ${name}`);
     },
     askKeepNew: () => {
-      setUnchecked(null);
-      setConfirmOpen(true);
+      if (!fileId || operations.current.has(fileId)) return;
+      setFailure(null);
+      setConfirmation({ fileId, generation, session: ++nextSession.current, unchecked: null });
     },
-    dialog: (
+    dialog: (<>
+      {!confirmOpen && keepBothFeedback === "inline" && failureHere?.kind === "keep-both" ? (
+        <p role="alert" className="w-full text-xs text-destructive" data-replacement-finalize-error>{failureHere.message}</p>
+      ) : null}
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={(open) => {
-          if (busy === null) setConfirmOpen(open);
+          if (!open && busy === null && confirmation) setConfirmation((current) =>
+            sameConfirmation(current, confirmation) ? null : current);
         }}
         title="Delete the old copy?"
-        description={`The copy of ${name} with the wrong audio is deleted from disk. The new copy stays.`}
+        description={`The old copy of ${name} is deleted from disk. The new copy stays.`}
         variant="destructive"
         busy={busy === "keep-new"}
         confirmLabel={unchecked != null ? "Delete anyway" : "Delete old copy"}
         onConfirm={() => {
-          if (!fileId) return;
-          const anyway = unchecked != null;
-          void run("keep-new", () => keepNewCopy(fileId, name, anyway), `Deleted the old copy of ${name}`).then((ok) => {
-            if (ok) setConfirmOpen(false);
+          if (!fileId || !confirmOpen || !confirmation) return;
+          const initiating = confirmation;
+          const anyway = initiating.unchecked != null;
+          void run("keep-new", () => keepNewCopy(fileId, name, anyway, confirmCurrentFiles),
+            `Deleted the old copy of ${name}`, initiating).then((ok) => {
+            if (ok && isCurrentView()) setConfirmation((current) => sameConfirmation(current, initiating) ? null : current);
           });
         }}
       >
         {unchecked != null ? <PlaybackUncheckedNote message={unchecked} /> : null}
+        <CurrentFilesConsent checked={confirmCurrentFiles} onCheckedChange={setConfirmCurrentFiles} disabled={busy !== null} />
+        <p role={failureHere?.kind === "keep-new" ? "alert" : undefined}
+          className="min-h-8 text-xs leading-4 text-destructive" data-replacement-finalize-error>
+          {failureHere?.kind === "keep-new" ? failureHere.message : null}
+        </p>
       </ConfirmDialog>
-    ),
+    </>),
   };
 }
 
@@ -83,11 +136,13 @@ export function AudioCheckNotice({
   name,
   onChanged,
   className,
+  hideFindAction = false,
 }: {
   check: AudioCheck;
   name: string;
   onChanged: () => void;
   className?: string;
+  hideFindAction?: boolean;
 }) {
   const actions = useAudioCheckActions(check, name, onChanged);
   const label = audioCheckLabel(check);
@@ -109,7 +164,7 @@ export function AudioCheckNotice({
         <AudioLines aria-hidden className={cn("size-4 shrink-0", problem ? "text-destructive" : "text-info")} />
         <span data-audio-check-text>{label}</span>
       </p>
-      {actions.canFind ? (
+      {actions.canFind && !hideFindAction ? (
         <Button
           type="button"
           size="lg"
@@ -145,7 +200,8 @@ export function AudioCheckNotice({
             className={BUTTON}
             data-audio-keep-both
             aria-busy={actions.busy === "keep-both" || undefined}
-            disabled={actions.busy !== null}
+            disabled={actions.busy !== null && actions.busy !== "keep-both"}
+            aria-disabled={actions.busy !== null || undefined}
             onClick={actions.keepBoth}
           >
             <ButtonBody pending={actions.busy === "keep-both"} icon={null}>Keep both</ButtonBody>

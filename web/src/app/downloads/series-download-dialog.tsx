@@ -1,3 +1,4 @@
+import { DownloadActionPending } from "./download-action-pending";
 import { useId, useMemo } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ import type { WantedRow } from "@/components/wanted/wanted-actions";
 
 type WantedState = ReturnType<typeof useDownloads>["wanted"];
 export interface SeriesDownloadDialogProps {
+  pendingActions: Record<string, string>;
   /** `null` while closed, or once the group the dialog was opened for is gone. */
   group: SeriesGroup<ClientTorrent> | null;
   open: boolean;
@@ -102,7 +104,7 @@ function seasonOptions(seasons: readonly SeasonBucket<ClientTorrent>[]): SeasonO
                 {failed} failed
               </span>
             ) : null}
-            <span className="text-primary">{pct}%</span>
+            <span className={season.status === "ready" ? "text-success" : live ? "text-info" : "text-muted-foreground"}>{pct}%</span>
           </span>
           {/* Always reserve the second line so every tab is the same height. */}
           <span className="flex h-4 w-full justify-between gap-2 leading-4 text-muted-foreground">
@@ -180,7 +182,7 @@ function dialogSeasonBuckets(
       eta: null,
       status: "waiting",
       statusLabel: "Looking",
-      counts: { total: 0, downloading: 0, queued: 0, paused: 0, done: 0, error: 0 },
+      counts: { total: 0, downloading: 0, queued: 0, waiting: 0, paused: 0, done: 0, error: 0 },
     });
   }
   return seasons.sort((a, b) =>
@@ -213,6 +215,7 @@ type EpisodeListItem =
 
 export function SeriesDownloadDialog({
   group,
+  pendingActions,
   open,
   onOpenChange,
   titleHref,
@@ -257,6 +260,7 @@ export function SeriesDownloadDialog({
 
   if (!group) return null;
 
+  const pendingAction = group.torrents.map((torrent) => pendingActions[torrent.transferId]).find(Boolean);
   const seasonTabs = seasonOptions(seasons);
   const seasonIds = selectedSeason?.entries.map((torrent) => torrent.transferId) ?? [];
   const episodeItems: EpisodeListItem[] = [
@@ -316,13 +320,15 @@ export function SeriesDownloadDialog({
           <div className="flex items-start gap-2">
             <DownloadGroupSummary group={group} titleHref={titleHref} posterUrl={group.torrents[0].posterUrl}
               heading wantedGroups={wantedGroups}>
+              <DownloadActionPending action={pendingAction} />
               {firstFailed ? (
                 <div className="flex pt-1">
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => onAction("find-another-release", firstFailed)}
+                    aria-disabled={Boolean(pendingActions[firstFailed.transferId])}
+                    onClick={() => { if (!pendingActions[firstFailed.transferId]) onAction("find-another-release", firstFailed); }}
                     data-group-find-release
                   >
                     <Search className="h-3.5 w-3.5" />
@@ -332,7 +338,7 @@ export function SeriesDownloadDialog({
               ) : null}
             </DownloadGroupSummary>
             <IconMenuButton label={`More actions for ${group.title}`} triggerProps={{ "data-group-more": "" }}>
-              {groupMenuItems({ torrents: group.torrents, onActionMany, onDeleteRequest })}
+              {groupMenuItems({ torrents: group.torrents, pending: Boolean(pendingAction), onActionMany, onDeleteRequest })}
             </IconMenuButton>
           </div>
         </DialogHeader>
@@ -403,7 +409,8 @@ export function SeriesDownloadDialog({
                   className="ml-auto"
                   data-season-find-release
                   aria-label={`Find another source for ${selectedSeason.label}`}
-                  onClick={() => onAction("find-another-release", seasonPack)}
+                  aria-disabled={Boolean(pendingActions[seasonPack.transferId])}
+                  onClick={() => { if (!pendingActions[seasonPack.transferId]) onAction("find-another-release", seasonPack); }}
                 >
                   <Search className="h-3.5 w-3.5" />
                   {FIND_ANOTHER_SOURCE_LABEL}
@@ -422,6 +429,7 @@ export function SeriesDownloadDialog({
                       actions: { ...item.torrent.actions, findAnother: false },
                     }
                     : item.torrent}
+                  pendingAction={pendingActions[item.torrent.transferId]}
                   kind="episode"
                   title={episodeLabel(item.torrent)}
                   isSelected={selected.has(item.torrent.transferId)}
@@ -448,7 +456,7 @@ export function SeriesDownloadDialog({
         </TabsContent>
         </Tabs>
 
-        <SeriesDownloadBulkBar
+        <SeriesDownloadBulkBar pendingActions={pendingActions}
           torrents={group.torrents.filter((torrent) => selected.has(torrent.transferId))}
           onActionMany={onActionMany}
           onDeleteRequest={onDeleteRequest}

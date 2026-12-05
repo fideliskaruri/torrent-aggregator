@@ -26,6 +26,7 @@ export function DownloadFilters({ page, children }: { page: Model; children: Rea
     { id: "active", label: "Active" },
     { id: "downloading", label: "Downloading" },
     ...(page.stats.queued > 0 || page.statusFilter === "queued" ? [{ id: "queued" as const, label: "Queued" }] : []),
+    ...(page.stats.waiting > 0 || page.statusFilter === "waiting" ? [{ id: "waiting" as const, label: "Waiting" }] : []),
     { id: "ready", label: "Ready" },
     { id: "paused", label: "Paused" },
     ...(page.stats.error > 0 || page.statusFilter === "attention" ? [{ id: "attention" as const, label: "Needs attention" }] : []),
@@ -69,10 +70,10 @@ export function DownloadFilters({ page, children }: { page: Model; children: Rea
           <ScrollArea className="min-w-0 sm:shrink-0">
             <ToggleGroup type="single" value={page.statusFilter}
               onValueChange={(value) => { if (value) page.setStatusFilter(value as StatusFilter); }}
-              aria-label="Status" spacing={1} className="flex-nowrap" data-status-filters>
+              aria-label="Status" spacing={2} className="flex-nowrap gap-2 pr-4 sm:pr-0" data-status-filters>
               {statusChips.map((chip) => (
                 <ToggleGroupItem key={chip.id} value={chip.id} size="sm" data-status-filter={chip.id}
-                  className="px-2.5 text-xs text-subtle-foreground hover:text-muted-foreground data-[state=on]:text-foreground max-md:h-11 max-md:min-w-11 pointer-coarse:h-11 pointer-coarse:min-w-11">
+                  className="shrink-0 whitespace-nowrap rounded-full border border-border/70 px-3 text-xs text-subtle-foreground hover:text-muted-foreground data-[state=on]:border-brand/50 data-[state=on]:bg-brand-dim data-[state=on]:text-foreground max-md:h-11 max-md:min-w-11 pointer-coarse:h-11 pointer-coarse:min-w-11">
                   {chip.label}
                 </ToggleGroupItem>
               ))}

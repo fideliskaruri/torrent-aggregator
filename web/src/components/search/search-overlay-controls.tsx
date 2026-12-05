@@ -40,6 +40,10 @@ export function SearchOverlayControls({
           className="h-full text-base [&::-webkit-search-cancel-button]:appearance-none"
         />
         <InputGroupAddon align="inline-end">
+          {search.query.length > 0 && <InputGroupButton
+            onClick={() => { search.onQueryChange(""); controller.inputRef.current?.focus(); }}
+            className="min-h-11 px-2 text-xs"
+          >Clear</InputGroupButton>}
           <InputGroupButton
             size="icon-sm"
             onClick={controller.close}

@@ -44,6 +44,14 @@ export function isTitleOnDisk(target: {
   );
 }
 
+/** Ownership and completed transfers alone are not evidence for native playback. */
+export function titlePlayableMediaFileId(owned: TitleOwned | null | undefined): string | null {
+  const id = owned?.mediaFileId;
+  return id && owned.mediaFiles?.some(file => file.mediaFileId === id && file.present === true &&
+    file.nativeOpenEligible !== false && (file.availability == null || file.availability === "available"))
+    ? id : null;
+}
+
 export function titleDownloadPresentation(target: {
   available?: boolean;
   owned?: TitleOwned | null;
@@ -78,6 +86,8 @@ export function titleDownloadPresentation(target: {
       storageLabel ??
       (transfer.state === "looking"
         ? "Looking"
+        : transfer.state === "waiting_pick"
+          ? "Pick a source"
         : transfer.state === "waiting_season_list"
           ? transfer.reason ?? "Reading the torrent's file list"
         : transfer.state === "waiting_english"

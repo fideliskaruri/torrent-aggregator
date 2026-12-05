@@ -28,6 +28,9 @@ export function titlesFromSearchHits(
 
     out.push({
       key: workKey,
+      action: hit.action,
+      inTheatricalWindow: hit.inTheatricalWindow,
+      nextHomeReleaseAt: hit.nextHomeReleaseAt,
       name: hit.title.trim(),
       year,
       isSeries,

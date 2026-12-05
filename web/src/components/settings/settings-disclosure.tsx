@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 import {
   Collapsible,
   CollapsibleContent,
@@ -17,6 +17,8 @@ interface SettingsDisclosureProps {
   className?: string;
 }
 
+export const SettingsPresentation = createContext<"page" | "panel">("page");
+
 export function SettingsDisclosure({
   id,
   title,
@@ -27,6 +29,13 @@ export function SettingsDisclosure({
   className,
 }: SettingsDisclosureProps) {
   const panelId = `${id}-panel`;
+  const presentation = useContext(SettingsPresentation);
+  const visited = useRef(open);
+  if (open) visited.current = true;
+  if (presentation === "panel") return <section aria-labelledby={id} className={className}>
+    <h2 id={id} className="mb-5 text-base font-semibold">{title}</h2>
+    <div id={panelId}>{children}</div>
+  </section>;
 
   return (
     <Collapsible
@@ -60,14 +69,16 @@ export function SettingsDisclosure({
             className="h-4 w-4 shrink-0 text-subtle-foreground transition-transform group-data-[state=open]/disclosure:rotate-180 motion-reduce:transition-none"
           />
         </CollapsibleTrigger>
-        <CollapsibleContent
+        {visited.current && <CollapsibleContent
+          forceMount
+          hidden={!open}
           id={panelId}
           role="region"
           aria-labelledby={id}
           className="border-t border-border p-4 sm:p-5"
         >
           {children}
-        </CollapsibleContent>
+        </CollapsibleContent>}
       </section>
     </Collapsible>
   );

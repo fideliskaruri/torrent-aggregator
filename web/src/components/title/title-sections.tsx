@@ -14,6 +14,8 @@ export function TitleSections({ model }: { model: TitleContentViewModel }) {
       <div className="container-app space-y-7 py-6 md:space-y-10 md:py-8">
         {payload.isSeries ? (
           <EpisodeList
+            key={`episodes:${payload.workKey}`}
+            jellyfinUrl={payload.jellyfin?.playUrl}
             onRetry={() => void model.refetchExtras()}
             seasons={seasons}
             season={activeSeason}
@@ -32,6 +34,11 @@ export function TitleSections({ model }: { model: TitleContentViewModel }) {
             onPickRelease={caps.canDownload ? handlePickEpisodeRelease : undefined}
             onWantedAction={caps.canDownload ? handleWantedAction : undefined}
             onFilesChanged={caps.canManage ? model.onLibraryChanged : undefined}
+            manualDownload={caps.canDownload ? {
+              workKey: payload.workKey, title: payload.title, mediaType: payload.mediaType,
+              year: payload.year, format: payload.format,
+              preferredResolution: model.preferredResolution, onAccepted: model.onLibraryChanged,
+            } : undefined}
           />
 
         ) : null}
@@ -56,8 +63,14 @@ export function TitleSections({ model }: { model: TitleContentViewModel }) {
 
 
         <MoreLikeThis
+          key={`similar:${payload.workKey}`}
           items={similar}
           loading={similarLoading}
+          error={model.similarError}
+          stale={model.similarStale}
+          supported={model.similarSupported}
+          complete={model.similarComplete}
+          onRetry={model.refetchExtras}
         />
 
 

@@ -18,24 +18,9 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { AlertTriangle } from "lucide-react";
 import { get, send } from "@/lib/api";
-import {
-  detectUnsafeDownloadPath,
-  unsafeDownloadPathMessage,
-} from "@/app/settings/download-path-safety";
 import { invalidateDownloadPrefs } from "@/hooks/use-download-prefs";
-import { DownloadLocationFields } from "@/components/settings/download-location-fields";
-import { FolderPicker } from "@/components/settings/folder-picker";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { LoadingGlyph } from "@/components/ui/loading";
+import DownloadSetupDialog from "./download-setup-dialog";
 
 const DEFAULT_SPACE_GB = "100";
 
@@ -175,70 +160,17 @@ export function DownloadSetupProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  const safety = detectUnsafeDownloadPath(folder);
   const value = useMemo(() => ({ ensureDownloadSetup }), [ensureDownloadSetup]);
 
   return (
     <DownloadSetupContext.Provider value={value}>
       {children}
-      <Dialog
-        // Hidden, not closed, while the folder browser is up, so the answers so
-        // far survive the trip.
-        open={open && !pickerOpen}
-        onOpenChange={(next) => {
-          if (!next && !pickerOpen) settle(false);
-        }}
-      >
-        <DialogContent className="gap-4 p-5 sm:max-w-md" data-download-setup>
-          <DialogHeader className="pr-10">
-            <DialogTitle>Where should downloads go?</DialogTitle>
-            <DialogDescription>
-              Pick a folder and how much space TorrentFlow may use. You only do
-              this once, and you can change it later in Settings.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void save(e)} className="space-y-4">
-            <DownloadLocationFields
-              idPrefix="setup-"
-              folder={folder}
-              onFolderChange={setFolder}
-              onBrowse={() => setPickerOpen(true)}
-              spaceGb={spaceGb}
-              onSpaceGbChange={setSpaceGb}
-            />
-            {safety.unsafe ? (
-              <p className="flex items-start gap-2 text-xs leading-relaxed text-brand-foreground">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                {unsafeDownloadPathMessage(safety.reasons)}
-              </p>
-            ) : null}
-            {error ? (
-              <p role="alert" className="text-xs text-destructive">
-                {error}
-              </p>
-            ) : null}
-            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
-              <Button type="button" variant="ghost" onClick={() => settle(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={saving} data-download-setup-save>
-                {saving ? <LoadingGlyph className="h-4 w-4" /> : null}
-                Save and download
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-      <FolderPicker
-        open={open && pickerOpen}
-        initialPath={folder}
-        title="Choose download folder"
-        onClose={() => setPickerOpen(false)}
-        onSelect={(path) => {
-          setFolder(path);
-          setPickerOpen(false);
-        }}
-      />
+      {open ? (
+          <DownloadSetupDialog folder={folder} setFolder={setFolder}
+            spaceGb={spaceGb} setSpaceGb={setSpaceGb}
+            pickerOpen={pickerOpen} setPickerOpen={setPickerOpen}
+            saving={saving} error={error} onSave={save} onCancel={() => settle(false)} />
+      ) : null}
     </DownloadSetupContext.Provider>
   );
 }

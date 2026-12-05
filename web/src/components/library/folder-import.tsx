@@ -38,10 +38,11 @@ function plural(count: number, one: string, many: string): string {
 }
 
 /** Pick a folder, scan it, review the matches and import with one mode. Nothing changes before confirm. */
-export function FolderImport() {
+export function FolderImport({ initialPath, readPathFromQuery = true }: { initialPath?: string; readPathFromQuery?: boolean } = {}) {
   const pathId = useId();
   const [params] = useSearchParams();
-  const [path, setPath] = useState(() => params.get("path") ?? "");
+  const [openingPath] = useState(() => initialPath ?? (readPathFromQuery ? params.get("path") ?? "" : ""));
+  const [path, setPath] = useState(openingPath);
   const [browsing, setBrowsing] = useState(false);
   const autoStarted = useRef(false);
   const [pathError, setPathError] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export function FolderImport() {
   }, [scanId, finished, pollKey]);
 
   useEffect(() => {
-    const initial = params.get("path");
+    const initial = openingPath;
     if (!initial || autoStarted.current) return;
     autoStarted.current = true;
     void scanFolder(initial);

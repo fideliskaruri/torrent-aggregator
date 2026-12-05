@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { CircleUser, Eye, LogOut, MoreHorizontal } from "lucide-react";
+import { CircleUser, Eye, LogOut, MoreHorizontal, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { useUnreadNotifications } from "@/app/notifications/use-unread";
+import { openSearchOverlay } from "@/components/search/search-overlay-event";
 import {
   MOBILE_MORE_NAV,
   MOBILE_PRIMARY_NAV,
@@ -27,7 +27,6 @@ import { useHeaderStatus } from "./use-header-status";
 
 export function MobileNav() {
   const pathname = useLocation().pathname;
-  const { badge } = useUnreadNotifications();
   const caps = useCapabilities();
   const { email, showAccount, requestsBadge } = useHeaderStatus(caps.canReviewRequests);
   const PRIMARY_TABS = navFor(MOBILE_PRIMARY_NAV, caps);
@@ -164,10 +163,9 @@ export function MobileNav() {
       </SheetContent>
 
       <nav
-        className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background"
+        className="md:hidden sticky top-[var(--header-h)] z-40 border-b border-border bg-background"
         style={{
-          paddingBottom: "var(--safe-bottom)",
-          height: "calc(var(--mobile-nav-h) + var(--safe-bottom))",
+          height: "var(--mobile-tabs-h)",
         }}
         data-mobile-nav
         aria-label="Primary"
@@ -175,16 +173,15 @@ export function MobileNav() {
         {/* Five slots max: four primary tabs + More. Driven by MOBILE_PRIMARY_NAV
             so Settings cannot sneak back into the bar and crush labels. */}
         <div
-          className="grid h-[var(--mobile-nav-h)]"
+          className="grid h-[var(--mobile-tabs-h)]"
           style={{
             gridTemplateColumns: `repeat(${
               PRIMARY_TABS.length + (showMore ? 1 : 0)
             }, minmax(0, 1fr))`,
           }}
         >
-          {PRIMARY_TABS.map(({ href, label, icon: Icon, badge: badgeKind }) => {
+          {PRIMARY_TABS.map(({ href, label }) => {
             const active = href === activePrimaryHref;
-            const itemBadge = badgeKind === "unread-notifications" ? badge : null;
             return (
               <Link
                 key={href}
@@ -192,31 +189,16 @@ export function MobileNav() {
                 aria-label={label}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 text-[12px] leading-tight font-medium transition-colors",
+                  "relative flex min-h-[44px] items-center justify-center px-1 text-[13px] leading-tight font-medium transition-colors",
                   // The bar is fixed to the bottom edge and the tabs run
                   // edge-to-edge, so an outer ring is clipped by the viewport on
                   // every side. An inset ring is always fully visible.
                   "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   active
-                    ? "text-brand-foreground"
-                    : "text-subtle-foreground",
+                    ? "text-foreground border-b-2 border-brand"
+                    : "text-muted-foreground",
                 )}
               >
-                <Icon
-                  className={cn("h-5 w-5 shrink-0", active && "text-brand")}
-                  strokeWidth={active ? 2.25 : 1.75}
-                />
-                {/* Badge rides the icon so the label keeps its full width. */}
-                {itemBadge ? (
-                  <Badge
-                    variant="solid"
-                    data-nav-unread
-                    aria-label={`${itemBadge} unread`}
-                    className="absolute top-0.5 translate-x-3.5 ring-2 ring-background min-w-5 rounded-full px-1.5 text-[12px] font-semibold tabular-nums"
-                  >
-                    {itemBadge}
-                  </Badge>
-                ) : null}
                 {/* No truncate: five slots leave room for full short labels. */}
                 <span className="max-w-full whitespace-nowrap px-0.5">{label}</span>
               </Link>
@@ -230,10 +212,10 @@ export function MobileNav() {
                 data-mobile-more
                 aria-label="More"
                 className={cn(
-                  "relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 text-[12px] leading-tight font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "relative flex min-h-[44px] items-center justify-center px-1 text-[13px] leading-tight font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   moreTabActive
-                    ? "text-brand-foreground"
-                    : "text-subtle-foreground",
+                    ? "text-foreground border-b-2 border-brand"
+                    : "text-muted-foreground",
                 )}
               >
                 <MoreHorizontal
@@ -253,12 +235,21 @@ export function MobileNav() {
                     {requestsBadge}
                   </Badge>
                 ) : null}
-                <span className="whitespace-nowrap">More</span>
+                <span className="sr-only">More</span>
               </button>
             </SheetTrigger>
           ) : null}
         </div>
       </nav>
+      {pathname !== "/search" && <div className="mobile-search-dock md:hidden" data-mobile-search-dock>
+        <Link to="/search" data-search-trigger onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault(); openSearchOverlay();
+        }} className="flex min-h-11 items-center gap-3 rounded-xl border border-border bg-card px-4 text-sm text-muted-foreground" aria-label="Search films, series and anime">
+          <Search className="size-4 shrink-0" aria-hidden />
+          <span>Search films, series and anime</span>
+        </Link>
+      </div>}
     </Sheet>
   );
 }

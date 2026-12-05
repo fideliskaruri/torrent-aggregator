@@ -22,6 +22,7 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { JellyfinFolders } from "./jellyfin-folders";
 import { JellyfinSignIn } from "./jellyfin-signin";
+import { JellyfinStart } from "./jellyfin-start";
 
 const LANGUAGES: { code: string; name: string }[] = [
   { code: "eng", name: "English" }, { code: "spa", name: "Spanish" }, { code: "fre", name: "French" },
@@ -131,6 +132,8 @@ export function JellyfinConnected({ status, onChange }: { status: JellyfinStatus
           watching counts.
         </p>
       ) : null}
+
+      {status.connection === "unreachable" ? <JellyfinStart onChange={onChange} /> : null}
 
       <Group title="Address for your devices" hint="Play in Jellyfin opens this address. Use the one your phone and TV reach."
         data-jellyfin-public>

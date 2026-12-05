@@ -26,9 +26,17 @@ export async function openDownload(
   mode: OpenDownloadMode,
   fallbackPath?: string | null,
 ): Promise<boolean> {
+  return openFile(`/api/downloads/${encodeURIComponent(id)}/open`, mode, fallbackPath);
+}
+
+export async function openMediaFile(id: string, mode: OpenDownloadMode): Promise<boolean> {
+  return openFile(`/api/library/files/${encodeURIComponent(id)}/open`, mode);
+}
+
+async function openFile(url: string, mode: OpenDownloadMode, fallbackPath?: string | null): Promise<boolean> {
   let res: Response;
   try {
-    res = await send(`/api/downloads/${encodeURIComponent(id)}/open`, {
+    res = await send(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode }),

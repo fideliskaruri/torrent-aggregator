@@ -11,6 +11,7 @@ import {
   progressPercent,
   shouldShowUpdateBanner,
   startUpdate,
+  rememberDesktopLaunch,
   type DesktopStatus,
 } from "@/lib/desktop";
 
@@ -37,6 +38,7 @@ export function UpdateBanner() {
   const [error, setError] = useState<string | null>(null);
 
   const install = data?.updates.install;
+  useEffect(() => { if (data) rememberDesktopLaunch(data); }, [data]);
   const busy = isBusy(install);
   useEffect(() => {
     setFastPoll(busy);

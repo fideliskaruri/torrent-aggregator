@@ -29,11 +29,8 @@ export type EpisodeRowModel = TitleEpisode & {
   meta: TitleEpisodeMeta | null;
 };
 
-/** Guard rail matching the API's own cap, so a 400-episode show cannot hang. */
-const ROW_CAP = 200;
-
 export interface MergedEpisodes {
-  /** The rows to render: the first ROW_CAP episodes. */
+  /** Full inventory; EpisodeList bounds the rendered window, not reachability. */
   rows: EpisodeRowModel[];
   /** Every row, uncapped, so a season's progress counts episode 1118 of a long anime too. */
   allRows: EpisodeRowModel[];
@@ -96,9 +93,9 @@ export function mergeEpisodes(input: {
 
   const all = [...byNumber.values()].sort((a, b) => a.episode - b.episode);
   return {
-    rows: all.slice(0, ROW_CAP),
+    rows: all,
     allRows: all,
-    truncated: Boolean(input.truncated) || all.length > ROW_CAP,
+    truncated: Boolean(input.truncated),
   };
 }
 

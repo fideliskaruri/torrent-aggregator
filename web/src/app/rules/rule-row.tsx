@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { ConfirmAction } from "@/components/tf/confirm-action";
 import { StatusChip } from "@/components/tf/status-chip";
+import { RowIdentity } from "@/components/tf/row-identity";
 import { RULE_CATEGORIES, isSupportedCategory, type Rule } from "./rule-types";
 import { bytesToMaxSizeGbInput, parseRuleSources, RULE_SOURCE_OPTIONS } from "@/lib/rules/form";
 
@@ -35,9 +36,9 @@ export function RuleRow({
 
   return (
     <article className="surface flex min-w-0 flex-wrap items-start gap-3 p-4">
-      <div className="min-w-0 flex-1 space-y-2">
+      <div className="min-w-0 basis-full space-y-2 sm:flex-1 sm:basis-0">
+        <RowIdentity title={rule.name} className="text-foreground" />
         <div className="flex flex-wrap items-center gap-2">
-          <p className="font-medium text-foreground">{rule.name}</p>
           <StatusChip label={rule.enabled ? "Enabled" : "Disabled"} tone={rule.enabled ? "active" : "neutral"} />
           {!supported ? <Badge variant="secondary">Unsupported category</Badge> : null}
         </div>
@@ -66,6 +67,7 @@ export function RuleRow({
           </div>
         ) : null}
       </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
       <Label htmlFor={`rule-${rule.id}-enabled`} className="flex min-h-11 items-center gap-2 text-xs font-normal">
         <Switch id={`rule-${rule.id}-enabled`} aria-label={`Enable ${rule.name}`}
           checked={rule.enabled} disabled={busy || !supported}
@@ -82,6 +84,7 @@ export function RuleRow({
         onConfirm={() => onDelete(rule)}
         buttonProps={{ size: "icon-sm", "aria-label": `Delete ${rule.name}` }}
       />
+      </div>
     </article>
   );
 }

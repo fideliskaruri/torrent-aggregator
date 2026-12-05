@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { FormField } from "@/components/ui/form-field";
@@ -23,6 +23,12 @@ export function JellyfinSignIn({
   const [userId, setUserId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const live = useRef(true);
+  const submitting = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
 
   const ready = server.trim() !== "" && (useKey
     ? apiKey.trim() !== "" && userId.trim() !== ""
@@ -30,20 +36,25 @@ export function JellyfinSignIn({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!ready || busy) return;
+    if (!ready || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError(null);
     try {
       const status = useKey
         ? await connectWithKey(server.trim(), userId.trim(), apiKey.trim())
         : await signIn(server.trim(), username.trim(), password);
+      // Closing a disclosure can unmount this form while another account is
+      // connected. The server owns accepted work; this stale view owns no UI.
+      if (!live.current) return;
       setPassword("");
       setApiKey("");
       onConnected(status);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not connect to Jellyfin. Try again.");
+      if (live.current) setError(failure instanceof Error ? failure.message : "Could not connect to Jellyfin. Try again.");
     } finally {
-      setBusy(false);
+      submitting.current = false;
+      if (live.current) setBusy(false);
     }
   }
 
@@ -69,7 +80,7 @@ export function JellyfinSignIn({
       ) : null}
       <Collapsible open={useKey} onOpenChange={setUseKey}>
         <CollapsibleTrigger asChild>
-          <Button type="button" variant="link" className="h-auto min-h-11 px-0 text-xs" data-jellyfin-use-key>
+          <Button type="button" variant="link" disabled={busy} className="h-auto min-h-11 px-0 text-xs" data-jellyfin-use-key>
             {useKey ? "Sign in with a password instead" : "Use an API key instead"}
           </Button>
         </CollapsibleTrigger>
@@ -85,13 +96,13 @@ export function JellyfinSignIn({
           </FormField>
         </CollapsibleContent>
       </Collapsible>
-      {error ? <p role="alert" className="text-sm text-destructive" data-jellyfin-error>{error}</p> : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={!ready || busy} aria-busy={busy} data-jellyfin-connect>
+        <Button type="submit" className="min-w-32" disabled={!ready || busy} aria-busy={busy} data-jellyfin-connect>
           {busy ? "Connecting…" : useKey ? "Connect" : "Sign in"}
         </Button>
         {onCancel ? <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button> : null}
       </div>
+      {error ? <p role="alert" className="text-sm text-destructive" data-jellyfin-error>{error}</p> : null}
     </form>
   );
 }

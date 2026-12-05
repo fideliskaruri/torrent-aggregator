@@ -7,9 +7,14 @@ export type ApiQueryState<T> = {
   data: T | null;
   loading: boolean;
   refreshing: boolean;
+  /** Actual active read, including a retry that retains an earlier error. */
+  fetching: boolean;
   error: string | null;
   settled: boolean;
+  /** Generation of the last committed response, for command/read reconciliation. */
+  dataAttempt: number;
   refetch: () => void;
+  refetchWithGeneration: () => number;
 };
 
 export type UseApiQueryOptions<T> = {
@@ -43,6 +48,8 @@ export function useApiQuery<T = unknown>(
   const [errorState, setErrorState] = useState<{ url: string; message: string } | null>(null);
   const [settledUrl, setSettledUrl] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const attemptRef = useRef(0);
+  const [dataAttempt, setDataAttempt] = useState(-1);
   const requestRef = useRef<RequestOwner | null>(null);
   const generationRef = useRef(0);
   const settledOnceRef = useRef(false);
@@ -53,7 +60,12 @@ export function useApiQuery<T = unknown>(
     selectRef.current = select;
   });
 
-  const refetch = useCallback(() => setAttempt((value) => value + 1), []);
+  const refetchWithGeneration = useCallback(() => {
+    const next = ++attemptRef.current;
+    setAttempt(next);
+    return next;
+  }, []);
+  const refetch = useCallback(() => { refetchWithGeneration(); }, [refetchWithGeneration]);
 
   useEffect(() => {
     if (!active || !url) return;
@@ -83,6 +95,7 @@ export function useApiQuery<T = unknown>(
             ? selectRef.current(result.data)
             : (result.data as T);
           setData(next);
+          setDataAttempt(attempt);
           setStoredIdentity(dataIdentity);
           setErrorState(null);
         }
@@ -130,7 +143,7 @@ export function useApiQuery<T = unknown>(
       });
     }
 
-    setAttempt((value) => value + 1);
+    refetch();
     return new Promise<void>((resolve) => {
       const timer = setTimeout(done, deadline);
       function done() {
@@ -140,7 +153,7 @@ export function useApiQuery<T = unknown>(
       }
       settleTickRef.current = done;
     });
-  }, [refreshMs]);
+  }, [refreshMs, refetch]);
 
   useVisiblePoll(pollOnce, { intervalMs: refreshMs, enabled: active });
 
@@ -150,8 +163,11 @@ export function useApiQuery<T = unknown>(
     data: identityMatches ? data : null,
     loading: active && !identityMatches && visibleError == null && (loading || settledUrl !== url),
     refreshing: active && identityMatches && refreshing,
+    fetching: active && (loading || refreshing),
     error: visibleError,
     settled: active ? settledUrl === url : false,
     refetch,
+    refetchWithGeneration,
+    dataAttempt: identityMatches ? dataAttempt : -1,
   };
 }

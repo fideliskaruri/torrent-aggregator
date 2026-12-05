@@ -3,7 +3,6 @@ import {
   createBrowserRouter,
   Navigate,
   isRouteErrorResponse,
-  useLocation,
   useRouteError,
   type RouteObject,
 } from "react-router";
@@ -60,12 +59,6 @@ function RouteBoundary() {
   );
 }
 
-/** The Library used to live at /watchlist; keep old links and bookmarks working. */
-function LibraryRedirect() {
-  const { search, hash } = useLocation();
-  return <Navigate to={`/library${search}${hash}`} replace />;
-}
-
 const routes: RouteObject[] = [
   {
     path: "/",
@@ -82,13 +75,11 @@ const routes: RouteObject[] = [
           { path: "search", ...page(() => import("@/app/search/page")) },
           { path: "everything", ...page(() => import("@/app/everything/page")) },
           { path: "library", ...page(() => import("@/app/watchlist/page")) },
-          { path: "watchlist", Component: LibraryRedirect },
-          { path: "watch-later", ...page(() => import("@/app/watch-later/page")) },
+          { path: "watchlist", ...page(() => import("@/app/watchlist/page")) },
+          { path: "watch-later", ...page(() => import("@/app/watchlist/page")) },
           { path: "watch/*", element: <Navigate to="/" replace /> },
           { path: "title/:workKey", ...page(() => import("@/app/title/[workKey]/page")) },
           { path: "downloads", ...page(() => import("@/app/downloads/page")) },
-          { path: "activity", ...page(() => import("@/app/activity/page")) },
-          { path: "history", ...page(() => import("@/app/history/page")) },
           { path: "notifications", ...page(() => import("@/app/notifications/page")) },
           { path: "client", ...page(() => import("@/app/client/page")) },
           { path: "rules", ...page(() => import("@/app/rules/page")) },

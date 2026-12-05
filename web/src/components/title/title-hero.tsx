@@ -26,7 +26,7 @@ export function TitleHero({ model }: { model: TitleContentViewModel }) {
         )}
       >
         <div
-          className="absolute inset-0 -z-10"
+          className="absolute inset-0 z-0"
           style={{ background: posterTint(title) }}
         >
           {backdrop ? (
@@ -47,18 +47,18 @@ export function TitleHero({ model }: { model: TitleContentViewModel }) {
 
         <div
           aria-hidden
-          className="absolute inset-0 -z-10 bg-background/20"
+          className="absolute inset-0 z-0 bg-background/20"
         />
         <div
           aria-hidden
-          className="absolute inset-0 -z-10 bg-[linear-gradient(to_top,var(--bg)_0%,color-mix(in_srgb,var(--bg)_70%,transparent)_22%,color-mix(in_srgb,var(--bg)_20%,transparent)_50%,transparent_75%)]"
+          className="absolute inset-0 z-0 bg-[linear-gradient(to_top,var(--bg)_0%,color-mix(in_srgb,var(--bg)_70%,transparent)_22%,color-mix(in_srgb,var(--bg)_20%,transparent)_50%,transparent_75%)]"
         />
         <div
           aria-hidden
-          className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,color-mix(in_srgb,var(--bg)_92%,transparent)_0%,color-mix(in_srgb,var(--bg)_65%,transparent)_40%,transparent_70%)]"
+          className="absolute inset-0 z-0 bg-[linear-gradient(to_right,color-mix(in_srgb,var(--bg)_92%,transparent)_0%,color-mix(in_srgb,var(--bg)_65%,transparent)_40%,transparent_70%)]"
         />
 
-        <div className="container-app">
+        <div className="container-app relative z-10">
 
 
           <div

@@ -4,8 +4,11 @@ import { DataList } from "@/components/tf/data-list";
 import { BulkBar } from "@/components/tf/bulk-bar";
 import { useSelection } from "@/components/tf/use-selection";
 import { TfEmptyState } from "@/components/tf/empty-state";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { WatchlistItem } from "@/lib/api/watchlist-types";
 import { SEARCH_HREF } from "@/lib/navigation";
 import { openSearchOverlay } from "@/components/search/search-overlay";
@@ -22,11 +25,13 @@ import { GRID } from "@/components/browse/rail-layout";
 import { cn } from "@/lib/utils";
 import { WatchlistItemCard } from "./watchlist-item-card";
 import { toast } from "@/lib/toast";
+import { ConfirmDialog } from "@/components/tf/confirm-dialog";
+import type { SavedRemovalResult, WatchlistPatch, WatchlistUpdateOptions } from "./use-watchlist";
 
 const KEY = (item: WatchlistItem) => item.id;
 const TYPE_OPTIONS = [
-  { value: "all", label: "All types" },
-  { value: "movie", label: "Movies" },
+  { value: "all", label: "All" },
+  { value: "movie", label: "Films" },
   { value: "tv", label: "Series" },
   { value: "anime", label: "Anime" },
 ] as const;
@@ -41,39 +46,40 @@ export function WatchlistList({
 }: {
   items: WatchlistItem[];
   readOnly: boolean;
-  onUpdate: (body: {
-    id: string;
-    status?: string;
-    monitored?: boolean;
-    fromSeason?: number;
-    fromEpisode?: number;
-    preferredResolution?: number | null;
-  }) => Promise<WatchlistItem | null>;
-  onRemove: (id: string, deleteAnyway?: boolean) => Promise<void>;
-  onRemoveMany: (ids: string[]) => Promise<void>;
+  onUpdate: (body: WatchlistPatch, options?: WatchlistUpdateOptions) => Promise<WatchlistItem | null>;
+  onRemove: (id: string, savedRevision?: string) => Promise<void>;
+  onRemoveMany: (ids: string[], savedRevisions?: Readonly<Record<string, string>>) => Promise<SavedRemovalResult>;
   onRefresh: () => void;
 }) {
   const [status, setStatus] = useState<LibraryStatus>("all");
   const [mediaType, setMediaType] = useState("all");
   const [query, setQuery] = useState("");
-  const counts = libraryStatusCounts(items);
-  const activeStatus = status === "all" || counts[status] > 0 ? status : "all";
+  const [selectMode, setSelectMode] = useState(false);
+  const [confirmBulk, setConfirmBulk] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const removingRef = useRef(false);
+  const bulkTarget = useRef<{ ids: string[]; revisions: Record<string, string> }>({ ids: [], revisions: {} });
+  const [failures, setFailures] = useState<SavedRemovalResult["failed"]>([]);
+  const roleScope = useRef({ readOnly });
+  if (roleScope.current.readOnly !== readOnly) roleScope.current = { readOnly };
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => { setFailures([]); setConfirmBulk(false); setSelectMode(false); }, [readOnly]);
+  const baseItems = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase();
+    return items.filter((item) => (!needle || item.title.toLocaleLowerCase().includes(needle)) &&
+      (mediaType === "all" || normalizeMediaType(item.mediaType) === mediaType));
+  }, [items, mediaType, query]);
+  const counts = libraryStatusCounts(baseItems);
+  const activeStatus = status;
   const visibleStatuses = LIBRARY_STATUSES.filter(
-    (value) => value === "all" || counts[value] > 0,
+    (value) => value === "all" || value === activeStatus || counts[value] > 0,
   );
   const selectedItems = useMemo(
-    () => sortLibraryItems(items.filter((item) => itemMatchesLibraryStatus(item, activeStatus))),
-    [items, activeStatus],
+    () => sortLibraryItems(baseItems.filter((item) => itemMatchesLibraryStatus(item, activeStatus))),
+    [baseItems, activeStatus],
   );
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    return selectedItems.filter((item) => {
-      const matchesTitle = !needle || item.title.toLocaleLowerCase().includes(needle);
-      const matchesType =
-        mediaType === "all" || normalizeMediaType(item.mediaType) === mediaType;
-      return matchesTitle && matchesType;
-    });
-  }, [mediaType, query, selectedItems]);
+  const filtered = selectedItems;
   const selection = useSelection(filtered, KEY);
   const rootRef = useRef<HTMLDivElement>(null);
   const filterKey = `${activeStatus}|${mediaType}|${query}`;
@@ -92,25 +98,48 @@ export function WatchlistList({
     setMediaType("all");
     setStatus("all");
   };
+  const prepareBulk = (ids: string[]) => {
+    if (removingRef.current) return;
+    const target = items.filter((item) => ids.includes(item.id));
+    bulkTarget.current = { ids: target.map((item) => item.id), revisions: Object.fromEntries(
+      target.filter((item) => item.savedRevision).map((item) => [item.id, item.savedRevision!]),
+    ) };
+    if (target.length) setConfirmBulk(true);
+  };
   const bulkRemove = async () => {
+    if (removingRef.current) return;
+    const target = bulkTarget.current;
+    const capturedScope = roleScope.current;
+    removingRef.current = true;
+    setRemoving(true);
     try {
-      await onRemoveMany(selection.selected.map((item) => item.id));
-      selection.clear();
-    } catch {
-      toast.error("Some titles could not be removed. Check the list and try again.");
+      const result = await onRemoveMany(target.ids, target.revisions);
+      if (!alive.current || roleScope.current !== capturedScope) return;
+      setFailures(result.failed);
+      setConfirmBulk(false);
+      if (result.removedIds.length) toast.success(`${result.removedIds.length} ${result.removedIds.length === 1 ? "title removed" : "titles removed"} from Watchlist`);
+      // Successful rows disappear from authoritative local data; selection then
+      // prunes only those IDs. Failed rows stay selected for a precise retry.
+    } catch (error) {
+      if (!alive.current || roleScope.current !== capturedScope) return;
+      setFailures(target.ids.map((id) => ({ id, message: error instanceof Error ? error.message : "Could not remove this title. Try again." })));
+      setConfirmBulk(false);
+    } finally {
+      removingRef.current = false;
+      if (alive.current) setRemoving(false);
     }
   };
   const emptyTitle =
     activeStatus === "all"
-      ? "Nothing in your library yet"
+      ? "Your Watchlist is empty"
       : activeStatus === "downloaded"
-        ? "Nothing downloaded yet"
+        ? "No saved titles on this device"
         : `Nothing ${LIBRARY_STATUS_LABELS[activeStatus].toLocaleLowerCase()} yet`;
   const empty = (
     <TfEmptyState
       icon={Search}
       title={readOnly && activeStatus === "all" ? "Nothing in the library yet" : emptyTitle}
-      description={readOnly ? "Browse or search for something, then request it." : "Search for a show or film, then add it from its title page."}
+      description={readOnly ? "Browse or search for something available in the library." : "Search for a show or film, then add it from its title page."}
       actionLabel={readOnly ? "Go to Browse" : "Search"}
       actionHref={readOnly ? "/" : SEARCH_HREF}
       onAction={readOnly ? undefined : (event) => {
@@ -122,61 +151,61 @@ export function WatchlistList({
   const noResults = Boolean(
     items.length &&
       !filtered.length &&
-      (query.trim() || mediaType !== "all" || selectedItems.length),
+      (query.trim() || mediaType !== "all" || activeStatus !== "all" || selectedItems.length),
   );
 
   return (
-    <div ref={rootRef} className="space-y-4" data-library-list>
-      <div className="results-toolbar space-y-2" data-library-filter-bar>
-        <div className="flex min-w-0 gap-2">
+    <Tabs ref={rootRef} value={mediaType} onValueChange={setMediaType} className="min-w-0 gap-4" data-library-list>
+      <div className="flex min-w-0 flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between" data-library-filter-bar>
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          <TabsList variant="line" className="h-11! min-w-0 gap-0 p-0" aria-label="Media type">
+            {TYPE_OPTIONS.map((option) => <TabsTrigger key={option.value} value={option.value}
+              className="min-h-11 shrink-0 px-3 text-[13px] data-[state=active]:text-foreground data-[state=active]:after:bg-brand data-[state=active]:after:opacity-100"
+              data-library-type={option.value}>{option.label}</TabsTrigger>)}
+          </TabsList>
+          {!readOnly ? <div className="flex w-28 shrink-0 items-center justify-end">
+            {selectMode ? <label className="flex size-11 cursor-pointer items-center justify-center" title="Select all visible titles">
+              <Checkbox aria-label="Select all items"
+                checked={selection.allSelected ? true : selection.someSelected ? "indeterminate" : false}
+                onCheckedChange={() => selection.toggleAll()} />
+            </label> : null}
+            <Button type="button" variant="ghost" size="sm" className="min-h-11 min-w-16 shrink-0"
+              aria-pressed={selectMode} onClick={() => { selection.clear(); setSelectMode(value => !value); }}>
+              {selectMode ? "Done" : "Select"}
+            </Button>
+          </div> : null}
+        </div>
+        <div className="flex min-w-0 items-center gap-2 md:justify-end">
           <Input
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            className="h-11 min-w-0 flex-1 sm:h-9"
-            placeholder="Search your library"
+            className="h-11 min-w-0 flex-1 md:w-56 md:flex-initial"
+            placeholder={readOnly ? "Search library" : "Find saved titles"}
             aria-label="Search titles"
             type="search"
           />
-          <select
-            value={mediaType}
-            onChange={(event) => setMediaType(event.currentTarget.value)}
-            className="h-11 w-32 shrink-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:w-40"
-            aria-label="Filter by type"
-            data-library-type
-          >
-            {TYPE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
-        </div>
-        <div
-          className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:[mask-image:none] [&::-webkit-scrollbar]:hidden"
-          role="group"
-          aria-label="Filter by status"
-          data-library-status-chips
-        >
-          {visibleStatuses.map((value) => (
-            <Button
-              key={value}
-              type="button"
-              variant={activeStatus === value ? "secondary" : "ghost"}
-              aria-pressed={activeStatus === value}
-              onClick={() => setStatus(value)}
-              className="min-h-11 shrink-0 px-3 text-xs sm:min-h-8"
-              data-library-status-chip={value}
-            >
-              {LIBRARY_STATUS_LABELS[value]}
-              <span className="tabular-nums text-subtle-foreground">{counts[value]}</span>
-            </Button>
-          ))}
+          <Select value={activeStatus} onValueChange={value => setStatus(value as LibraryStatus)}>
+            <SelectTrigger className="min-h-11 w-auto shrink-0" aria-label="Filter saved titles by status" data-library-status-filter>
+              <SelectValue>{activeStatus === "all" ? readOnly ? "All titles" : "All saved" : LIBRARY_STATUS_LABELS[activeStatus]}
+                <span className="ml-1.5 tabular-nums text-muted-foreground">{counts[activeStatus]}</span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end">
+              {visibleStatuses.map(value => <SelectItem key={value} value={value} className="min-h-11" data-library-status-option={value}>
+                {value === "all" ? readOnly ? "All titles" : "All saved" : LIBRARY_STATUS_LABELS[value]}
+                <span className="ml-auto tabular-nums text-muted-foreground">{counts[value]}</span>
+              </SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
       </div>
-
+      <TabsContent value={mediaType} className="min-w-0 space-y-4">
       <DataList
         items={filtered}
         getKey={KEY}
-        selection={readOnly ? undefined : selection}
+        selection={readOnly || !selectMode ? undefined : selection}
         selectionLayout="overlay"
+        selectionHeader={false}
         noResults={noResults}
         onClearFilters={clearFilters}
         empty={empty}
@@ -188,26 +217,41 @@ export function WatchlistList({
             onUpdate={onUpdate}
             onRemove={onRemove}
             onRefresh={onRefresh}
+            selecting={selectMode}
           />
         )}
       />
-      {!readOnly ? (
+      {!readOnly && failures.length ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" role="status" data-saved-removal-failures>
+          <span className="text-destructive">{failures.length} {failures.length === 1 ? "title wasn’t removed" : "titles weren’t removed"}.</span>
+          <span className="text-muted-foreground">{failures[0].message}</span>
+          <Button type="button" variant="ghost" size="sm" disabled={removing}
+            onClick={() => prepareBulk(failures.map((failure) => failure.id))}>Retry failed</Button>
+        </div>
+      ) : null}
+      {!readOnly && selectMode ? (
         <BulkBar
           count={selection.selected.length}
           onClear={selection.clear}
           actions={
             <Button
               type="button"
-              variant="destructive"
+              variant="outline"
               size="sm"
-              disabled={selection.selected.some((item) => item.hasFiles || item.ready)}
-              onClick={() => void bulkRemove()}
+              disabled={removing}
+              onClick={() => prepareBulk(selection.selected.map((item) => item.id))}
             >
               Remove selected
             </Button>
           }
         />
       ) : null}
-    </div>
+      <ConfirmDialog open={confirmBulk} onOpenChange={setConfirmBulk}
+        title={`Remove ${bulkTarget.current.ids.length} ${bulkTarget.current.ids.length === 1 ? "title" : "titles"} from Watchlist?`}
+        description="Your files and accepted downloads are kept. Auto-download stays unchanged."
+        confirmLabel="Remove selected" busy={removing} onConfirm={() => void bulkRemove()}
+        contentData={{ "data-saved-bulk-confirm": true }} />
+      </TabsContent>
+    </Tabs>
   );
 }

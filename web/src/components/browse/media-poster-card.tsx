@@ -98,7 +98,12 @@ export function MediaPoster({
           priority={priority}
         />
       )}
-      {chip ? <span className="absolute left-1.5 top-1.5 z-[1] max-w-[calc(100%-0.75rem)]">{chip}</span> : null}
+      {chip ? (
+        <>
+          <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-12 bg-gradient-to-b from-black/60 via-black/25 to-transparent" />
+          <span className="absolute left-1.5 top-1.5 z-[2] max-w-[calc(100%-0.75rem)]">{chip}</span>
+        </>
+      ) : null}
       {children}
     </span>
   );

@@ -14,6 +14,7 @@ import {
   pauseResumeTargets,
 } from "./release-display";
 import { FIND_ANOTHER_SOURCE_LABEL } from "@/components/releases/find-another-source";
+import { completedDownloadSourceTarget } from "@/components/releases/completed-source";
 import { DownloadLifecycleActions } from "./download-lifecycle-actions";
 import { FolderMenuItem } from "./folder-menu-item";
 import type { ClientTorrent, TorrentRowAction } from "./types";
@@ -72,12 +73,14 @@ export function torrentRowMenuItems({
   torrent: t,
   kind,
   busy,
+  pending = false,
   displayPath,
   handlers,
 }: {
   torrent: ClientTorrent;
   kind: TransferRowKind;
   busy: boolean;
+  pending?: boolean;
   displayPath: (path: string) => string;
   handlers: TorrentRowMenuHandlers;
 }): ReactNode {
@@ -86,7 +89,8 @@ export function torrentRowMenuItems({
     t.category,
     !t.packed && t.peers != null ? `${t.peers} ${t.peers === 1 ? "peer" : "peers"}` : null,
   ].filter(Boolean);
-  const hasLifecycleItems = t.actions.downloadNow || t.actions.findAnother || pauseResume !== null;
+  const canChangeSource = completedDownloadSourceTarget(t) !== null;
+  const hasLifecycleItems = t.actions.downloadNow || t.actions.findAnother || canChangeSource || pauseResume !== null;
   return (
     <>
       <div
@@ -115,19 +119,25 @@ export function torrentRowMenuItems({
       />
       <DropdownMenuSeparator />
       {t.actions.downloadNow ? (
-        <DropdownMenuItem onClick={() => handlers.onAction("force", t)} {...rowAttr(kind, "force")}>
+        <DropdownMenuItem disabled={pending} onClick={() => { if (!pending) handlers.onAction("force", t); }} {...rowAttr(kind, "force")}>
           <Zap />
           Download now
         </DropdownMenuItem>
       ) : null}
       {t.actions.findAnother ? (
-        <DropdownMenuItem onClick={() => handlers.onAction("find-another-release", t)} data-find-release>
+        <DropdownMenuItem disabled={pending} onClick={() => { if (!pending) handlers.onAction("find-another-release", t); }} data-find-release>
           <Search />
           {FIND_ANOTHER_SOURCE_LABEL}
         </DropdownMenuItem>
       ) : null}
+      {canChangeSource ? (
+        <DropdownMenuItem disabled={pending} onClick={() => { if (!pending) handlers.onAction("change-source", t); }}
+          {...rowAttr(kind, "change-source")}>
+          <Search />Change source…
+        </DropdownMenuItem>
+      ) : null}
       {hasLifecycleItems ? <DropdownMenuSeparator /> : null}
-      <DownloadLifecycleActions mode="menu"
+      <DownloadLifecycleActions mode="menu" pending={pending}
         onPause={pauseResume === "pause" ? () => handlers.onAction("pause", t) : undefined}
         onResume={pauseResume === "resume" ? () => handlers.onAction("resume", t) : undefined}
         onDelete={() => handlers.onDeleteRequest([t])}
@@ -144,7 +154,9 @@ export function groupMenuItems({
   torrents,
   onActionMany,
   onDeleteRequest,
+  pending = false,
 }: {
+  pending?: boolean;
   torrents: readonly ClientTorrent[];
   onActionMany: (act: "pause" | "resume", torrents: ClientTorrent[]) => void;
   onDeleteRequest: (torrents: ClientTorrent[]) => void;
@@ -152,7 +164,7 @@ export function groupMenuItems({
   const targets = pauseResumeTargets(torrents);
   return (
     <>
-      <DownloadLifecycleActions mode="menu"
+      <DownloadLifecycleActions mode="menu" pending={pending}
         onPause={() => onActionMany("pause", targets.pause)}
         onResume={() => onActionMany("resume", targets.resume)}
         onDelete={() => onDeleteRequest([...torrents])}

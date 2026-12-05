@@ -82,8 +82,9 @@
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.4);
   --header-h: 3.5rem;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  /* 56px bar: 44px tap + icon/label stack; safe-area is added separately. */
-  --mobile-nav-h: 3.5rem;
+  /* Bottom search clearance and separate persistent top tab height. */
+  --mobile-nav-h: 4.25rem;
+  --mobile-tabs-h: 2.75rem;
 }
 
 @theme inline {
@@ -192,6 +193,8 @@ body {
 
 /* App shell: column that fills viewport. The DOCUMENT scrolls, so the sticky
  * header and results toolbar resolve against the viewport. */
+#root { display: contents; }
+
 .app-shell {
   min-height: 100dvh;
   display: flex;
@@ -220,7 +223,7 @@ body {
    home-indicator inset and a little air, or the last row sits under the bar. */
 @media (max-width: 767.98px) {
   .app-main {
-    padding-bottom: calc(var(--mobile-nav-h) + var(--safe-bottom) + 1rem);
+    padding-bottom: calc(var(--mobile-nav-h) + var(--safe-bottom) + 1.5rem);
   }
 }
 
@@ -702,4 +705,14 @@ html[data-density="comfortable"] .torrent-row {
     animation-duration: 1s !important;
     animation-iteration-count: infinite !important;
   }
+}
+
+/* Primary mobile destinations stay under identity; search stays in thumb reach. */
+.mobile-search-dock { position:fixed; inset-inline:0; bottom:0; z-index:40; padding:.5rem 1rem calc(.5rem + var(--safe-bottom)); border-top:1px solid color-mix(in srgb, var(--border) 60%, transparent); background:var(--background); }
+body:has([data-search-overlay][data-state="open"]) .mobile-search-dock,
+body:has([role="dialog"][data-state="open"]) .mobile-search-dock,
+body:has([role="alertdialog"][data-state="open"]) .mobile-search-dock { visibility:hidden; pointer-events:none; }
+@media(max-width:767px) {
+  html { scroll-padding-top:calc(var(--header-h) + var(--mobile-tabs-h) + .75rem); }
+  .results-toolbar { top:calc(var(--header-h) + var(--mobile-tabs-h)); }
 }

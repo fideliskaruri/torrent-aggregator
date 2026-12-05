@@ -17,7 +17,7 @@ export function RailArrow({
       aria-hidden
       data-rail-arrow={direction}
       className={cn(
-        "pointer-events-none absolute inset-y-0 z-[1] flex w-12 items-center",
+        "pointer-events-none absolute inset-y-0 z-[1] hidden w-12 items-center md:flex",
         "transition-opacity duration-150",
         direction === "left"
           ? "left-0 justify-start bg-gradient-to-r from-background via-background/80 to-transparent pl-1"

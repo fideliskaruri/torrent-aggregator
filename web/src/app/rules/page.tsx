@@ -26,12 +26,12 @@ export default function RulesPage() {
       query={query}
       skeleton={(visible) => <RulesSkeleton visible={visible} />}
       errorTitle="Could not load rules"
-      frame={(node) => <main className="container-app max-w-3xl py-6 sm:py-8">{node}</main>}
+      frame={(node) => <div className="container-app max-w-3xl py-6 sm:py-8">{node}</div>}
     >
       {(rules) => {
         const unsupported = rules.some((rule) => !isSupportedCategory(rule.category));
         return (
-          <main className="container-app min-w-0 max-w-3xl space-y-5 py-6 pb-24 sm:py-8">
+          <div className="container-app min-w-0 max-w-3xl space-y-5 py-6 pb-24 sm:py-8">
             <TfPageHeader
               title="Auto-download rules"
               description="Automatically grab matching video sources."
@@ -89,7 +89,7 @@ export default function RulesPage() {
               confirmLabel="Search and download matches"
               onConfirm={() => void run().finally(() => setRunDialogOpen(false))}
             />
-          </main>
+          </div>
         );
       }}
     </PageQueryBoundary>

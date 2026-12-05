@@ -17,7 +17,7 @@ interface TitleResultsListProps {
 
 /**
  * Shared results surface — one TMDB title card per work, best match first.
- * No torrent actions: click opens the title page.
+ * Title links and compact download controls share the same result card.
  */
 export function TitleResultsList({
   titles,
@@ -28,6 +28,7 @@ export function TitleResultsList({
   if (loading && titles.length === 0) {
     return (
       <div className="space-y-3" aria-busy data-results-loading>
+        <p className="text-sm text-muted-foreground">Searching for “{query.trim()}”…</p>
         <TitleResultCardSkeleton featured />
         {Array.from({ length: Math.max(0, skeletonCount - 1) }).map((_, i) => (
           <TitleResultCardSkeleton key={i} />

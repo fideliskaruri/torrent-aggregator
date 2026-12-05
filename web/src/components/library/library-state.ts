@@ -24,6 +24,7 @@ export const LIBRARY_STATUSES = [
   "coming_up",
   "looking",
   "downloading",
+  "waiting",
   "downloaded",
 ] as const;
 
@@ -32,33 +33,20 @@ export type ItemLibraryStatus = Exclude<LibraryStatus, "all"> | "idle";
 
 export const LIBRARY_STATUS_LABELS: Record<LibraryStatus, string> = {
   all: "All",
-  coming_up: "Coming up",
-  looking: "Looking",
+  coming_up: "Upcoming",
+  looking: "Finding a copy",
   downloading: "Downloading",
-  downloaded: "Downloaded",
+  waiting: "Needs attention",
+  downloaded: "On device",
 };
-
-type LibraryItemStatusKind =
-  | "ready"
-  | "waiting"
-  | "paused"
-  | "not-set"
-  | "saved";
-
-export interface LibraryItemState {
-  kind: LibraryItemStatusKind;
-  label: string;
-  detail: string;
-  nextLabel: string | null;
-}
 
 /** A download held back by storage: its drive is unplugged, every drive is full, or the owner must act. */
 export type StorageWaitState = "waiting_drive" | "no_space" | "needs_you";
 
 const STORAGE_WAIT_LABELS: Record<StorageWaitState, string> = {
-  waiting_drive: "Waiting for drive",
-  no_space: "No drive has room",
-  needs_you: "Needs you",
+  waiting_drive: "Drive offline",
+  no_space: "Needs space",
+  needs_you: "Needs attention",
 };
 
 export function isStorageWait(state: string | null | undefined): state is StorageWaitState {
@@ -76,9 +64,9 @@ export function libraryStorageWait(
   return { state, short, label: state === "needs_you" && reason ? `Needs you: ${reason}` : reason || short };
 }
 
-/** Storage holds count as downloads in progress: the title was grabbed and resumes on its own. */
+/** Storage holds stay visible separately from downloads that can currently progress. */
 export function itemLibraryStatus(item: LibraryStateItem): ItemLibraryStatus {
-  if (isStorageWait(item.libraryState)) return "downloading";
+  if (isStorageWait(item.libraryState)) return "waiting";
   if (item.libraryState) return item.libraryState;
   if (item.ready) return "downloaded";
   if (item.monitored) return "coming_up";
@@ -93,6 +81,7 @@ export function libraryStatusCounts(
     coming_up: 0,
     looking: 0,
     downloading: 0,
+    waiting: 0,
     downloaded: 0,
   };
   for (const item of items) {
@@ -192,6 +181,7 @@ function releaseTimestamp(item: LibraryStateItem): number {
 export function sortLibraryItems<T extends LibraryStateItem>(items: readonly T[]): T[] {
   const rank: Record<ItemLibraryStatus, number> = {
     downloading: 0,
+    waiting: 0,
     looking: 1,
     coming_up: 2,
     downloaded: 3,
@@ -223,92 +213,18 @@ export function sortLibraryItems<T extends LibraryStateItem>(items: readonly T[]
     .map(({ item }) => item);
 }
 
-export function libraryPageSummary(items: LibraryStateItem[]): string {
-  const ready = items.filter((item) => Boolean(item.ready)).length;
-  const waiting = items.filter(
-    (item) =>
-      isSeriesMediaType(item.mediaType) &&
-      item.monitored !== false &&
-      (Boolean(nextEpisodeLabel(item)) || newEpisodesOnly(item)),
-  ).length;
-  // A finished title reads as ready, not paused: there is nothing left to track for it.
-  const paused = items.filter((item) => item.monitored === false && !item.ready).length;
-
+export function libraryPageSummary(items: readonly LibraryStateItem[]): string {
+  const counts = libraryStatusCounts(items);
   return [
     `${items.length} ${items.length === 1 ? "title" : "titles"}`,
-    ready > 0 ? `${ready} ready` : null,
-    waiting > 0 ? `${waiting} waiting` : null,
-    paused > 0 ? `${paused} paused` : null,
+    counts.downloaded > 0 ? `${counts.downloaded} ready` : null,
+    counts.downloading > 0 ? `${counts.downloading} downloading` : null,
+    counts.looking > 0 ? `${counts.looking} looking` : null,
+    counts.waiting > 0 ? `${counts.waiting} waiting` : null,
+    counts.coming_up > 0 ? `${counts.coming_up} coming up` : null,
   ]
     .filter(Boolean)
     .join(" · ");
-}
-
-export function libraryItemState(item: LibraryStateItem): LibraryItemState {
-  const isSeries = isSeriesMediaType(item.mediaType);
-  const nextLabel = isSeries ? nextEpisodeLabel(item) : null;
-
-  if (item.ready) {
-    return {
-      kind: "ready",
-      label: "Ready to watch",
-      detail: isSeries
-        ? "Downloaded episodes are on your disk."
-        : "Downloaded and on your disk.",
-      nextLabel,
-    };
-  }
-
-  if (!isSeries) {
-    return {
-      kind: "saved",
-      label: "Not downloaded yet",
-      detail: "Download it from its title page.",
-      nextLabel: null,
-    };
-  }
-
-  if (!nextLabel && newEpisodesOnly(item)) {
-    if (item.monitored === false) {
-      return {
-        kind: "paused",
-        label: "Paused",
-        detail: "Paused. New episodes won't be added until you resume.",
-        nextLabel: null,
-      };
-    }
-    return {
-      kind: "waiting",
-      label: "Waiting for new episodes",
-      detail: "Set to new episodes only. Episodes that already aired are skipped.",
-      nextLabel: null,
-    };
-  }
-
-  if (!nextLabel) {
-    return {
-      kind: "not-set",
-      label: "No next episode set",
-      detail: "Choose where this show should start.",
-      nextLabel: null,
-    };
-  }
-
-  if (item.monitored === false) {
-    return {
-      kind: "paused",
-      label: `Paused at ${nextLabel}`,
-      detail: "Paused. New episodes won't be added until you resume.",
-      nextLabel,
-    };
-  }
-
-  return {
-    kind: "waiting",
-    label: `Waiting for ${nextLabel}`,
-    detail: "Not downloaded yet.",
-    nextLabel,
-  };
 }
 
 export function automationStateCopy(minutes: number | null): string {
@@ -316,25 +232,3 @@ export function automationStateCopy(minutes: number | null): string {
   if (minutes <= 0) return "New episodes won't download automatically";
   return "Automatic checks follow each title's schedule";
 }
-
-/**
- * A series added with "New episodes only": the row says it has no start season
- * and has no position yet. `null` is that answer; a requester's identity-only
- * row leaves the field out entirely, which says nothing either way.
- */
-function newEpisodesOnly(item: LibraryStateItem): boolean {
-  return (
-    isSeriesMediaType(item.mediaType) &&
-    item.fromSeason === null &&
-    item.cursorSeason == null
-  );
-}
-
-function nextEpisodeLabel(item: LibraryStateItem): string | null {
-  if (item.cursorSeason != null && item.cursorEpisode != null) {
-    return formatEpisodeLabel(item.cursorSeason, item.cursorEpisode);
-  }
-
-  return null;
-}
-import { formatEpisodeLabel } from "@/lib/library/cursor";

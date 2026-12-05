@@ -66,7 +66,7 @@ export function DownloadGroupSummary({
               ? [formatSpeed(group.dlspeed), group.eta != null ? formatEta(group.eta) : null]
                 .filter(Boolean).join(" · ")
               : null}
-            className="pt-0.5" barClassName="max-w-[18rem]" />
+            className="pt-0.5" />
         ) : null}
         {children}
       </div>

@@ -1,49 +1,13 @@
-/**
- * The navigation model — single source of truth.
- *
- * Header and mobile nav previously each declared their own list, and they had
- * already drifted (the header exposed Activity as a top-level peer while the
- * mobile primary tabs did not). Both render from this module, and
- * `flow.test.ts` asserts the product rules against it.
- *
- * Product rules encoded here:
- *  - `/` is Browse: the catalog of what you can get right now. It answers
- *    "here is what's out there", where the old search-box landing asked
- *    "what do you want?" and left a new install staring at an empty page.
- *  - Desktop keeps five primary destinations: Browse, Library, Downloads,
- *    Notifications, Settings. Mobile's bottom bar is five *slots*: Browse,
- *    Library, Downloads, Alerts, More — Settings lives in the More sheet so
- *    labels fit a 390px phone without ellipsis.
- *  - Search is global rather than a destination. It is not a place you go and
- *    come back from; it is something you do from wherever you are. The desktop
- *    header draws it as a permanent box, and mobile opens it full-screen.
- *  - History is not a peer. It is the download log, reached from Notifications.
- *  - "Run automation" lives on Library only; duplicating it on Downloads or
- *    Settings gives the same action three homes and no clear owner.
- *
- * Two renames are deliberate and are not cosmetic:
- *
- *  - **Client → Downloads.** "Client" named the subsystem, not the thing the
- *    user came for. Nobody opens a media app to look at a torrent client; they
- *    open it to see whether their download finished.
- *  - **Activity → Notifications.** Activity was a wall of everything that had
- *    happened. Notifications is a quiet inbox: completed downloads and
- *    terminal failures, with an unread count. The name change is the promise.
- *    Mobile shortens the tab label to **Alerts** so five slots stay readable.
- *
- * Rules is deliberately absent from every list. Its replacement — the
- * per-title Add to Library flow — does not exist yet, so `/rules` remains
- * reachable by URL rather than being deleted out from under anyone still
- * relying on it. It is simply no longer advertised.
+/** Shared navigation: owner Browse/Watchlist/Downloads; public guest Library.
+ * Settings and Notifications use the shell gear/bell, not competing main tabs.
+ * Search is one global action. Account controls stay reachable.
  */
 
 import {
-  Activity,
   Bookmark,
   Clapperboard,
   HardDriveDownload,
   Library,
-  Settings,
   type LucideIcon,
 } from "lucide-react";
 import { capabilitiesFor, type Capabilities, type Capability } from "@/lib/capabilities";
@@ -58,12 +22,7 @@ export type NavItem = {
   desktop?: "primary" | "secondary";
   mobile?: "primary" | "more";
   mobileLabel?: string;
-  /**
-   * Other routes this entry represents. `/history` is reached from
-   * Notifications, and the old `/activity` and `/client` paths still resolve
-   * for bookmarks, so those pages have no nav entry of their own — without
-   * this the desktop header highlights nothing and the user loses their place.
-   */
+  /** Other routes represented by this entry, such as legacy client bookmarks. */
   owns?: readonly string[];
 };
 
@@ -95,8 +54,8 @@ const SETTINGS_HREF = "/settings";
 /** One route list supplies the desktop header and the mobile tabs and sheet. */
 const NAV_CONFIG: readonly NavItem[] = [
   { href: "/", label: "Browse", icon: Clapperboard, desktop: "primary", mobile: "primary" },
-  { href: "/library", label: "Library", icon: Library, desktop: "primary", mobile: "primary" },
-  { href: "/watch-later", label: "Watchlist", icon: Bookmark, role: "canManage", desktop: "primary", mobile: "more" },
+  { href: "/library", label: "Library", icon: Library, role: "canRequest", desktop: "primary", mobile: "primary" },
+  { href: "/watchlist", label: "Watchlist", icon: Bookmark, role: "canManage", desktop: "primary", mobile: "primary", owns: ["/library", "/watch-later"] },
   {
     href: DOWNLOADS_HREF,
     label: "Downloads",
@@ -105,25 +64,6 @@ const NAV_CONFIG: readonly NavItem[] = [
     desktop: "primary",
     mobile: "primary",
     owns: ["/client"],
-  },
-  {
-    href: NOTIFICATIONS_HREF,
-    label: "Notifications",
-    mobileLabel: "Alerts",
-    icon: Activity,
-    badge: "unread-notifications",
-    desktop: "primary",
-    mobile: "primary",
-    owns: ["/activity", "/history"],
-  },
-  {
-    href: "/settings",
-    label: "Settings",
-    icon: Settings,
-    role: "canManage",
-    desktop: "primary",
-    mobile: "more",
-    owns: ["/about"],
   },
 ] as const;
 
@@ -179,8 +119,6 @@ const ROUTE_REQUIREMENTS: readonly (readonly [string, Capability])[] = [
   ["/client", "canDownload"],
   ["/settings", "canManage"],
   ["/rules", "canManage"],
-  ["/history", "canSeeTransfers"],
-  ["/activity", "canSeeTransfers"],
 ];
 
 export function routeRequirement(pathname: string): Capability | null {
@@ -188,13 +126,6 @@ export function routeRequirement(pathname: string): Capability | null {
   for (const [href, cap] of ROUTE_REQUIREMENTS) if (navActive(path, href)) return cap;
   return null;
 }
-
-/** Routes that light the mobile More tab when the sheet is closed. */
-/**
- * History is deliberately absent from both lists: it is a filtered view of the
- * download log, linked from Notifications.
- */
-const HISTORY_HREF = "/history";
 
 export function navActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
@@ -239,7 +170,7 @@ export function navActiveHref(
  *
  * Derived purely from the route (not from which nav item "owns" it). Nav `owns`
  * is for highlighting tabs; the chrome title must name the actual page — e.g.
- * `/about` is "About", not "Settings"; `/history` is "Download log".
+ * `/about` is "About", not "Settings".
  *
  * Title/media hero pages intentionally return null so the header stays quiet.
  * Keep in sync with every leaf in `router.tsx`.
@@ -247,15 +178,14 @@ export function navActiveHref(
 export function titleForRoute(pathname: string): string | null {
   if (pathname === "/") return "Browse";
   if (navActive(pathname, "/title")) return null;
-  if (navActive(pathname, HISTORY_HREF)) return "Download log";
   if (navActive(pathname, "/about")) return "About";
   if (navActive(pathname, "/rules")) return "Rules";
   if (navActive(pathname, SEARCH_HREF)) return "Search";
   if (navActive(pathname, EVERYTHING_HREF)) return "Search";
   if (navActive(pathname, "/client")) return "Downloads";
   if (navActive(pathname, DOWNLOADS_HREF)) return "Downloads";
-  if (navActive(pathname, "/activity")) return "Notifications";
   if (navActive(pathname, NOTIFICATIONS_HREF)) return "Notifications";
+  if (navActive(pathname, "/watchlist") || navActive(pathname, "/watch-later")) return "Watchlist";
   if (navActive(pathname, "/library")) return "Library";
   if (navActive(pathname, SETTINGS_HREF)) return "Settings";
   return null;

@@ -222,7 +222,7 @@ export function RailStrip({
         >
           {children}
         </ul>
-        <ScrollBar orientation="horizontal" />
+        <ScrollBar orientation="horizontal" className="hidden" />
         </ScrollArea>
 
         {edges.scrollable ? (

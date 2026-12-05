@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { EpisodeStillImage } from "./episode-card-image";
 import { Tv,X } from "lucide-react";
 import { canFindAnotherSource } from "@/components/releases/find-another-source";
 import { Badge } from "@/components/ui/badge";
-import { WatchStateChip,watchStateLabel } from "./watch-state";
-import { ownedLabel } from "./owned-state";
+import { WatchStateChip,watchStateLabel,jellyfinItemHref } from "./watch-state";
+import { ownedAvailability, ownedLabel } from "./owned-state";
 import { MediaPoster } from "@/components/browse/media-poster-card";
 import { Button } from "@/components/ui/button";
 import { Collapsible,CollapsibleContent,CollapsibleTrigger,} from "@/components/ui/collapsible";
@@ -13,19 +13,23 @@ import { formatRuntimeMinutes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useCapabilities } from "@/lib/capabilities";
 import { useFeatures } from "@/lib/features";
-import { openDownload } from "@/lib/open-download";
+import { openMediaFile } from "@/lib/open-download";
 import type { WantedAction } from "@/components/wanted/wanted-actions";
 import { formatAirDate,isUnaired,type EpisodeRowModel,} from "./merge-extras";
 import { transferStateLabel,type TitleAction,type TitleActionStatus,} from "./title-actions";
 import { EpisodeCardActions } from "./episode-card-actions";
+import type { ManualDownloadContext } from "./manual-download-destination";
 import { CARD_WIDTH } from "./episode-card-layout";
-import { titleDownloadPresentation } from "./title-download-state";
+import { titleDownloadPresentation, titlePlayableMediaFileId } from "./title-download-state";
 import { audioCheck, audioCheckLabel } from "@/lib/library/audio-check";
 function progressPercent(fraction: number | null | undefined): number {
   if (fraction == null || !Number.isFinite(fraction)) return 0;
   return Math.round(Math.min(1, Math.max(0, fraction)) * 100);
 }
 function EpisodeCardImpl({
+  jellyfinUrl,
+  manualDownload,
+  onDownloadTo,
   episode,
   gated = false,
   downloadStatus,
@@ -35,13 +39,16 @@ function EpisodeCardImpl({
   onWantedAction,
   onFilesChanged,
 }: {
+  jellyfinUrl?: string | null;
+  manualDownload?: ManualDownloadContext;
+  onDownloadTo?: (season: number, episode: number) => void;
   episode: EpisodeRowModel;
     gated?: boolean;
   downloadStatus: TitleActionStatus;
   onAction: (action: TitleAction, label: string, resolution?: number) => void;
   onFindAnother?: (hash: string, episodeLabel: string, season: number, episode: number, packed: boolean) => void;
-  onPickRelease?: (season: number, episode: number) => void;
-  onWantedAction?: (season: number, episode: number, action: WantedAction) => void;
+  onPickRelease?: (season: number, episode: number, replaceMediaFileId?: string) => void;
+  onWantedAction?: (season: number, episode: number, action: WantedAction) => void | Promise<void>;
   onFilesChanged?: () => void;
 }) {
   const { canDownload, canSeePaths } = useCapabilities();
@@ -68,20 +75,24 @@ function EpisodeCardImpl({
   const audioLabel = audioCheckLabel(audio);
   const audioProblem = audio.kind === "wrong-audio" || audio.kind === "failed";
   const downloadDisplayLabel = presentation.label;
-  const waitingForEnglish = transfer?.state === "waiting_english" && onPickRelease != null;
+  const canPickRelease = transfer != null &&
+    ["waiting_english", "waiting_pick", "waiting_sources", "looking"].includes(transfer.state ?? "") && onPickRelease != null;
   const waitingForSeasonList = transfer?.state === "waiting_season_list";
   const downloadCanRun =
     !held &&
     (presentation.state === "download" || presentation.state === "retry");
-  const openHash = held && !episode.fromPack ? (transfer?.infoHash ?? episode.infoHash) : null;
-  const canOpen = canSeePaths && openFolder && Boolean(openHash);
+   const openMediaId = titlePlayableMediaFileId(episode.owned);
+   const canOpen = canSeePaths && openFolder && openMediaId != null;
   const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
   const openEpisodeFile = async () => {
-    if (!openHash || opening) return;
+     if (!canOpen || !openMediaId || openingRef.current) return;
+    openingRef.current = true;
     setOpening(true);
     try {
-      await openDownload(openHash, "open");
+       await openMediaFile(openMediaId, "open");
     } finally {
+      openingRef.current = false;
       setOpening(false);
     }
   };
@@ -139,18 +150,20 @@ function EpisodeCardImpl({
           value={progressPct}
           aria-hidden
           className="absolute inset-x-0 bottom-0 h-1 rounded-none bg-background/55"
-          indicatorClassName="bg-brand-foreground"
+          indicatorClassName="bg-info"
         />
       ) : null}
     </MediaPoster>
   );
 
-  const available = presentation.onDisk;
-  const requesterLabel = available ? "Ready" : transferStateLabel(episode.state);
+  const ownedState = episode.owned ? ownedAvailability(episode.owned) : null;
+  const available = ownedState ? ownedState.state === "available" : episode.available === true;
+  const requesterLabel = ownedState?.label ?? (available ? "Ready" : transferStateLabel(episode.state));
   const mobileMeta = [
     airDate,
     watchStateLabel(episode.watchState),
-    canDownload ? (audioLabel ?? ownedText ?? downloadDisplayLabel) : requesterLabel,
+    canDownload ? (ownedState && ownedState.state !== "available" ? ownedText :
+      audioLabel ?? ownedText ?? downloadDisplayLabel) : requesterLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -182,12 +195,15 @@ function EpisodeCardImpl({
         data-episode-audio={audioLabel ? audio.kind : undefined}
         className={cn(
           "mt-2 hidden min-h-5 items-center text-[12px] tabular-nums sm:flex",
-          audioLabel ? (audioProblem ? "font-medium text-destructive" : "font-medium text-info") : "text-subtle-foreground",
+          ownedState && ownedState.state !== "available" ?
+            ownedState.tone === "danger" ? "font-medium text-destructive" : "font-medium text-warning" :
+            audioLabel ? (audioProblem ? "font-medium text-destructive" : "font-medium text-info") : "text-subtle-foreground",
         )}
       >
         {unaired
           ? airDate ? `Airs ${airDate}` : "Not aired yet"
-          : audioLabel ?? (waitingForEnglish || waitingForSeasonList ? downloadDisplayLabel : desktopFacts)}
+          : ownedState && ownedState.state !== "available" ? ownedState.label
+          : audioLabel ?? (canPickRelease || waitingForSeasonList ? downloadDisplayLabel : desktopFacts)}
       </span>
     </span>
   );
@@ -255,7 +271,7 @@ function EpisodeCardImpl({
     <li
       data-episode-row
       data-episode={episode.episode}
-      data-availability={episode.availability ?? "unresolved"}
+      data-availability={ownedState?.state ?? episode.availability ?? "unresolved"}
       className={cn("surface relative overflow-hidden p-0", CARD_WIDTH)}
     >
       {unaired ? (
@@ -266,7 +282,10 @@ function EpisodeCardImpl({
             <span className="relative block shrink-0">{still}</span>{caption}
           </div>
           <EpisodeCardActions
+            jellyfinUrl={jellyfinItemHref(jellyfinUrl, episode.jellyfinItemId)}
             episode={episode}
+            scopeIdentity={manualDownload?.workKey}
+            onDownloadTo={onDownloadTo}
             canDownload={canDownload}
             canOpen={canOpen}
             opening={opening}
@@ -274,9 +293,9 @@ function EpisodeCardImpl({
             offerFindSource={offerFindSource}
             sourceHash={sourceHash}
             onFindAnother={onFindAnother}
-            waitingForSeasonList={waitingForSeasonList}
+            wantedPending={waitingForSeasonList || ["waiting_english", "waiting_pick", "waiting_sources", "looking"].includes(transfer?.state ?? "")}
             onWantedAction={onWantedAction}
-            waitingForEnglish={waitingForEnglish}
+            canPickRelease={canPickRelease}
             onPickRelease={onPickRelease}
             ownedText={ownedText}
             downloadDisplayLabel={downloadDisplayLabel}

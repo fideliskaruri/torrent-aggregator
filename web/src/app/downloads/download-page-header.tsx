@@ -1,7 +1,9 @@
 import { Link } from "react-router";
-import { MoreHorizontal, RefreshCw } from "lucide-react";
+import { Pause, Play, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useContextPanels } from "@/components/layout/context-panels";
+import { LoadingGlyph } from "@/components/ui/loading";
+import { pauseResumeTargets } from "./release-display";
 import { MaxActiveDownloadsControl } from "@/components/settings/max-active-downloads";
 import { TfPageHeader } from "@/components/tf/page-header";
 import { formatSpeed } from "@/lib/format";
@@ -14,6 +16,9 @@ type Model = ReturnType<typeof useDownloadsPage>;
 
 export function DownloadPageHeader({ page }: { page: Model }) {
   const stats = page.stats;
+  const panels = useContextPanels();
+  const targets = pauseResumeTargets(page.torrents);
+  const pending = Object.values(page.pendingActions);
   const summaryParts: { id: StatusFilter; label: string; hook: string }[] = [
     { id: "all" as const, label: `${stats.total} ${stats.total === 1 ? "download" : "downloads"}`, hook: "total" },
     ...(page.wantedTitleCount > 0
@@ -21,6 +26,7 @@ export function DownloadPageHeader({ page }: { page: Model }) {
       : []),
     ...(stats.downloading > 0 ? [{ id: "downloading" as const, label: `${stats.downloading} downloading`, hook: "downloading" }] : []),
     ...(stats.queued > 0 ? [{ id: "queued" as const, label: `${stats.queued} queued`, hook: "queued" }] : []),
+    ...(stats.waiting > 0 ? [{ id: "waiting" as const, label: `${stats.waiting} waiting`, hook: "waiting" }] : []),
     ...(stats.done > 0 ? [{ id: "ready" as const, label: `${stats.done} ready`, hook: "ready" }] : []),
     ...(stats.paused > 0 ? [{ id: "paused" as const, label: `${stats.paused} paused`, hook: "paused" }] : []),
     ...(stats.error > 0
@@ -51,7 +57,7 @@ export function DownloadPageHeader({ page }: { page: Model }) {
             </span>
           ))}
           {liveSpeed ? (
-            <span className="inline-flex items-center font-mono text-brand-foreground" data-summary-speed>
+            <span className="inline-flex items-center font-mono text-info" data-summary-speed>
               <span aria-hidden className="hidden px-1 font-sans text-subtle-foreground lg:inline">·</span>↓ {liveSpeed}
             </span>
           ) : null}
@@ -69,7 +75,13 @@ export function DownloadPageHeader({ page }: { page: Model }) {
                 </>
               ) : (
                 <>up to <MaxActiveDownloadsControl variant="inline" value={page.maxActive.value ?? 1}
-                  onChange={page.maxActive.change} className="mx-1.5" /> at once</>
+                  onChange={page.maxActive.change} className="mx-1.5" /> at once
+                  <span role="status" aria-live="polite" className="ml-2 inline-block w-14 text-xs"
+                    data-max-active-feedback>
+                    {page.maxActive.status === "saving" ? "Saving…" : page.maxActive.status === "saved" ? "Saved" :
+                      page.maxActive.status === "error" ? "Not saved" : "1–20"}
+                  </span>
+                </>
               )}
             </span>
           ) : null}
@@ -77,20 +89,26 @@ export function DownloadPageHeader({ page }: { page: Model }) {
       }
       actions={
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          {page.torrents.length > 0 && (["pause", "resume"] as const).map((action) => {
+            const Icon = action === "pause" ? Pause : Play;
+            const busy = pending.includes(action);
+            return <Button key={action} type="button" variant="ghost" size="sm"
+              disabled={pending.length > 0 || targets[action].length === 0}
+              aria-busy={busy || undefined}
+              data-downloads-all={action}
+              className="relative min-h-11"
+              onClick={() => void page.actionMany(action, targets[action])}>
+              <span className={cn("inline-flex items-center gap-2", busy && "opacity-0")}><Icon className="size-3.5" />{action === "pause" ? "Pause all" : "Resume all"}</span>
+              {busy && <span className="absolute inset-0 grid place-items-center"><LoadingGlyph className="size-4" /></span>}
+            </Button>;
+          })}
           <Button type="button" variant="secondary" size="sm" onClick={() => void page.load()}
-            aria-label="Refresh downloads" data-downloads-refresh>
+            aria-label="Refresh downloads" aria-busy={page.loading} data-downloads-refresh>
             <RefreshCw className={cn("h-3.5 w-3.5", page.loading && "animate-spin")} />Refresh
           </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="sm" aria-label="More download actions" data-downloads-more>
-                <MoreHorizontal className="h-4 w-4" /><span className="sm:inline">More</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[12rem]">
-              <DropdownMenuItem asChild><Link to="/settings?tab=connection">Settings</Link></DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Button asChild variant="ghost" size="sm" className="min-h-11">
+            <Link to="/settings?tab=folders" data-downloads-limits onClick={(event) => panels?.open("settings", event)}><SlidersHorizontal className="size-4" />Limits</Link>
+          </Button>
         </div>
       }
     />

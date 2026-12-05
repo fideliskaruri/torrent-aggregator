@@ -1,4 +1,5 @@
 import type { MediaInspectionSummary } from "./catalog-types";
+import type { SavedMembershipFacts } from "./watchlist";
 
 export interface JellyfinWatchState {
   watched: boolean;
@@ -13,7 +14,7 @@ export interface JellyfinNextUp {
   jellyfinItemId?: string | null;
 }
 
-export interface WatchlistItem extends MediaInspectionSummary {
+export interface WatchlistItem extends MediaInspectionSummary, Partial<SavedMembershipFacts> {
   id: string;
   userId?: string;
   workId?: string;
@@ -35,6 +36,8 @@ export interface WatchlistItem extends MediaInspectionSummary {
   monitorMode?: string | null;
   newEpisodesSince?: string | null;
   ready?: boolean;
+  /** Server-selected accessible film video; never an arbitrary episode/copy. */
+  playableMediaFileId?: string | null;
   libraryState?: "downloading" | "looking" | "downloaded" | "coming_up" | "idle" | "waiting_drive" | "no_space" | "needs_you";
   libraryReason?: string | null;
   hasFiles?: boolean;

@@ -2,6 +2,7 @@ import { readJsonBody } from "@/lib/api-json";
 import { get, send } from "@/lib/api";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
+import { useContextPanels } from "@/components/layout/context-panels";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -83,7 +84,13 @@ export function DownloadRecovery({ mode = "all", onImported, revision }: {
 }) {
   const [initial] = useState(takePrefetched);
   const [info, setInfo] = useState<RecoveryInfo | null>(initial?.info ?? null);
+  const [settled, setSettled] = useState(initial != null);
   const navigate = useNavigate();
+  const panels = useContextPanels();
+  function openImport(path?: string) {
+    if (panels?.panel === "settings") panels.openImport(path);
+    else void navigate(`/settings/library${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  }
   const [error, setError] = useState(initial?.error ?? false);
   const [skipFirstFetch] = useState(() => ({ current: initial != null }));
   const [retry, setRetry] = useState(0);
@@ -100,10 +107,12 @@ export function DownloadRecovery({ mode = "all", onImported, revision }: {
     }
     const abort = new AbortController();
     setError(false);
+    setSettled(false);
     void fetchRecovery(abort.signal).then((result) => {
       if (abort.signal.aborted) return;
       setInfo(result.info);
       setError(result.error);
+      setSettled(true);
     });
     return () => abort.abort();
   }, [retry, revision, skipFirstFetch]);
@@ -169,7 +178,7 @@ export function DownloadRecovery({ mode = "all", onImported, revision }: {
         if (waiting > 0) setSourceOpen(false);
         toast.warning(`${summary} ${parts}`, {
           description: failed > 0 ? errors.find((e) => !e.includes("confirm the matching title")) : undefined,
-          action: waiting > 0 ? { label: "Review in Import", onClick: () => navigate("/settings/library") } : undefined,
+          action: waiting > 0 ? { label: "Review in Import", onClick: () => openImport() } : undefined,
           duration: waiting > 0 ? 20000 : undefined,
         });
       } else {
@@ -186,7 +195,7 @@ export function DownloadRecovery({ mode = "all", onImported, revision }: {
   }
 
   function importFiles() {
-    if (info?.downloadDirectory) navigate(`/settings/library?path=${encodeURIComponent(info.downloadDirectory)}`);
+    if (info?.downloadDirectory) openImport(info.downloadDirectory);
   }
 
   const groupedSources = useMemo(() => {
@@ -203,6 +212,7 @@ export function DownloadRecovery({ mode = "all", onImported, revision }: {
     Storage details unavailable.{" "}
     <Button type="button" variant="ghost" size="sm" onClick={() => setRetry((value) => value + 1)}>Retry storage details</Button>
   </div>;
+  if (!info && settled) return null;
   if (!info) return <div aria-hidden className="min-w-0 space-y-3 text-xs" data-download-recovery-pending>
     {mode !== "empty" && <div className="min-w-0 space-y-0.5 text-muted-foreground">
       <p className="text-subtle-foreground">App data folder</p>

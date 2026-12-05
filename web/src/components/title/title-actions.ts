@@ -109,6 +109,7 @@ export function transferStateLabel(
   if (state === "waiting_english") return WAITING_FOR_ENGLISH_LABEL;
   if (state === "waiting_season_list") return WAITING_FOR_SEASON_LIST_LABEL;
   if (state === "waiting_sources") return "Waiting for sources";
+  if (state === "waiting_pick") return "Pick a source";
   if (state === "waiting_drive") return "Waiting for drive";
   if (state === "no_space") return "No drive has room";
   if (state === "needs_you") return "Needs you";

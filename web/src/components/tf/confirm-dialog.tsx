@@ -37,6 +37,7 @@ export function ConfirmDialog({
   icon,
   onConfirm,
   busy = false,
+  confirmBusy = busy,
   confirmDisabled = false,
   secondaryAction,
   hideConfirm = false,
@@ -60,6 +61,8 @@ export function ConfirmDialog({
   icon?: ReactNode;
   onConfirm: () => void;
   busy?: boolean;
+  /** Keep all controls locked while only the chosen action shows progress. */
+  confirmBusy?: boolean;
   confirmDisabled?: boolean;
   /** A third button between Cancel and the confirm. */
   secondaryAction?: ReactNode;
@@ -97,19 +100,26 @@ export function ConfirmDialog({
           {secondaryAction}
           {hideConfirm ? null : (
             <AlertDialogAction
-              disabled={busy || confirmDisabled}
+              disabled={confirmDisabled}
+              aria-disabled={busy || confirmBusy || undefined}
+              aria-busy={confirmBusy}
               // The variant goes to the Button, not a class: Slot concatenates
               // classes without merging, so a bg class here loses to bg-primary.
               variant={variant}
-              className={TOUCH}
+              className={`${TOUCH} relative`}
               onClick={(event) => {
                 event.preventDefault();
+                if (busy || confirmBusy || confirmDisabled) return;
                 onConfirm();
               }}
               {...confirmData}
             >
-              {busy ? <LoadingGlyph className="h-3.5 w-3.5" /> : icon}
-              {confirmLabel}
+              <span className={`inline-flex items-center gap-2 ${confirmBusy ? "opacity-0" : ""}`}>
+                {icon}{confirmLabel}
+              </span>
+              {confirmBusy ? <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <LoadingGlyph className="h-3.5 w-3.5" />
+              </span> : null}
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

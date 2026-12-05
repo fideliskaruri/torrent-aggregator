@@ -14,6 +14,7 @@ export interface DesktopStatus {
   platform: "windows" | "macos" | "linux" | "other";
   version: string;
   editable: boolean;
+  launcher?: { available: boolean; uri: string };
   autostart: { available: boolean; enabled: boolean; pointsElsewhere: boolean };
   updates: {
     available: boolean;
@@ -29,6 +30,35 @@ export interface DesktopStatus {
 
 export const DESKTOP_URL = "/api/desktop";
 export const UPDATE_DISMISS_KEY = "tf_update_dismissed";
+
+const LAUNCH_KEY = "tf_local_launcher";
+const LAUNCH_URI = "torrentflow://start";
+function localBrowser(): boolean {
+  return typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+}
+
+/** Remember a registration verified by this local server, only for this browser tab/origin. */
+export function rememberDesktopLaunch(status: DesktopStatus): void {
+  if (!localBrowser()) return;
+  try {
+    if (status.editable && status.launcher?.available && status.launcher.uri === LAUNCH_URI)
+      window.sessionStorage.setItem(LAUNCH_KEY, LAUNCH_URI);
+    else window.sessionStorage.removeItem(LAUNCH_KEY);
+  } catch { /* Storage can be disabled. */ }
+}
+
+export function getRememberedDesktopLaunchUri(): string | null {
+  if (!localBrowser()) return null;
+  try { return window.sessionStorage.getItem(LAUNCH_KEY) === LAUNCH_URI ? LAUNCH_URI : null; }
+  catch { return null; }
+}
+
+export type LocalJellyfinStartStatus = { available: boolean; state: string; message: string };
+export async function localJellyfinStart(start = false, signal?: AbortSignal): Promise<LocalJellyfinStartStatus> {
+  const res = await sessionAwareFetch("/api/desktop/jellyfin/start", { method: start ? "POST" : "GET", signal });
+  if (!res.ok) throw new Error(await readError(res, "Could not start Jellyfin. Open it on this computer, then check the connection."));
+  return await res.json() as LocalJellyfinStartStatus;
+}
 
 /** A transfer in flight: the UI polls quickly until it settles. */
 export function isBusy(progress: DownloadProgress | null | undefined): boolean {

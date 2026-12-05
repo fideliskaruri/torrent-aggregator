@@ -1,4 +1,5 @@
-import { openDownload,type OpenDownloadMode } from "@/lib/open-download";
+import { openMediaFile,type OpenDownloadMode } from "@/lib/open-download";
+import { useRef } from "react";
 import { browseReleaseGate } from "@/lib/browse/release-status";
 import { extrasRequestPending } from "./episode-list-state";
 import { libraryHint } from "./library-hint";
@@ -8,13 +9,14 @@ import { useWantedRows } from "@/components/wanted/wanted-actions";
 import { formatReleaseDate,releaseYear } from "./title-hero-meta";
 import { DOWNLOAD_KEY,needsEpisodeDiscovery,shouldRunTitleAction,type TitleAction } from "./title-actions";
 import { canFindAnotherSource } from "@/components/releases/find-another-source";
-import { titleDownloadPresentation } from "./title-download-state";
+import { titleDownloadPresentation,titlePlayableMediaFileId } from "./title-download-state";
 
 import { useTitleContentState } from "./use-title-content-state";
 
 export function useTitleContentViewModel(state: ReturnType<typeof useTitleContentState>) {
+  const openingRef = useRef(false);
   const {
-    payload, extras, progress, extrasLoading, extrasRefreshing, extrasError, extrasSettled, extrasSeason, season,
+    payload, extras, progress, extrasLoading, extrasRefreshing, extrasFetching, extrasError, extrasSettled, extrasSeason, season,
     refreshing, statusFor, seasonStatusFor, caps, openFolder, openingFile, setOpeningFile, title, titlePending,
   } = state;
   const backdrop = payload.backdropUrl;
@@ -136,7 +138,8 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
       titleTransfer.state !== "looking" &&
       titleTransfer.state !== "waiting_english" &&
       titleTransfer.state !== "waiting_season_list" &&
-      titleTransfer.state !== "waiting_sources",
+      titleTransfer.state !== "waiting_sources" &&
+      titleTransfer.state !== "waiting_pick",
     error: titleTransfer?.status === "failed" ? titleTransfer.error : null,
   };
   const downloadLabel = downloadControl.label;
@@ -145,14 +148,15 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
     caps.canManage &&
     (titleTransfer?.state === "looking" ||
       titleTransfer?.state === "waiting_english" ||
-      titleTransfer?.state === "waiting_sources");
+      titleTransfer?.state === "waiting_sources" ||
+      titleTransfer?.state === "waiting_pick");
   const titleWanted = useWantedRows(titleLooking);
   const titleWantedRow = titleLooking
     ? titleWanted.rows.find((r) => r.workKey === payload.workKey && r.season == null) ?? null
     : null;
   const downloadCanRun = downloadControl.canRun && !gated;
-  const openHash = titleTransfer?.status === "downloaded" ? titleTransfer.infoHash : null;
-  const canOpenFile = showDownload && caps.canSeePaths && openFolder && !!openHash;
+   const openMediaId = !payload.isSeries ? titlePlayableMediaFileId(payload.owned) : null;
+   const canOpenFile = !payload.isSeries && caps.canSeePaths && openFolder && openMediaId != null;
   const findSourceHash = showDownload && caps.canDownload ? (titleTransfer?.infoHash ?? null) : null;
   const canFindSource =
     findSourceHash != null &&
@@ -162,20 +166,26 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
       pack: false,
       finished: titleTransfer?.status === "downloaded" || (titleTransfer?.progress ?? 0) >= 0.9999,
     });
-  const openTitleFile = async (mode: OpenDownloadMode) => {
-    if (!openHash || openingFile) return;
+  const openTitleFile = async (mode: OpenDownloadMode | "play") => {
+     if (!canOpenFile || !openMediaId || openingRef.current) return;
+    openingRef.current = true;
     setOpeningFile(mode);
     try {
-      await openDownload(openHash, mode);
+      const fileMode = mode === "play" ? "open" : mode;
+       await openMediaFile(openMediaId, fileMode);
     } finally {
+      openingRef.current = false;
       setOpeningFile(null);
     }
   };
 
   const hint = libraryHint({ known: payload.known, gated, caps });
-  const similarLoading = extrasLoading && !extrasError;
+  const similarLoading = extrasFetching;
+  const similarError = extrasError ?? extras?.moreLikeThisError?.message ?? null;
+  const similarNeedsRecovery = Boolean(similarError) || extras?.moreLikeThisStale === true ||
+    extras?.moreLikeThisSupported === true && extras.moreLikeThisComplete === false;
   const nothingBelowHero =
-    !payload.isSeries && hint == null && similar.length === 0 && !similarLoading;
+    !payload.isSeries && hint == null && similar.length === 0 && !similarLoading && !similarNeedsRecovery;
 
 
   return {
@@ -221,6 +231,10 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
     hint,
     similar,
     similarLoading,
+    similarError,
+    similarStale: extras?.moreLikeThisStale,
+    similarSupported: extras?.moreLikeThisSupported,
+    similarComplete: extras?.moreLikeThisComplete,
     nothingBelowHero,
     titlePending,
     caps,

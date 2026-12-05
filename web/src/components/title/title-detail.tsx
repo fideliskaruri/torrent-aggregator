@@ -33,6 +33,7 @@ export function TitleDetail(props: TitleDetailProps) {
     visibleProgress,
     extrasLoading,
     extrasRefreshing,
+    extrasFetching,
     extrasError,
     extrasSettled,
     activeSeason,
@@ -97,6 +98,7 @@ export function TitleDetail(props: TitleDetailProps) {
           progress={visibleProgress}
           extrasLoading={extrasLoading}
           extrasRefreshing={extrasRefreshing}
+          extrasFetching={extrasFetching}
           extrasError={error ?? extrasError}
           extrasSettled={extrasSettled}
           extrasSeason={activeSeason}

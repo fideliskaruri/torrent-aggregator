@@ -40,7 +40,11 @@ export function useTitleDetailQuery(props: TitleDetailProps) {
   useEffect(() => {
     const workKey = props.workKey;
     const workKeyChanged = workKey !== previousWorkKey.current;
-    if (workKeyChanged) manualSeasonSelection.current = false;
+    if (workKeyChanged) {
+      manualSeasonSelection.current = false;
+      setStatuses({});
+      setSeasonStatuses({});
+    }
     const legacySeason = readLegacySeasonFromLocation();
     if (legacySeason != null) {
       writeRememberedSeasonCookie(workKey, legacySeason);
@@ -86,7 +90,7 @@ export function useTitleDetailQuery(props: TitleDetailProps) {
   const stopTransferPoll = useCallback(() => {
     setTransferPoll((current) => ({ ...current, active: false }));
   }, []);
-  const { data, loading, refreshing, error, refetch } =
+  const { data, loading, refreshing, error, refetch, refetchWithGeneration, dataAttempt } =
     useApiQuery<TitleDetailPayload>(url, {
       refreshMs: 0,
       select: withCatalogDefaults,
@@ -143,6 +147,7 @@ export function useTitleDetailQuery(props: TitleDetailProps) {
     data: extras,
     loading: extrasLoading,
     refreshing: extrasRefreshing,
+    fetching: extrasFetching,
     error: extrasError,
     settled: extrasSettled,
     refetch: refetchExtras,
@@ -156,10 +161,10 @@ export function useTitleDetailQuery(props: TitleDetailProps) {
 
 
   return {
-    props, caps, navigate, season, setSeason, statuses, setStatuses, seasonStatuses, setSeasonStatuses,
+    props, caps, navigate, season, setSeason, statuses, setStatuses, seasonStatuses, setSeasonStatuses, dataAttempt, refetchWithGeneration,
     findAnother, setFindAnother, findingAnother, setFindingAnother,
     handleSeasonChange, data, loading, refreshing, error, refetch, visibleProgress,
-    extras, extrasLoading, extrasRefreshing, extrasError, extrasSettled, activeSeason, refetchExtras, statusFor,
+    extras, extrasLoading, extrasRefreshing, extrasFetching, extrasError, extrasSettled, activeSeason, refetchExtras, statusFor,
     startTransferPoll,
   };
 }

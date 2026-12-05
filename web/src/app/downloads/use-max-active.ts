@@ -1,128 +1,139 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/lib/toast";
-import {
-  readDownloadLimits,
-  setMaxActiveDownloads,
-  type DownloadLimits,
-} from "@/lib/download-limits";
+import { DOWNLOAD_LIMITS_CHANGED, readDownloadLimits, setMaxActiveDownloads, type DownloadLimits } from "@/lib/download-limits";
+import { MIN_ACTIVE_DOWNLOADS, MAX_ACTIVE_DOWNLOADS } from "@/components/settings/max-active-downloads";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 
-/** Pressing + three times in a row sends one save. */
 const SAVE_DELAY_MS = 400;
-/** Download hours open and close on the hour, so a slow re-read is plenty. */
 const REFRESH_MS = 60_000;
+type Edit = { value: number; version: number; ready: boolean };
+const valid = (value: number) => Number.isInteger(value) &&
+  value >= MIN_ACTIVE_DOWNLOADS && value <= MAX_ACTIVE_DOWNLOADS;
 
-/**
- * Downloads at once for the Downloads status line. Every press shows at once,
- * one save goes out after the presses stop, and a failed save puts the
- * previous value back with a message. `onSaved` re-reads the downloads so rows
- * move between queued and downloading without waiting for the next poll.
- */
-export function useMaxActiveDownloads({
-  enabled,
-  onSaved,
-}: {
-  enabled: boolean;
-  onSaved: () => void;
+/** One serial writer: raw invalid drafts never become writes or zero. */
+export function useMaxActiveDownloads({ enabled, onSaved }: {
+  enabled: boolean; onSaved: () => void;
 }) {
   const [limits, setLimits] = useState<DownloadLimits | null>(null);
-  /** The first read has answered, either way. */
   const [settled, setSettled] = useState(false);
   const [draft, setDraft] = useState<number | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** The value waiting for the save delay, if any. */
-  const pendingRef = useRef<number | null>(null);
-  /** Bumped on every press, so an older save settling can't undo a newer press. */
-  const pressRef = useRef(0);
-  /** Bumped when a save starts, so a read that began before it is dropped. */
-  const writesRef = useRef(0);
-  const savingRef = useRef(0);
-  const savedRef = useRef<number | null>(null);
-  const onSavedRef = useRef(onSaved);
-
-  useEffect(() => {
-    onSavedRef.current = onSaved;
-  }, [onSaved]);
-
-  useEffect(() => {
-    savedRef.current = limits?.saved ?? null;
-  }, [limits]);
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const alive = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pending = useRef<Edit | null>(null);
+  const version = useRef(0);
+  const writing = useRef(false);
+  const readSequence = useRef(0);
+  const saved = useRef<number | null>(null);
+  const rawDraft = useRef<number | null>(null);
+  const latest = useRef({ onSaved, enabled });
+  latest.current = { onSaved, enabled };
+  const flushRef = useRef<() => Promise<void>>(async () => {});
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
-    const writes = writesRef.current;
+    const readVersion = version.current;
+    const request = ++readSequence.current;
     const next = await readDownloadLimits(signal);
-    if (signal?.aborted) return;
+    if (signal?.aborted || !alive.current || request !== readSequence.current) return;
     setSettled(true);
-    if (!next) return;
-    if (writes !== writesRef.current || savingRef.current > 0 || pendingRef.current != null) return;
+    // Refresh the acknowledged baseline even while an unsaved draft is visible;
+    // the separate draft still wins rendering and must not be mistaken for saved.
+    if (!next || readVersion !== version.current || writing.current) return;
+    saved.current = next.saved;
     setLimits(next);
   }, []);
 
+  const flush = useCallback(async () => {
+    if (writing.current || !pending.current?.ready) return;
+    const edit = pending.current;
+    pending.current = null;
+    if (edit.value === saved.current) {
+      if (edit.version === version.current) {
+        rawDraft.current = null;
+        if (alive.current) { setDraft(null); setStatus("saved"); }
+      }
+      return;
+    }
+    writing.current = true;
+    const result = await setMaxActiveDownloads(edit.value);
+    writing.current = false;
+    if (result.ok) {
+      saved.current = result.limits?.saved ?? edit.value;
+      if (alive.current) {
+        toast.dismiss("max-active-save");
+        setLimits(previous => result.limits ?? (previous && {
+          ...previous, saved: edit.value,
+          effective: previous.source === "schedule" ? previous.effective : edit.value,
+        }));
+        latest.current.onSaved();
+      }
+      if (edit.version === version.current) {
+        rawDraft.current = null;
+        if (alive.current) { setDraft(null); setStatus("saved"); }
+      }
+    } else if (alive.current && latest.current.enabled && edit.version === version.current) {
+      setStatus("error");
+      // The failed draft stays in the field; retry the current value, never an
+      // old closure after the user has edited it or left this owner.
+      toast.error(result.message, { id: "max-active-save", action: {
+        label: "Retry",
+        onClick: () => {
+          const value = rawDraft.current;
+          if (!alive.current || !latest.current.enabled || value === null || !valid(value)) return;
+          pending.current = { value, version: ++version.current, ready: true };
+          setStatus("saving");
+          void flushRef.current();
+        },
+      } });
+    }
+    // change() may have replaced this ref while the request was awaited.
+    if ((pending.current as Edit | null)?.ready) void flushRef.current();
+  }, []);
+  flushRef.current = flush;
+
+  const change = useCallback((value: number) => {
+    if (!latest.current.enabled) return;
+    const nextVersion = ++version.current;
+    rawDraft.current = value;
+    setDraft(value);
+    setStatus(valid(value) ? "saving" : "idle");
+    toast.dismiss("max-active-save");
+    clearTimeout(timer.current);
+    pending.current = valid(value) ? { value, version: nextVersion, ready: false } : null;
+    if (pending.current) timer.current = setTimeout(() => {
+      if (pending.current?.version === nextVersion) pending.current.ready = true;
+      void flushRef.current();
+    }, SAVE_DELAY_MS);
+  }, []);
+
   useEffect(() => {
-    if (!enabled) return;
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      clearTimeout(timer.current);
+      if (pending.current) pending.current.ready = true;
+      void flushRef.current();
+    };
+  }, []);
+  useEffect(() => {
+    if (!enabled) {
+      clearTimeout(timer.current);
+      pending.current = null;
+      rawDraft.current = null;
+      setDraft(null);
+      setStatus("idle");
+      return;
+    }
     const abort = new AbortController();
+    const changed = () => { void refresh(abort.signal); };
+    window.addEventListener(DOWNLOAD_LIMITS_CHANGED, changed);
     void refresh(abort.signal);
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      window.removeEventListener(DOWNLOAD_LIMITS_CHANGED, changed);
+    };
   }, [enabled, refresh]);
   useVisiblePoll(() => refresh(), { intervalMs: REFRESH_MS, enabled });
 
-  const save = useCallback(async (value: number, press: number) => {
-    pendingRef.current = null;
-    if (value === savedRef.current) {
-      if (press === pressRef.current) setDraft(null);
-      return;
-    }
-    writesRef.current += 1;
-    savingRef.current += 1;
-    const result = await setMaxActiveDownloads(value);
-    savingRef.current -= 1;
-    if (result.ok) {
-      setLimits(
-        (prev) =>
-          result.limits ??
-          (prev && {
-            ...prev,
-            saved: value,
-            effective: prev.source === "schedule" ? prev.effective : value,
-          }),
-      );
-      if (press === pressRef.current) setDraft(null);
-      onSavedRef.current();
-      return;
-    }
-    if (press !== pressRef.current) return;
-    setDraft(null);
-    toast.error(result.message);
-  }, []);
-
-  const change = useCallback(
-    (value: number) => {
-      const press = ++pressRef.current;
-      setDraft(value);
-      pendingRef.current = value;
-      clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => void save(value, press), SAVE_DELAY_MS);
-    },
-    [save],
-  );
-
-  // Leaving the page right after a press still saves it.
-  useEffect(
-    () => () => {
-      clearTimeout(timerRef.current);
-      const pending = pendingRef.current;
-      if (pending != null && pending !== savedRef.current) void setMaxActiveDownloads(pending);
-    },
-    [],
-  );
-
-  return {
-    /** Null until the first read lands, and for a server without the setting. */
-    limits,
-    /** False until the first read answers, so the page can hold the control's place. */
-    settled,
-    /** The value to show: the latest press, else the saved value. */
-    value: draft ?? limits?.saved ?? null,
-    change,
-  };
+  return { limits, settled, value: draft ?? limits?.saved ?? null, status, change };
 }

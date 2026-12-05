@@ -1,0 +1,40 @@
+.context-panel[data-context-panel] { display:flex; height:100dvh; max-height:100dvh; gap:0; padding:0; overflow:hidden; }
+.context-panel-header { display:flex; align-items:center; flex-shrink:0; gap:.5rem; padding:1rem; border-bottom:1px solid var(--border); }
+.context-panel-scroll { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:1rem; padding-bottom:max(1rem,env(safe-area-inset-bottom)); }
+.context-settings-frame { display:flex; flex:1; min-height:0; }
+.context-settings-frame[hidden] { display:none; }
+.context-panel [data-import-actions] { bottom:0; }
+.settings-workspace { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; }
+.settings-route-frame { display:flex; flex:1; flex-direction:column; gap:1rem; min-height:0; padding-top:1rem; padding-bottom:1rem; }
+/* Only the direct Settings workspace owns a bounded body. Other routes retain
+   document scrolling; real shell children, including the footer, keep their size. */
+#root:has(> .app-main > .settings-route-frame) { display:flex; flex-direction:column; height:100dvh; }
+#root:has(> .app-main > .settings-route-frame) > :is(header, nav) { flex-shrink:0; }
+#root > .app-main:has(> .settings-route-frame) { display:flex; flex-direction:column; min-height:0; }
+.settings-route-frame > [data-page-header] { flex-shrink:0; }
+.settings-category-rail { display:flex; flex-shrink:0; overflow-x:auto; gap:.25rem; padding:.5rem; border-bottom:1px solid var(--border); scrollbar-width:none; }
+.settings-category-rail::-webkit-scrollbar { display:none; }
+.settings-category-rail button { flex-shrink:0; min-height:44px; white-space:nowrap; padding:.5rem .75rem; border-radius:.5rem; color:var(--muted-foreground); }
+.settings-category-rail button[aria-current="true"] { background:var(--muted); color:var(--foreground); }
+.settings-category-body { flex:1; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:1rem; padding-bottom:max(1rem,env(safe-area-inset-bottom)); }
+.settings-category-body > div { max-width:48rem; margin-inline:auto; }
+/* Short phones need form space, not the full introductory header. Preserve the
+   shared header's title/meta anatomy and every navigation/action hit target. */
+@media(max-width:767px) and (max-height:540px) {
+  .settings-route-frame { padding-block:.5rem; gap:.5rem; }
+  .settings-route-header > div { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.5rem; }
+  .settings-route-header > div > h1 { margin:0; }
+  .settings-route-header > div > h1 + div { display:none; }
+  .settings-route-header > div > div:last-child { margin:0; padding-top:0; }
+}
+@media(min-width:768px) {
+  .settings-route-frame { padding-top:1.5rem; padding-bottom:1.5rem; }
+  .context-panel[data-context-panel] { width:calc(100% - 3rem); max-width:68rem; height:min(52rem,90dvh); max-height:90dvh; }
+  .context-panel[data-context-panel="notifications"] { max-width:54rem; }
+  .context-panel-header { padding:1rem 1.5rem; }
+  .context-panel-scroll { padding:1.5rem; }
+  .settings-workspace { flex-direction:row; }
+  .settings-category-rail { flex-direction:column; width:12rem; padding:.75rem; border-bottom:0; border-right:1px solid var(--border); overflow-y:auto; }
+  .settings-category-rail button { text-align:left; }
+  .settings-category-body { padding:1.5rem; }
+}

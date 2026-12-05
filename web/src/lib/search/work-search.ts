@@ -1,4 +1,5 @@
 
+import type { CatalogCardAction } from "@/lib/api/catalog-types";
 const WORK_SEARCH_CATEGORIES = ["movies", "series", "anime"] as const;
 type WorkSearchCategory = (typeof WORK_SEARCH_CATEGORIES)[number];
 /**
@@ -13,6 +14,9 @@ type WorkSearchProvider = "tmdb" | "anilist" | "itunes" | "tvmaze" | "cinemeta";
 type WorkSearchMediaType = "movie" | "tv" | "anime";
 
 export interface WorkSearchHit {
+  action?: CatalogCardAction;
+  inTheatricalWindow?: boolean;
+  nextHomeReleaseAt?: string | null;
   workKey: string;
   title: string;
   year: number | null;

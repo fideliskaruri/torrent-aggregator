@@ -6,23 +6,19 @@ import {
   parseWorkSearchScope,
   type WorkSearchScope,
 } from "@/lib/search/work-search";
-import { OPEN_SEARCH_EVENT } from "./search-overlay-event";
+import type { SearchOverlayRequest } from "./search-overlay-event";
+import { closeSearchOverlayLocation, searchHistoryIndex } from "./search-overlay-navigation";
 import { searchUrlFor } from "./search-overlay-state";
 import type { TitleSearchState } from "./use-title-search";
 
-function historyIndex(): number {
-  const idx = (window.history.state as { idx?: unknown } | null)?.idx;
-  return typeof idx === "number" ? idx : 0;
-}
-
-export function useSearchOverlayController(search: TitleSearchState) {
-  const pathname = useLocation().pathname;
+export function useSearchOverlayController(search: TitleSearchState, request: SearchOverlayRequest, onClose: () => void) {
+  const location = useLocation();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const tabKeyNavRef = useRef(false);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(request.opener);
   const openRef = useRef(false);
 
   const close = useCallback(() => {
@@ -30,49 +26,36 @@ export function useSearchOverlayController(search: TitleSearchState) {
     openRef.current = false;
     search.deactivate();
     setOpen(false);
-    if (!wasOpen || window.location.pathname !== SEARCH_HREF) return;
-    if (historyIndex() > 0) window.history.back();
-    else void navigate("/", { replace: true });
-  }, [navigate, search.deactivate]);
+    if (wasOpen) closeSearchOverlayLocation(navigate);
+    onClose();
+  }, [navigate, onClose, search.deactivate]);
 
   useEffect(() => {
-    function onOpen(event: Event) {
-      const detail = (
-        event as CustomEvent<{
-          query?: string;
-          preserveUrl?: boolean;
-          category?: WorkSearchScope;
-        }>
-      ).detail;
-      if (!openRef.current) {
-        openerRef.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        if (!detail?.preserveUrl && window.location.pathname !== SEARCH_HREF) {
-          const category = parseWorkSearchScope(detail?.category);
-          window.history.pushState(
-            {
-              key: Math.random().toString(36).slice(2, 10),
-              idx: historyIndex() + 1,
-            },
-            "",
-            searchUrlFor(detail?.query ?? "", category),
-          );
-        }
+    if (!openRef.current) {
+      openerRef.current = request.opener;
+      if (!request.preserveUrl && window.location.pathname !== SEARCH_HREF) {
+        const category = parseWorkSearchScope(request.category);
+        window.history.pushState(
+          {
+            key: Math.random().toString(36).slice(2, 10),
+            idx: searchHistoryIndex() + 1,
+          },
+          "",
+          searchUrlFor(request.query ?? "", category),
+        );
       }
-      openRef.current = true;
-      setOpen(true);
-      search.openSearch(detail?.query ?? "", detail?.category);
     }
-    window.addEventListener(OPEN_SEARCH_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_SEARCH_EVENT, onOpen);
-  }, [search.openSearch]);
+    openRef.current = true;
+    setOpen(true);
+    search.openSearch(request.query ?? "", request.category);
+  }, [request, search.openSearch]);
 
   useEffect(() => {
     if (!open || window.location.pathname === SEARCH_HREF) return;
     openerRef.current = null;
     const frame = requestAnimationFrame(close);
     return () => cancelAnimationFrame(frame);
-  }, [close, open, pathname]);
+  }, [close, open, location]);
 
   useEffect(() => {
     if (!open) return;
@@ -111,6 +94,7 @@ export function useSearchOverlayController(search: TitleSearchState) {
   }, [focusCard, resultTargets]);
 
   const onResultsKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest("[data-search-download-options]")) return;
     if (!["ArrowDown", "ArrowUp", "j", "k"].includes(event.key)) return;
     const cards = resultTargets();
     if (!cards.length) return;

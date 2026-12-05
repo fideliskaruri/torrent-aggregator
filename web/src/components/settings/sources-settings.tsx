@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { get, send } from "@/lib/api";
 import { ChevronDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmAction } from "@/components/tf/confirm-action";
 import { SettingsDisclosure } from "./settings-disclosure";
 import { TmdbSettings } from "./tmdb-settings";
 import { toast } from "@/lib/toast";
@@ -40,6 +41,8 @@ function SourceCard({ source, update, remove, move, first, last, reload }: {
   const [busy, setBusy] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsVisited = useRef(false);
+  if (detailsOpen) detailsVisited.current = true;
   const fieldId = useId();
   // Only TMDB can be switched on and still be inactive: it is skipped until it
   // has a usable key. The switch alone would say "on", so say what is missing.
@@ -103,7 +106,8 @@ function SourceCard({ source, update, remove, move, first, last, reload }: {
           </Button>
         </CollapsibleTrigger>
       </div>
-      <CollapsibleContent className="min-w-0 space-y-4 border-t border-border p-3 sm:p-4">
+      {detailsVisited.current && <CollapsibleContent forceMount hidden={!detailsOpen}
+        className="min-w-0 space-y-4 border-t border-border p-3 sm:p-4">
         <FormField label="Base URL" htmlFor={`${fieldId}-url`}>
           <Input id={`${fieldId}-url`} value={url} onChange={e => setUrl(e.target.value)} aria-label={`${source.id} base URL`} data-source-url
             className="min-w-0" disabled={busy} />
@@ -137,13 +141,33 @@ function SourceCard({ source, update, remove, move, first, last, reload }: {
             onClick={() => void act(() => move(source.id, -1))}>↑</Button>
           <Button type="button" variant="ghost" disabled={busy || last} aria-label={`Move ${source.id} down`}
             onClick={() => void act(() => move(source.id, 1))}>↓</Button>
-          {source.custom && <Button type="button" variant="ghost" disabled={busy} data-source-remove aria-label={`Remove ${source.id}`}
-            onClick={() => { if (window.confirm(`Remove ${source.id}?`)) void act(() => remove(source.id)); }}>Remove</Button>}
+          {source.custom && <ConfirmAction
+            label="Remove"
+            title={`Remove ${source.id}?`}
+            description="This deletes the custom indexer. Your other sources are unchanged."
+            confirmLabel="Remove"
+            variant="ghost"
+            confirmVariant="destructive"
+            buttonProps={{
+              "data-source-remove": true,
+              "aria-label": `Remove ${source.id}`,
+              disabled: busy,
+            }}
+            onConfirm={async () => {
+              setBusy(true);
+              setTestResult(null);
+              try {
+                await remove(source.id);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />}
         </div>
         {!busy && testResult && <p role={testResult.ok ? "status" : "alert"} data-source-test-result={testResult.ok ? "ok" : "failed"}
           className={`text-sm ${testResult.ok ? "text-success" : "text-destructive"}`}>{testResult.message}</p>}
         {source.type === "tmdb" && <div className="border-t border-border pt-4"><TmdbSettings embedded onChanged={reload} /></div>}
-      </CollapsibleContent>
+      </CollapsibleContent>}
     </Collapsible>
     {/* Announced, not drawn: a line of text appearing under a compact row on
         every switch toggle would make the whole list jump. */}
@@ -177,7 +201,12 @@ export function SourcesSettings() {
   };
   async function remove(id: string) {
     const response = await send(`/api/settings/sources/${id}`, { method: "DELETE" });
-    if (!response.ok) throw new Error();
+    if (!response.ok) {
+      const body = await readJsonBody<{ message?: string; error?: string }>(response);
+      const message = [body?.message, body?.error]
+        .find((value) => typeof value === "string" && value.trim())?.trim();
+      throw new Error(message ?? "Could not remove this source. Try again.");
+    }
     setSources((await response.json()).sources);
     toast.success("Source removed.");
   }

@@ -81,7 +81,7 @@ export function extrasDataIdentity(url: string | null): string | null {
   return `${parsed.pathname}?${parsed.searchParams.toString()}`;
 }
 
-/** Retain one title while its selected season refreshes, never another title. */
+/** Season changes refresh one title; a different work or identity hint must clear it. */
 export function detailDataIdentity(url: string): string {
   const parsed = new URL(url, "http://torrentflow.local");
   parsed.searchParams.delete("s");

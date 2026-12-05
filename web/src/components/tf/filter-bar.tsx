@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 export type FilterField<T> = {
   key: keyof T;
   label: string;
+  placeholder?: string;
   kind: "search" | "select" | "toggle";
   options?: readonly { value: string; label: string }[];
 };
@@ -46,7 +47,12 @@ export function FilterBar<T>({
       return (
         <label key={name} className="min-w-0 flex-1 space-y-1 text-xs text-muted-foreground">
           <span>{field.label}</span>
-          <Input value={String(values[name] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))} />
+          <Input
+            type="search"
+            placeholder={field.placeholder ?? `${field.label}…`}
+            value={String(values[name] ?? "")}
+            onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))}
+          />
         </label>
       );
     }
@@ -54,7 +60,7 @@ export function FilterBar<T>({
       return (
         <label key={name} className="min-w-0 space-y-1 text-xs text-muted-foreground">
           <span>{field.label}</span>
-          <select value={String(values[name] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))} className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground">
+          <select value={String(values[name] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))} className="h-10 max-md:min-h-11 pointer-coarse:min-h-11 rounded-md border border-input bg-background px-3 text-sm text-foreground">
             <option value="">All</option>
             {field.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
@@ -62,7 +68,7 @@ export function FilterBar<T>({
       );
     }
     return (
-      <label key={name} className="flex min-h-10 items-center gap-2 text-sm text-foreground">
+      <label key={name} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-foreground">
         <input type="checkbox" checked={Boolean(values[name])} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.checked }))} />
         {field.label}
       </label>

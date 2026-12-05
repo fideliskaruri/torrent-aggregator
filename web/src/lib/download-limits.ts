@@ -10,6 +10,12 @@ import { invalidateDownloadPrefs } from "@/hooks/use-download-prefs";
 
 /** "schedule" while open download hours set their own cap, else "setting". */
 export type MaxActiveSource = "schedule" | "setting";
+export const DOWNLOAD_LIMITS_CHANGED = "torrentflow:download-limits-changed";
+
+/** Invalidate other mounted readers after an acknowledged Settings save. */
+export function notifyDownloadLimitsChanged() {
+  window.dispatchEvent(new Event(DOWNLOAD_LIMITS_CHANGED));
+}
 
 export interface DownloadLimits {
   /** The owner's saved downloads at once. */

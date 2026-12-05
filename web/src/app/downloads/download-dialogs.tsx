@@ -1,6 +1,8 @@
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingGlyph } from "@/components/ui/loading";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
+import { CurrentFilesConsent, useCurrentFilesConsent } from "@/components/tf/current-files-consent";
 import { openReleasePicker } from "@/components/releases/release-picker-store";
 import { SeriesDownloadDialog } from "./series-download-dialog";
 import { downloadTitleHref } from "./download-links";
@@ -10,6 +12,9 @@ import type { useDownloadsPage } from "./use-downloads-page";
 type Model = ReturnType<typeof useDownloadsPage>;
 
 export function DownloadDialogs({ page }: { page: Model }) {
+  const selectionKey = page.pendingDelete ? String(page.deletePrompt?.generation) : null;
+  const [confirmCurrentFiles, setConfirmCurrentFiles] = useCurrentFilesConsent(selectionKey);
+  const retryMode = page.deletePrompt?.mode;
   return (
     <>
       {page.openGroup ? (
@@ -17,7 +22,7 @@ export function DownloadDialogs({ page }: { page: Model }) {
           onOpenChange={(next) => { if (!next) page.closeSeriesDialog(); }}
           titleHref={downloadTitleHref(page.openGroup.torrents[0])}
           selectedSeasonKey={page.selectedSeasonKey} onSelectSeason={page.setSelectedSeasonKey}
-          selected={page.selected} onToggleSelect={page.toggleSelect}
+          pendingActions={page.pendingActions} selected={page.selected} onToggleSelect={page.toggleSelect}
           onToggleManySelect={page.toggleGroupSelect} highlightedTransferId={page.linkedTransferId}
           openingHash={page.openingHash}
           onAction={(act, torrent) => void page.action(act, torrent)}
@@ -66,16 +71,19 @@ export function DownloadDialogs({ page }: { page: Model }) {
       <ConfirmDialog open={!!page.pendingDelete}
         onOpenChange={(open) => { if (!open) page.setPendingDelete(null); }}
         contentData={{ "data-delete-dialog": true }} cancelData={{ "data-delete-cancel": true }}
-        confirmData={{ "data-delete-with-files": true }}
-        title={page.pendingDelete ? `Delete ${transfersLabel(page.pendingDelete)}?` : "Delete download?"}
-        variant="destructive" busy={page.deleting} icon={<Trash2 className="h-3.5 w-3.5" />}
-        confirmLabel="Delete with files" onConfirm={() => void page.confirmDelete(true)}
+        confirmData={retryMode === false ? { "data-delete-keep-files": true } : { "data-delete-with-files": true }}
+        title={page.pendingDelete ? `${retryMode === false ? "Remove" : "Delete"} ${transfersLabel(page.pendingDelete)}?` : "Delete download?"}
+        variant={retryMode === false ? "default" : "destructive"} busy={page.deleting} icon={<Trash2 className="h-3.5 w-3.5" />}
+        confirmBusy={page.deleteAction === (retryMode === false ? "keep-files" : "delete-files")}
+        confirmLabel={retryMode === false ? "Remove, keep files" : "Delete with files"} onConfirm={() => void page.confirmDelete(retryMode !== false, confirmCurrentFiles)}
         secondaryAction={
-          <Button type="button" variant="outline" disabled={page.deleting}
+          retryMode === undefined ? <Button type="button" variant="outline" disabled={page.deleting}
+            aria-busy={page.deleteAction === "keep-files"}
             onClick={() => void page.confirmDelete(false)}
             className="max-md:min-h-11 pointer-coarse:min-h-11" data-delete-keep-files>
+            {page.deleteAction === "keep-files" ? <LoadingGlyph className="h-3.5 w-3.5" /> : null}
             Remove, keep files
-          </Button>
+          </Button> : null
         }
         description={(
           <>
@@ -93,11 +101,14 @@ export function DownloadDialogs({ page }: { page: Model }) {
                 ) : null}
               </div>
             ) : null}
-            <p className="text-[13px] text-muted-foreground">
+            {retryMode !== false && <p className="text-[13px] text-muted-foreground">
               <strong className="font-medium text-destructive">Delete with files</strong> also removes the downloaded data from your disk. This cannot be undone.
-            </p>
+            </p>}
           </>
-        )} />
+        )}>
+        {retryMode !== false && page.pendingDelete?.some((row) => row.status === "ready") &&
+          <CurrentFilesConsent checked={confirmCurrentFiles} onCheckedChange={setConfirmCurrentFiles} disabled={page.deleting} />}
+      </ConfirmDialog>
     </>
   );
 }
