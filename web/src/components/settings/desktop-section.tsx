@@ -40,7 +40,7 @@ export function DesktopSection() {
 
 function DesktopPanel() {
   const [busyPoll, setBusyPoll] = useState(false);
-  const { data, loading, error, refetch } = useApiQuery<DesktopStatus>(DESKTOP_URL, {
+  const { data, loading, fetching, error, refetch } = useApiQuery<DesktopStatus>(DESKTOP_URL, {
     refreshMs: busyPoll ? 1000 : 60_000,
     emptyOnUnauthorized: false,
   });
@@ -56,7 +56,7 @@ function DesktopPanel() {
 
   if (error && !status) {
     return (
-      <TfErrorState title="Could not load app settings" message={error} onRetry={refetch} />
+      <TfErrorState title="Could not load app settings" message={error} onRetry={refetch} retrying={fetching} />
     );
   }
   if (loading || !status) {

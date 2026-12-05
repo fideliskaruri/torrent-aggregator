@@ -232,7 +232,7 @@ export function FolderImport({ initialPath, readPathFromQuery = true }: { initia
 
       {scan?.state === "complete" && scan.items.length === 0 ? (
         <TfEmptyState icon={FolderSearch} title="No videos in this folder"
-          description="Only video files are imported. Choose a folder that holds films or episodes." className="py-10" />
+          description="Only video files are imported. Choose a folder that holds movies or episodes." className="py-10" />
       ) : null}
 
       {scan?.state === "complete" && scan.items.length > 0 ? (

@@ -66,23 +66,13 @@ export function DownloadPageHeader({ page }: { page: Model }) {
               aria-hidden={!page.maxActive.settled || undefined} inert={!page.maxActive.settled}
               data-max-active-inline={page.maxActive.limits?.source ?? "pending"}>
               {(summaryParts.length > 0 || Boolean(liveSpeed)) ? <span aria-hidden className="hidden px-1 text-subtle-foreground lg:inline">·</span> : null}
-              {page.maxActive.limits?.source === "schedule" ? (
-                <>up to {page.maxActive.limits.effective} at once (
-                  <Button asChild variant="link" size="sm"
-                    className="h-auto px-0 text-[13px] font-normal text-muted-foreground underline max-md:min-h-11 pointer-coarse:min-h-11">
-                    <Link to="/settings?tab=folders" data-max-active-schedule>download hours</Link>
-                  </Button>)
-                </>
-              ) : (
-                <>up to <MaxActiveDownloadsControl variant="inline" value={page.maxActive.value ?? 1}
-                  onChange={page.maxActive.change} className="mx-1.5" /> at once
-                  <span role="status" aria-live="polite" className="ml-2 inline-block w-14 text-xs"
-                    data-max-active-feedback>
-                    {page.maxActive.status === "saving" ? "Saving…" : page.maxActive.status === "saved" ? "Saved" :
-                      page.maxActive.status === "error" ? "Not saved" : "1–20"}
-                  </span>
-                </>
-              )}
+              up to <MaxActiveDownloadsControl variant="inline" value={page.maxActive.value ?? 1}
+                onChange={page.maxActive.change} className="mx-1.5" /> at once
+              <span role="status" aria-live="polite" className="ml-2 inline-block w-14 text-xs"
+                data-max-active-feedback>
+                {page.maxActive.status === "saving" ? "Saving…" : page.maxActive.status === "saved" ? "Saved" :
+                  page.maxActive.status === "error" ? "Not saved" : "1–20"}
+              </span>
             </span>
           ) : null}
         </div>
@@ -107,7 +97,7 @@ export function DownloadPageHeader({ page }: { page: Model }) {
             <RefreshCw className={cn("h-3.5 w-3.5", page.loading && "animate-spin")} />Refresh
           </Button>
           <Button asChild variant="ghost" size="sm" className="min-h-11">
-            <Link to="/settings?tab=folders" data-downloads-limits onClick={(event) => panels?.open("settings", event)}><SlidersHorizontal className="size-4" />Limits</Link>
+            <Link to="/settings" data-downloads-limits onClick={(event) => panels?.open("settings", event)}><SlidersHorizontal className="size-4" />Limits</Link>
           </Button>
         </div>
       }

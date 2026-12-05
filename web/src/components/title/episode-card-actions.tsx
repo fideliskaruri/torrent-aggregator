@@ -7,7 +7,6 @@ import { PICK_RELEASE_LABEL } from "@/components/releases/release-picker-store";
 import { FIND_ANOTHER_SOURCE_LABEL } from "@/components/releases/find-another-source";
 import { completedSourceMediaFileId } from "@/components/releases/completed-source";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { AvailabilityChip } from "@/components/browse/availability-chip";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
@@ -126,7 +125,6 @@ export function EpisodeCardActions({
   transfer,
   onAction,
   available,
-  requesterLabel,
   presentation,
   audio,
   onFilesChanged,
@@ -154,7 +152,6 @@ export function EpisodeCardActions({
   transfer: EpisodeRowModel["transfer"];
   onAction: (action: TitleAction, label: string, resolution?: number) => void;
   available: boolean;
-  requesterLabel: string | null;
   presentation: TitleDownloadPresentation;
   audio: AudioCheck;
   onFilesChanged?: () => void;
@@ -305,13 +302,6 @@ export function EpisodeCardActions({
           data-episode-available
           className="absolute bottom-2 right-2 z-10 hidden sm:bottom-auto sm:top-2 sm:inline-flex"
         />
-      ) : requesterLabel ? (
-        <Badge
-          data-episode-state={episode.state ?? undefined}
-          className="absolute bottom-2 right-2 z-10 hidden bg-card/82 backdrop-blur-sm sm:bottom-auto sm:top-2 sm:inline-flex"
-        >
-          {requesterLabel}
-        </Badge>
       ) : null}
       {audioActions.dialog}
     </>

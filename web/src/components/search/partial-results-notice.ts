@@ -12,10 +12,10 @@
 
 /** Plain names for the fan-out keys the API reports back. */
 const PROVIDER_LABELS: Record<string, string> = {
-  movies: "films",
+  movies: "movies",
   series: "series",
   anime: "anime",
-  tmdb: "films and series",
+  tmdb: "movies and series",
   anilist: "anime",
 };
 

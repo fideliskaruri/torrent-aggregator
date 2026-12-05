@@ -8,8 +8,7 @@ import { get, send } from "@/lib/api";
 import { readJsonBody } from "@/lib/api-json";
 import { invalidateDownloadPrefs } from "@/hooks/use-download-prefs";
 
-/** "schedule" while open download hours set their own cap, else "setting". */
-export type MaxActiveSource = "schedule" | "setting";
+export type MaxActiveSource = "setting";
 export const DOWNLOAD_LIMITS_CHANGED = "torrentflow:download-limits-changed";
 
 /** Invalidate other mounted readers after an acknowledged Settings save. */
@@ -48,7 +47,7 @@ function limitsFrom(body: SettingsBody | null): DownloadLimits | null {
   return {
     saved,
     effective,
-    source: settings?.maxActiveSource === "schedule" ? "schedule" : "setting",
+    source: "setting",
   };
 }
 
