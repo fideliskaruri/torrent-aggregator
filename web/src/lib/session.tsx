@@ -17,19 +17,17 @@ import {
   type SessionVia,
 } from "@/lib/session-expiry";
 
-export type SessionRole = "owner" | "requester";
+export type SessionRole = "owner";
 
 export interface SessionInfo {
-  /** Owner until `/api/me` says otherwise; the server enforces the real boundary. */
+  /** TorrentFlow is owner-only. */
   role: SessionRole;
   /** "tunnel" when this page came through Cloudflare Access; null until known. */
   via: SessionVia | null;
   email: string | null;
-  /** Owner only: requests waiting for a decision. Null for requesters or until known. */
-  pendingRequests: number | null;
   /** True once `/api/me` has answered successfully. */
   known: boolean;
-  /** `/api/me` failed before it ever answered, so the role is unknown. */
+  /** `/api/me` failed before it ever answered. */
   failed: boolean;
   /** Static server features when `/api/me` carries them (null: ask `/api/features`). */
   features: unknown | null;
@@ -37,13 +35,12 @@ export interface SessionInfo {
   retry: () => void;
 }
 
-export type MeInfo = Pick<SessionInfo, "role" | "via" | "email" | "pendingRequests" | "features">;
+export type MeInfo = Pick<SessionInfo, "role" | "via" | "email" | "features">;
 
 const SessionContext = createContext<SessionInfo>({
   role: "owner",
   via: null,
   email: null,
-  pendingRequests: null,
   known: false,
   failed: false,
   features: null,
@@ -54,19 +51,12 @@ export function parseMe(json: unknown): MeInfo {
   const body = (json ?? {}) as {
     via?: unknown;
     email?: unknown;
-    role?: unknown;
-    pendingRequests?: unknown;
     features?: unknown;
   };
-  const role: SessionRole = body.role === "requester" ? "requester" : "owner";
   return {
-    role,
+    role: "owner",
     via: body.via === "tunnel" ? "tunnel" : body.via === "local" ? "local" : null,
     email: typeof body.email === "string" ? body.email : null,
-    pendingRequests:
-      role === "owner" && typeof body.pendingRequests === "number" && body.pendingRequests >= 0
-        ? body.pendingRequests
-        : null,
     features: body.features && typeof body.features === "object" ? body.features : null,
   };
 }
@@ -83,14 +73,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   });
   const via = data?.via ?? null;
   const email = data?.email ?? null;
-  const role = data?.role ?? "owner";
-  const pendingRequests = data?.pendingRequests ?? null;
+  const role: SessionRole = "owner";
   const features = data?.features ?? null;
   const known = data != null;
   const failed = data == null && settled;
   const value = useMemo<SessionInfo>(
-    () => ({ role, via, email, pendingRequests, known, failed, features, retry: refetch }),
-    [role, via, email, pendingRequests, known, failed, features, refetch],
+    () => ({ role, via, email, known, failed, features, retry: refetch }),
+    [role, via, email, known, failed, features, refetch],
   );
 
   useEffect(() => {
