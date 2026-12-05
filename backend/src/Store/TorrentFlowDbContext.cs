@@ -32,10 +32,8 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
     public DbSet<AutoRuleRow> AutoRules => Set<AutoRuleRow>();
     public DbSet<ReleaseRow> Releases => Set<ReleaseRow>();
     public DbSet<ReleaseObservationRow> ReleaseObservations => Set<ReleaseObservationRow>();
-    public DbSet<VerdictRow> Verdicts => Set<VerdictRow>();
     public DbSet<AttemptRow> Attempts => Set<AttemptRow>();
     public DbSet<BlockRow> Blocks => Set<BlockRow>();
-    public DbSet<SearchCacheRow> SearchCaches => Set<SearchCacheRow>();
     public DbSet<DownloadRow> Downloads => Set<DownloadRow>();
     public DbSet<DownloadTargetRow> DownloadTargets => Set<DownloadTargetRow>();
     public DbSet<DownloadFileRow> DownloadFiles => Set<DownloadFileRow>();
@@ -43,8 +41,6 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
     public DbSet<WorkFolderRow> WorkFolders => Set<WorkFolderRow>();
     public DbSet<MediaFileRow> MediaFiles => Set<MediaFileRow>();
     public DbSet<JellyfinJobRow> JellyfinJobs => Set<JellyfinJobRow>();
-    public DbSet<JellyfinLibraryPathRow> JellyfinLibraryPaths => Set<JellyfinLibraryPathRow>();
-    public DbSet<JellyfinSuggestionDismissalRow> JellyfinSuggestionDismissals => Set<JellyfinSuggestionDismissalRow>();
     public DbSet<FileOperationRow> FileOperations => Set<FileOperationRow>();
     public DbSet<FilePathClaimRow> FilePathClaims => Set<FilePathClaimRow>();
     public DbSet<UserRow> Users => Set<UserRow>();
@@ -227,20 +223,6 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
         });
         var releaseObservation = modelBuilder.Entity<ReleaseObservationRow>();
         Json(releaseObservation.Property(row => row.WebSeeds));
-        modelBuilder.Entity<VerdictRow>().ToTable("Verdict", table =>
-        {
-            table.HasCheckConstraint("CK_Verdict_band", "\"band\" IN ('good','weak','dead','unknown')");
-            table.HasCheckConstraint("CK_Verdict_connectedPeers", "\"connectedPeers\" >= 0");
-            table.HasCheckConstraint("CK_Verdict_connectedSeeders", "\"connectedSeeders\" >= 0");
-            table.HasCheckConstraint("CK_Verdict_bytesDelivered", "\"bytesDelivered\" >= 0");
-            table.HasCheckConstraint("CK_Verdict_sampleMilliseconds", "\"sampleMilliseconds\" >= 0");
-            table.HasCheckConstraint("CK_Verdict_scrapedSeeders", "\"scrapedSeeders\" >= 0");
-            table.HasCheckConstraint("CK_Verdict_probeVersion", "\"probeVersion\" >= 0");
-            table.HasCheckConstraint("CK_Verdict_byteSendingPeers", "\"byteSendingPeers\" >= 0");
-            table.HasCheckConstraint("CK_Verdict_probeMetricsJson", "json_valid(\"probeMetricsJson\")");
-        });
-        var verdict = modelBuilder.Entity<VerdictRow>();
-        Json(verdict.Property(row => row.ProbeMetrics));
         modelBuilder.Entity<AttemptRow>().ToTable("Attempt", table =>
         {
             table.HasCheckConstraint("CK_Attempt_kind", "\"kind\" IN ('search','check','plan','fetch','file','swap','legacyevent')");
@@ -256,16 +238,6 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
         {
             table.HasCheckConstraint("CK_Block_origin", "\"origin\" IN ('owner','unsafe','foreign','stalled','swap')");
         });
-        modelBuilder.Entity<SearchCacheRow>().ToTable("SearchCache", table =>
-        {
-            table.HasCheckConstraint("CK_SearchCache_sourceRevision", "\"sourceRevision\" >= 0");
-            table.HasCheckConstraint("CK_SearchCache_credentialRevision", "\"credentialRevision\" >= 0");
-            table.HasCheckConstraint("CK_SearchCache_parserVersion", "\"parserVersion\" >= 0");
-            table.HasCheckConstraint("CK_SearchCache_payloadJson", "json_valid(\"payloadJson\")");
-            table.HasCheckConstraint("CK_SearchCache_complete", "\"complete\" IN (0,1)");
-        });
-        var searchCache = modelBuilder.Entity<SearchCacheRow>();
-        Json(searchCache.Property(row => row.Payload));
         modelBuilder.Entity<DownloadRow>().ToTable("Download", table =>
         {
             table.HasCheckConstraint("CK_Download_intent", "\"intent\" IN ('run','queued','paused','stopped')");
@@ -339,13 +311,6 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
         var jellyfinJob = modelBuilder.Entity<JellyfinJobRow>();
         Json(jellyfinJob.Property(row => row.PayloadJson).HasColumnName("payloadJson"));
         jellyfinJob.HasIndex(row => new { row.State, row.NextAttemptAt }, "IX_JellyfinJobs_state_nextAttemptAt");
-        modelBuilder.Entity<JellyfinLibraryPathRow>().ToTable("JellyfinLibraryPaths");
-        modelBuilder.Entity<JellyfinLibraryPathRow>()
-            .HasIndex(row => new { row.ServerId, row.LibraryItemId, row.ServerPath }, "IX_JellyfinLibraryPaths_serverId_libraryItemId_serverPath")
-            .IsUnique();
-        modelBuilder.Entity<JellyfinSuggestionDismissalRow>().ToTable("JellyfinSuggestionDismissals");
-        modelBuilder.Entity<JellyfinSuggestionDismissalRow>()
-            .HasKey(row => new { row.UserId, row.WorkId, row.Season, row.Episode });
         modelBuilder.Entity<FileOperationRow>().ToTable("FileOperation", table =>
         {
             table.HasCheckConstraint("CK_FileOperation_kind", "\"kind\" IN ('rename','move','copy','delete','import','relocate')");
@@ -383,6 +348,7 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
         modelBuilder.Entity<WorkNameRow>().HasIndex(new[] { "WorkId", "Ordinal" }, "IX_WorkName_workId_ordinal_all").IsUnique(false);
         modelBuilder.Entity<WorkLinkRow>().HasIndex(new[] { "WorkId" }, "IX_WorkLink_workId_isPrimary1").IsUnique(true).HasFilter("isPrimary=1");
         modelBuilder.Entity<WorkLinkRow>().HasIndex(new[] { "WorkId", "Status" }, "IX_WorkLink_workId_status_all").IsUnique(false);
+        modelBuilder.Entity<WorkLinkRow>().HasIndex(new[] { "Provider", "ExternalId" }, "IX_WorkLink_provider_externalId_all").IsUnique(false);
         modelBuilder.Entity<SeasonRow>().HasIndex(new[] { "WorkId", "Number" }, "IX_Season_workId_number_all").IsUnique(true);
         modelBuilder.Entity<SeasonRow>().HasIndex(new[] { "MappingStatus", "RefreshedAt" }, "IX_Season_mappingStatus_refreshedAt_all").IsUnique(false);
         modelBuilder.Entity<EpisodeRow>().HasIndex(new[] { "SeasonId", "Number" }, "IX_Episode_seasonId_number_mappingStatusunavailable").IsUnique(true).HasFilter("mappingStatus <> 'unavailable'");
@@ -415,8 +381,6 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
         modelBuilder.Entity<ReleaseRow>().HasIndex(new[] { "LastSeenAt" }, "IX_Release_lastSeenAt_all").IsUnique(false);
         modelBuilder.Entity<ReleaseObservationRow>().HasIndex(new[] { "Hash", "SourceId", "Query" }, "IX_ReleaseObservation_hash_sourceId_query_all").IsUnique(true);
         modelBuilder.Entity<ReleaseObservationRow>().HasIndex(new[] { "SourceId", "ObservedAt" }, "IX_ReleaseObservation_sourceId_observedAt_all").IsUnique(false);
-        modelBuilder.Entity<VerdictRow>().HasIndex(new[] { "ExpiresAt" }, "IX_Verdict_expiresAt_all").IsUnique(false);
-        modelBuilder.Entity<VerdictRow>().HasIndex(new[] { "CheckedAt" }, "IX_Verdict_checkedAt_all").IsUnique(false);
         modelBuilder.Entity<AttemptRow>().HasIndex(new[] { "TargetId", "StartedAt" }, "IX_Attempt_targetId_startedAt_all").IsUnique(false);
         modelBuilder.Entity<AttemptRow>().HasIndex(new[] { "WorkId", "StartedAt" }, "IX_Attempt_workId_startedAt_all").IsUnique(false);
         modelBuilder.Entity<AttemptRow>().HasIndex(new[] { "ActorUserId", "StartedAt" }, "IX_Attempt_actorUserId_startedAt_all").IsUnique(false);
@@ -425,9 +389,6 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
         modelBuilder.Entity<AttemptRow>().HasIndex(new[] { "Kind", "EndedAt", "DeadlineAt" }, "IX_Attempt_kind_endedAt_deadlineAt_all").IsUnique(false);
         modelBuilder.Entity<BlockRow>().HasIndex(new[] { "Until" }, "IX_Block_until_all").IsUnique(false);
         modelBuilder.Entity<BlockRow>().HasIndex(new[] { "WorkKey" }, "IX_Block_workKey_all").IsUnique(false);
-        modelBuilder.Entity<SearchCacheRow>().HasIndex(new[] { "NormalizedQuery", "ScopeKey", "SourceId", "SourceRevision", "CredentialRevision", "ParserVersion" }, "IX_SearchCache_normalizedQuery_scopeKey_sourceId_sourceRevision_credentialRevision_parserVersion_all").IsUnique(true);
-        modelBuilder.Entity<SearchCacheRow>().HasIndex(new[] { "NormalizedQuery", "ExpiresAt" }, "IX_SearchCache_normalizedQuery_expiresAt_all").IsUnique(false);
-        modelBuilder.Entity<SearchCacheRow>().HasIndex(new[] { "ExpiresAt" }, "IX_SearchCache_expiresAt_all").IsUnique(false);
         modelBuilder.Entity<DownloadRow>().HasIndex(new[] { "Hash" }, "IX_Download_hash_all").IsUnique(true);
         modelBuilder.Entity<DownloadRow>().HasIndex(new[] { "AdmissionToken" }, "IX_Download_admissionToken_all").IsUnique(true);
         modelBuilder.Entity<DownloadRow>().HasIndex(new[] { "Intent", "AddedAt" }, "IX_Download_intent_addedAt_all").IsUnique(false);
@@ -527,8 +488,6 @@ public sealed class TorrentFlowDbContext(DbContextOptions<TorrentFlowDbContext> 
             .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AutoRule_Release_lastMatchHash");
         modelBuilder.Entity<ReleaseObservationRow>().HasOne<ReleaseRow>().WithMany().HasForeignKey(row => row.Hash)
             .OnDelete(DeleteBehavior.Cascade).HasConstraintName("FK_ReleaseObservation_Release_hash");
-        modelBuilder.Entity<VerdictRow>().HasOne<ReleaseRow>().WithMany().HasForeignKey(row => row.Id)
-            .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_Verdict_Release_hash");
         modelBuilder.Entity<AttemptRow>().HasOne<TargetRow>().WithMany().HasForeignKey(row => row.TargetId)
             .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_Attempt_Target_targetId");
         modelBuilder.Entity<AttemptRow>().HasOne<WorkRow>().WithMany().HasForeignKey(row => row.WorkId)

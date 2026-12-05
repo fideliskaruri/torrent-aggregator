@@ -119,10 +119,6 @@ internal static class ImportEndpoints
             var result = await library.RemoveRootAsync(id, ct);
             return await RootReplyAsync(result, inventory, storage, ct);
         });
-        group.MapGet("/owned/{workId}", async (string workId, string? episodeId, bool? film,
-            ILibraryPlacement library, CancellationToken ct) =>
-            Results.Json(new { items = (await library.OwnedAsync(new(workId,
-                episodeId is null ? [] : [episodeId], film == true), ct)).Select(LibraryPlacement.PublicOwned) }, Json));
     }
 
     private static async Task<IResult> RootReplyAsync(LibraryRootResult result,

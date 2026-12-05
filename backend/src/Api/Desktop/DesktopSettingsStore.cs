@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using TorrentFlow.Api.Access;
 using TorrentFlow.Domain;
 using TorrentFlow.Store;
 
@@ -26,7 +25,7 @@ public sealed class DesktopSettingsStore(IDbContextFactory<TorrentFlowDbContext>
             using var db = contexts.CreateDbContext();
             var row = db.Settings.Single(s => s.Id == "desktop");
             var next = change(SettingsCatalog.Read<DesktopSettings>(row));
-            var replacement = row with { Value = JsonSerializer.SerializeToElement(next, AccessState.Json),
+            var replacement = row with { Value = JsonSerializer.SerializeToElement(next, SharedJson.Web),
                 Revision = row.Revision + 1, UpdatedAt = DateTimeOffset.UtcNow };
             SettingsCatalog.Validate(replacement);
             db.Entry(row).CurrentValues.SetValues(replacement);

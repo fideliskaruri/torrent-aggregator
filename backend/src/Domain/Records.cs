@@ -715,53 +715,6 @@ public sealed record PlacementInput(WorkSnapshot? Work, ImmutableArray<TargetRow
     ImmutableArray<OwnedItem> Owned, string? ExplicitRootId, string? ExplicitDirectory, LibraryKind? ExplicitKind);
 public sealed record PlacementResult(ImmutableArray<DownloadFileRow> Files, string? RootId,
     long ReservedBytes, ImmutableArray<WorkFolderRow> Folders, Failure? Failure, string? ItemDirectory = null);
-public sealed record LibraryChanges(ImmutableArray<MediaFileRow> Media,
-    ImmutableArray<DownloadFileRow> DownloadFiles, ImmutableArray<StorageRootRow> Roots,
-    ImmutableArray<WorkFolderRow> Folders, ImmutableArray<FileOperationRow> Operations,
-    ImmutableArray<FilePathClaimRow> PathClaims, ImmutableArray<string> ReleasedPathClaimIds);
-public sealed record FilingResult(LibraryChanges Changes, ImmutableArray<string> CompletedTargetIds,
-    Failure? Failure);
-public sealed record ScanRequest(ImmutableArray<string> RootIds, string? ExternalFolder);
-public sealed record ImportProposal(string Token, string Path, string? WorkId, string? EpisodeId,
-    ImportConfidence Confidence, ImmutableArray<string> Sidecars, Failure? Failure);
-public sealed record ScanResult(ImmutableArray<ImportProposal> Proposals, LibraryChanges Changes,
-    ImmutableArray<string> InaccessiblePaths, bool Complete, ImmutableArray<RootScanEvidence> Roots);
-public sealed record RootScanEvidence(string RootId, bool MarkerMatches, bool VolumeMatches,
-    int PreviouslyPresentFiles, int VanishedFiles, bool MassVanish, DateTimeOffset ScannedAt);
-public sealed record DeletionPlan(string Token, ImmutableArray<string> MediaFileIds,
-    ImmutableArray<string> DownloadFileIds, ImmutableArray<string> Paths, long Bytes,
-    ImmutableArray<string> ProtectedPaths);
-public sealed record LibraryCommand(LibraryAction Action, Actor Actor, string? WorkId,
-    ImmutableArray<string> EpisodeIds, string? Token, string? Path, string? RootId,
-    bool Confirmed, bool DeleteFiles);
-public sealed record TargetCommand(string IdempotencyKey, TargetAction Action, Actor Actor,
-    TargetScope Scope, Policy Policy, ImmutableArray<string> TargetIds,
-    string? ChoiceToken, bool DeleteFiles, long? ExpectedVersion);
-public sealed record RawAddCommand(string IdempotencyKey, Actor Actor, RawRelease Release,
-    ImmutableArray<int> SelectedFiles, string? RootId, string? ExplicitDirectory,
-    LibraryKind? ExplicitKind, bool Now);
-public sealed record RequestCommand(string IdempotencyKey, RequestAction Action, Actor Actor,
-    string? RequestId, TargetScope Scope, RequestScope RequestScope, bool FutureEpisodes,
-    Policy Policy, string? Note, string? ChoiceToken, long? ExpectedVersion);
-public sealed record AcceptedAction(string BatchId, int Queued, int Owned, int Unresolved,
-    ImmutableArray<string> TargetIds, Failure? Failure);
-public sealed record SystemCommand(SystemArea Area, SystemAction Action, Actor Actor,
-    string? Id, string? Section, long? ExpectedRevision, JsonElement? Payload);
-public sealed record SystemResult(JsonElement Payload, Failure? Failure);
-public sealed record TargetReadQuery(Actor Actor, string? WorkId, string? RequestId,
-    ImmutableArray<string> TargetIds, bool IncludeRemoved);
-public sealed record TargetReadModel(ImmutableArray<TargetRow> Targets, ImmutableArray<DownloadRow> Downloads,
-    ImmutableArray<DownloadTargetRow> Associations, ImmutableArray<DownloadFileRow> DownloadFiles,
-    ImmutableArray<MediaFileRow> MediaFiles, ImmutableArray<RequestRow> Requests,
-    ImmutableArray<RequestItemRow> RequestItems, ImmutableArray<EngineSnapshot> Live,
-    ImmutableArray<RawIntentRow> RawIntents, ImmutableArray<QueuedTransferProjection> QueuedTransfers);
-public sealed record QueuedTransferProjection(string Id, string Hash, string TargetId, WaitReason Reason,
-    DateTimeOffset? NextTryAt);
-public sealed record ReleaseReadQuery(Actor Actor, TargetScope Scope, Policy Policy,
-    string? CurrentHash, string? SourceId);
-public sealed record ChoiceToken(string Token, string Hash, DateTimeOffset ExpiresAt);
-public sealed record ReleaseReadResult(ImmutableArray<Candidate> Pool, ImmutableArray<SwarmEvidence> Verdicts,
-    PlanResult Plan, ImmutableArray<ChoiceToken> Choices, Failure? Failure);
 public sealed record RawSearchFilters(int? MinSeeders, int? MaxSeeders, long? MinBytes, long? MaxBytes,
     int? Season, int? Episode, string? Resolution, string? Codec, string? ReleaseKind, bool? HasMagnet);
 public sealed record RawSearchQuery(Actor Actor, string Query, string Category,
@@ -770,33 +723,8 @@ public sealed record RawSearchQuery(Actor Actor, string Query, string Category,
 public sealed record SourceDescriptor(string Id, string Name, ImmutableArray<string> Categories);
 public sealed record RawSearchResult(ImmutableArray<Candidate> Pool, ImmutableArray<SourceResult> Sources,
     ImmutableArray<SourceDescriptor> AvailableSources, long Total, int Page, int PageSize, Failure? Failure);
-public sealed record FolderQuery(Actor Actor, string? Path);
-public sealed record FolderEntry(string Name, string Path, bool Accessible);
-public sealed record FolderResult(string Path, string? Parent, ImmutableArray<FolderEntry> Entries, Failure? Failure);
-public sealed record RecoveryQuery(Actor Actor, bool IncludeExternalSources);
-public sealed record RecoverySource(string Id, string ClientType, string Path, int Files, Failure? Failure);
-public sealed record RecoveryResult(string DataDirectory, string? DownloadDirectory, bool HasMedia,
-    ImmutableArray<DownloadRow> Downloads,
-    ImmutableArray<RecoverySource> Sources, Failure? Failure);
-public sealed record UntrackedFilesQuery(Actor Actor, string? RootId, string? Path);
-public sealed record UntrackedFilesResult(ImmutableArray<ImportProposal> Files, bool Complete, Failure? Failure);
-public sealed record UntrackedDeleteCommand(Actor Actor, string RelativePath);
-public sealed record UntrackedDeleteResult(LibraryChanges Changes, bool Removed, long FreedBytes,
-    int FreedFiles, Failure? Failure);
-public sealed record BackfillQuery(Actor Actor, string? WatchListItemId, double? FromSeason,
-    double? ToSeason, double? EpisodesPerSeason, double? AverageEpisodeGb);
-public sealed record BackfillEstimateInput(BackfillQuery Query, string Title, double FromSeason,
-    string? RootId);
-public sealed record BackfillEstimate(string Title, double FromSeason, double ToSeason, double Seasons,
-    double Episodes, double EstimatedBytes, long? FreeBytes, bool CanFit,
-    string Message, string? Note, Failure? Failure);
-public sealed record WorkerTick(DateTimeOffset Now, int MaxScopes);
-public sealed record WorkerResult(int Claimed, int Settled, DateTimeOffset? NextDueAt);
 public sealed record RowWrite(StoreRow Row, long? ExpectedVersion, StoreRow? ExpectedRow);
 public sealed record RowDelete(StoreTable Table, string Id, long? ExpectedVersion, StoreRow? ExpectedRow);
-public sealed record ApiCall(string Method, string RoutePattern, ImmutableDictionary<string, string> RouteValues,
-    ImmutableDictionary<string, string> Query, JsonElement? Body, Actor Actor);
-public sealed record ApiReply(int StatusCode, string ContentType, JsonElement Body);
 
 public sealed record SecretReference(string FileId, long Revision);
 public sealed record EngineSettings(int ListenPort, int MaxActiveDownloads, int GlobalPeers, int PerTorrentPeers,
@@ -848,24 +776,4 @@ public sealed record JellyfinJobRow : StoreRow
     public required DateTimeOffset CreatedAt { get; init; }
     public string? LastError { get; init; }
     public required string State { get; init; }
-}
-
-public sealed record JellyfinLibraryPathRow : StoreRow
-{
-    public required string ServerId { get; init; }
-    public required string LibraryItemId { get; init; }
-    public required string LibraryName { get; init; }
-    public required string RootId { get; init; }
-    public required string Kind { get; init; }
-    public required string ServerPath { get; init; }
-    public required DateTimeOffset AddedAt { get; init; }
-}
-
-public sealed record JellyfinSuggestionDismissalRow
-{
-    public required string UserId { get; init; }
-    public required string WorkId { get; init; }
-    public required int Season { get; init; }
-    public required int Episode { get; init; }
-    public required DateTimeOffset DismissedAt { get; init; }
 }
