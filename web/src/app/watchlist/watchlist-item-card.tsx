@@ -129,7 +129,7 @@ export function WatchlistItemCard({
   const stateBadge =
     storage ? (
       <Link
-        to="/settings?tab=folders"
+        to="/settings"
         aria-label={`${storage.label}: ${item.title}`}
         className="pointer-events-auto flex min-h-11 min-w-0 items-end rounded-md"
       >

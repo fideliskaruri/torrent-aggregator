@@ -38,13 +38,21 @@ function setConnected(next: boolean) {
         url.startsWith("/api/wanted") ||
         url.startsWith("/api/watchlist") ||
         url.startsWith("/api/notifications") ||
-        url.startsWith("/api/title/"),
+        isTitleDetailUrl(url),
     );
     for (const listener of eventListeners) {
       listener({ type: "downloads" });
       listener({ type: "notifications" });
     }
   }
+}
+
+function isTitleDetailUrl(url: string): boolean {
+  return (
+    url.startsWith("/api/title/") &&
+    !url.includes("/extras") &&
+    !url.includes("/progress")
+  );
 }
 
 function workKeyMatchesUrl(url: string, workKey: string): boolean {
@@ -56,12 +64,12 @@ function workKeyMatchesUrl(url: string, workKey: string): boolean {
 
 function dispatchLiveEvent(event: LiveEvent) {
   if (event.type === "downloads") {
+    // Active downloads tick up to ~1/sec: notify only downloads/wanted lists;
+    // mark cached title snapshots stale quietly so open Title pages only poll `/progress`.
     invalidateSwrCache(
-      (url) =>
-        url.startsWith("/api/client/torrents") ||
-        url.startsWith("/api/wanted") ||
-        url.startsWith("/api/title/"),
+      (url) => url.startsWith("/api/client/torrents") || url.startsWith("/api/wanted"),
     );
+    invalidateSwrCache((url) => url.startsWith("/api/title/"), { notify: false });
   } else if (event.type === "watchlist") {
     invalidateSwrCache(
       (url) =>
@@ -74,7 +82,7 @@ function dispatchLiveEvent(event: LiveEvent) {
   } else if (event.type === "title") {
     const workKey = event.workKey?.trim();
     invalidateSwrCache((url) =>
-      workKey ? workKeyMatchesUrl(url, workKey) : url.startsWith("/api/title/"),
+      isTitleDetailUrl(url) && (!workKey || workKeyMatchesUrl(url, workKey)),
     );
   }
 

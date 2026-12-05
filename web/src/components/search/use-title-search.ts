@@ -253,6 +253,9 @@ export function useTitleSearch(initial: { query?: string; category?: unknown } =
       setNotice(cached.notice);
       setError(null);
       setLoading(false);
+      if (cached.titles.length > 0) {
+        setRecentSearches(recordRecentSearch(trimmed));
+      }
       return;
     }
 

@@ -42,6 +42,14 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
   const label = cardActionLabel(action, status, releaseGate);
   const pageOnly = !releaseGate.gated && action.kind === "local";
   const image = item.backdropUrl ?? item.posterUrl;
+  const previewState = titleRouteState({
+    title: item.title,
+    year: item.year ?? null,
+    posterUrl: item.posterUrl,
+    backdropUrl: item.backdropUrl,
+    mediaType: item.mediaType,
+  });
+  const titlePrefetch = titlePrefetchHandlers(titleHref);
 
   return (
     <section
@@ -88,14 +96,8 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
           {titleHref ? (
             <Link
               to={titleHref}
-              state={titleRouteState({
-                title: item.title,
-                year: item.year ?? null,
-                posterUrl: item.posterUrl,
-                backdropUrl: item.backdropUrl,
-                mediaType: item.mediaType,
-              })}
-              {...titlePrefetchHandlers(titleHref)}
+              state={previewState}
+              {...titlePrefetch}
               id="browse-hero-title"
               title={item.title}
               aria-label={item.title}
@@ -124,23 +126,35 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
           <div className="mt-5 flex scroll-mt-24 flex-wrap items-center gap-2">
             {pageOnly ? (
               <Button asChild size="lg" data-hero-primary>
-                <Link to={action.href}>{action.label}</Link>
+                <Link
+                  to={action.href}
+                  state={action.href.startsWith("/title/") ? previewState : undefined}
+                  {...titlePrefetchHandlers(action.href)}
+                >
+                  {action.label}
+                </Link>
               </Button>
             ) : releaseGate.gated ? (
               titleHref ? (
                 <Button asChild size="lg" variant="secondary">
-                  <Link to={titleHref}>Details</Link>
+                  <Link to={titleHref} state={previewState} {...titlePrefetch}>Details</Link>
                 </Button>
               ) : null
             ) : action.kind === "search" ? (
               titleHref ? (
                 <Button asChild size="lg" data-hero-primary>
-                  <Link to={titleHref}>Details</Link>
+                  <Link to={titleHref} state={previewState} {...titlePrefetch}>Details</Link>
                 </Button>
               ) : null
             ) : action.kind === "request" ? (
               <Button asChild size="lg" data-hero-primary>
-                <Link to={action.href}>{action.label}</Link>
+                <Link
+                  to={action.href}
+                  state={action.href.startsWith("/title/") ? previewState : undefined}
+                  {...titlePrefetchHandlers(action.href)}
+                >
+                  {action.label}
+                </Link>
               </Button>
             ) : action.kind === "get" && status === "done" ? (
               <Button asChild size="lg" variant="secondary">
@@ -160,7 +174,7 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
             {!releaseGate.gated && !pageOnly && titleHref &&
             action.kind !== "search" && action.kind !== "request" ? (
               <Button asChild size="lg" variant="secondary">
-                <Link to={titleHref} data-hero-details>
+                <Link to={titleHref} state={previewState} {...titlePrefetch} data-hero-details>
                   Details
                 </Link>
               </Button>
