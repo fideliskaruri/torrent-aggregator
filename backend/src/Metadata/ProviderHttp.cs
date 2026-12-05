@@ -30,6 +30,8 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
     }
 
     private const int L1Capacity = 512;
+    private const long L1MaxBytes = 20L * 1024 * 1024;
+    internal const int MaxPersistedProviderDetailRows = 500;
     private sealed class Flight
     {
         internal readonly CancellationTokenSource Cts = new();
@@ -51,8 +53,9 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
     private readonly Lock flightsLock = new();
     private readonly Dictionary<string, Flight> flights = new(StringComparer.Ordinal);
     private readonly Lock l1Lock = new();
-    private readonly Dictionary<string, (MetadataCacheRow Row, LinkedListNode<string> Node)> l1 = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (MetadataCacheRow Row, LinkedListNode<string> Node, long Bytes)> l1 = new(StringComparer.Ordinal);
     private readonly LinkedList<string> l1Order = new();
+    private long l1Bytes;
     private readonly ConcurrentDictionary<string, (ProviderAnswer Answer, DateTimeOffset Until)> misses = new();
     private readonly Dictionary<string, Gate> gates = new(StringComparer.Ordinal)
     {
@@ -76,23 +79,37 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
         return false;
     }
 
-    private void PutL1(MetadataCacheRow row)
+    private static long EstimateRowBytes(MetadataCacheRow row, long? observedPayloadBytes = null)
+    {
+        var payloadBytes = observedPayloadBytes ?? (row.Payload.ValueKind == JsonValueKind.Undefined
+            ? 0L : Encoding.UTF8.GetByteCount(row.Payload.GetRawText()));
+        return Math.Max(256L, payloadBytes + (row.CacheKey?.Length ?? 0) * 2L + 256L);
+    }
+
+    private void PutL1(MetadataCacheRow row, long? observedPayloadBytes = null)
     {
         if (row.Kind == CacheKind.FribbMap) return;
+        var bytes = EstimateRowBytes(row, observedPayloadBytes);
+        if (bytes > L1MaxBytes) return;
         lock (l1Lock)
         {
             if (l1.TryGetValue(row.Id, out var existing))
             {
                 l1Order.Remove(existing.Node);
                 l1Order.AddFirst(existing.Node);
-                l1[row.Id] = (row, existing.Node);
-                return;
+                l1Bytes = Math.Max(0, l1Bytes - existing.Bytes) + bytes;
+                l1[row.Id] = (row, existing.Node, bytes);
             }
-            var node = l1Order.AddFirst(row.Id);
-            l1[row.Id] = (row, node);
-            while (l1.Count > L1Capacity && l1Order.Last is { } oldest)
+            else
             {
-                l1.Remove(oldest.Value);
+                var node = l1Order.AddFirst(row.Id);
+                l1[row.Id] = (row, node, bytes);
+                l1Bytes += bytes;
+            }
+            while ((l1.Count > L1Capacity || l1Bytes > L1MaxBytes) && l1Order.Last is { } oldest)
+            {
+                if (l1.Remove(oldest.Value, out var evicted))
+                    l1Bytes = Math.Max(0, l1Bytes - evicted.Bytes);
                 l1Order.RemoveLast();
             }
         }
@@ -190,7 +207,7 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
         if (!force && misses.TryGetValue(id, out var missing) && missing.Until > DateTimeOffset.UtcNow)
             return missing.Answer;
         MetadataCacheRow? previous;
-        if (!TryGetL1(id, out previous))
+        if (!TryGetL1(id, out previous) && kind != CacheKind.TitleSearch)
         {
             await using var db = await dbs.CreateDbContextAsync(ct);
             previous = await db.MetadataCaches.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
@@ -316,6 +333,7 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
                 return Failed("rate_limited", "The catalog is busy. Try again after its cooldown.", gate.Cooldown);
             }
             JsonElement payload;
+            long? observedBytes = null;
             if (response.StatusCode == HttpStatusCode.NotModified && previous is not null)
                 payload = previous.Payload;
             else
@@ -334,6 +352,7 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
                 await using var stream = await response.Content.ReadAsStreamAsync(ct);
                 await using var bounded = new BoundedReadStream(stream, maxBytes);
                 payload = await JsonSerializer.DeserializeAsync<JsonElement>(bounded, cancellationToken: ct);
+                observedBytes = bounded.Position;
                 if (validate is not null && !validate(payload))
                     return Failed("invalid_catalog", "The catalog returned incomplete data. Try again later.", null);
                 if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("errors", out var errors)
@@ -342,12 +361,19 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
             }
             gate.Strikes = 0;
             var row = new MetadataCacheRow { Id = id, Kind = kind, CacheKey = provider + ":" + key, Payload = payload, FetchedAt = now, ExpiresAt = now + ttl, Etag = response.Headers.ETag?.ToString() ?? previous?.Etag, LastModified = response.Content.Headers.LastModified?.ToString("R") ?? previous?.LastModified, Complete = true, Provider = provider };
-            PutL1(row);
-            await using (var db = await dbs.CreateDbContextAsync(ct))
+            PutL1(row, observedBytes);
+            // TitleSearch stays RAM-only (L1 LRU) so ephemeral keystrokes never bloat SQLite.
+            if (kind != CacheKind.TitleSearch)
             {
+                await using var db = await dbs.CreateDbContextAsync(ct);
                 if (previous is null) db.Add(row);
                 else db.Update(row);
-                try { await db.SaveChangesAsync(ct); }
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                    if (kind == CacheKind.ProviderDetail && previous is null)
+                        await PruneProviderDetailRowsAsync(db, ct);
+                }
                 catch (DbUpdateException ex) when (Conflict(ex)) { }
             }
             return new(payload, false, true, null);
@@ -370,6 +396,19 @@ internal sealed class ProviderHttp(IDbContextFactory<TorrentFlowDbContext> dbs) 
                 previous.FetchedAt > DateTimeOffset.UtcNow.AddDays(-1)) ? previous : null;
             return new(stale?.Payload, stale is not null, false, new(code, message, retry, false));
         }
+    }
+
+    private const string PruneProviderDetailSql =
+        "DELETE FROM MetadataCache WHERE kind = 'providerdetail' AND id NOT IN (" +
+        "SELECT id FROM MetadataCache WHERE kind = 'providerdetail' ORDER BY fetchedAt DESC, id DESC LIMIT 500);";
+
+    internal static Task PruneProviderDetailRowsAsync(TorrentFlowDbContext db, CancellationToken ct) =>
+        db.Database.ExecuteSqlRawAsync(PruneProviderDetailSql, ct);
+
+    internal static async Task PrunePersistedCachesAsync(TorrentFlowDbContext db, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM MetadataCache WHERE kind = 'titlesearch';", ct);
+        await PruneProviderDetailRowsAsync(db, ct);
     }
 
     internal static string Id(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();

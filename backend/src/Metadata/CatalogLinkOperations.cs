@@ -85,6 +85,7 @@ internal sealed partial class Catalog
                 .Take(100).Select(c => c.Id).ToArray();
             if (expired.Length > 0)
                 await db.MetadataCaches.Where(c => expired.Contains(c.Id)).ExecuteDeleteAsync(cancellationToken);
+            await ProviderHttp.PrunePersistedCachesAsync(db, cancellationToken);
         }
         finally { ProviderHttp.Background.Value = previous; }
     }

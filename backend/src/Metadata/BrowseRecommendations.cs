@@ -163,6 +163,24 @@ internal sealed partial class Browse
             : null;
         var recommendations = await recommendationsTask;
         var similar = await StoreRecommendationsAsync(recommendations.Works, [work.Work.Id], 12, cancellationToken);
+        var similarProvider = recommendations.Provider;
+        var similarSupported = recommendations.Supported;
+        var similarComplete = recommendations.Complete;
+        var similarStale = recommendations.Stale;
+        var similarFailure = recommendations.Failure;
+        if (similar.IsEmpty)
+        {
+            var local = await LocalSimilarAsync(work, 12, cancellationToken);
+            if (!local.IsEmpty)
+            {
+                similar = local;
+                similarProvider = "local";
+                similarSupported = true;
+                similarComplete = true;
+                similarStale = false;
+                similarFailure = null;
+            }
+        }
         if (detailTask is not null)
         {
             var detail = await detailTask;
@@ -202,15 +220,95 @@ internal sealed partial class Browse
         return new(work, season is { } number ? work.Seasons.FirstOrDefault(s => s.Number == number)?.Id : null,
             similar, partOf, votes, certification, result.Complete, theatrical, home > now ? home : null, now)
         {
-            SimilarProvider = recommendations.Provider,
-            SimilarSupported = recommendations.Supported,
-            SimilarComplete = recommendations.Complete,
-            SimilarStale = recommendations.Stale,
-            SimilarFailure = recommendations.Failure,
+            SimilarProvider = similarProvider,
+            SimilarSupported = similarSupported,
+            SimilarComplete = similarComplete,
+            SimilarStale = similarStale,
+            SimilarFailure = similarFailure,
             Status = status,
             Directors = directors,
             Cast = cast,
         };
+    }
+
+    private async Task<ImmutableArray<WorkSnapshot>> LocalSimilarAsync(WorkSnapshot seed, int limit, CancellationToken ct)
+    {
+        var seedGenres = seed.Work.Genres.Where(g => !string.IsNullOrWhiteSpace(g))
+            .Select(g => g.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seedTitle = SearchText.Normalize(seed.Names.FirstOrDefault()?.Value ?? "");
+        var seedAnime = seed.Work.Anime == true;
+
+        List<WorkRow> pool;
+        await using (var db = await dbs.CreateDbContextAsync(ct))
+        {
+            pool = await db.Works.AsNoTracking()
+                .Where(w => w.Id != seed.Work.Id && w.Kind == seed.Work.Kind && w.PosterUrl != null && w.PosterUrl != "")
+                .OrderByDescending(w => w.Rating ?? 0)
+                .ThenByDescending(w => w.UpdatedAt)
+                .Take(500)
+                .ToListAsync(ct);
+        }
+
+        if (pool.Count < limit)
+        {
+            try
+            {
+                var browseType = seedAnime ? "anime" : seed.Work.Kind == WorkKind.Series ? "series" : "films";
+                var browse = await BrowseAsync(new(browseType, null, null), ct);
+                var fromBrowse = browse.Rails.SelectMany(r => r.Works)
+                    .Where(w => w.Work.Id != seed.Work.Id && w.Work.Kind == seed.Work.Kind &&
+                        !string.IsNullOrWhiteSpace(w.Work.PosterUrl) &&
+                        SearchText.Normalize(w.Names.FirstOrDefault()?.Value ?? "") != seedTitle)
+                    .DistinctBy(w => w.Work.WorkKey)
+                    .OrderByDescending(w => (w.Work.Anime == true) == seedAnime)
+                    .ThenByDescending(w => seedGenres.Count == 0 ? 0 : w.Work.Genres.Count(g => seedGenres.Contains(g.Trim())))
+                    .ThenByDescending(w => w.Work.Rating ?? 0)
+                    .Take(limit)
+                    .ToArray();
+                if (fromBrowse.Length > 0)
+                    return await StoreRecommendationsAsync(fromBrowse, [seed.Work.Id], limit, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+        }
+
+        if (pool.Count == 0) return [];
+
+        var ranked = pool
+            .OrderByDescending(w => (w.Anime == true) == seedAnime)
+            .ThenByDescending(w => seedGenres.Count == 0 ? 0 : w.Genres.Count(g => seedGenres.Contains(g.Trim())))
+            .ThenByDescending(w => w.Rating ?? 0)
+            .ThenByDescending(w => seed.Work.Year is int sy && w.Year is int wy ? -Math.Abs(sy - wy) : -9999)
+            .Take(limit * 2)
+            .ToArray();
+        var ids = ranked.Select(w => w.Id).ToArray();
+
+        Dictionary<string, WorkNameRow[]> namesByWork;
+        Dictionary<string, WorkLinkRow[]> linksByWork;
+        await using (var db = await dbs.CreateDbContextAsync(ct))
+        {
+            namesByWork = (await db.WorkNames.AsNoTracking().Where(n => ids.Contains(n.WorkId))
+                .OrderBy(n => n.Ordinal).ToListAsync(ct))
+                .GroupBy(n => n.WorkId, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+            linksByWork = (await db.WorkLinks.AsNoTracking().Where(l => ids.Contains(l.WorkId))
+                .OrderBy(l => l.Id).ToListAsync(ct))
+                .GroupBy(l => l.WorkId, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+        }
+
+        var seenTitles = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(seedTitle)) seenTitles.Add(seedTitle);
+        var results = ImmutableArray.CreateBuilder<WorkSnapshot>();
+        foreach (var row in ranked)
+        {
+            if (results.Count >= limit) break;
+            var names = namesByWork.GetValueOrDefault(row.Id) ?? [];
+            var normalized = SearchText.Normalize(names.FirstOrDefault()?.Value ?? "");
+            if (!string.IsNullOrEmpty(normalized) && !seenTitles.Add(normalized)) continue;
+            var links = linksByWork.GetValueOrDefault(row.Id) ?? [];
+            results.Add(new(row, [.. names], [.. links], [], []));
+        }
+        return results.ToImmutable();
     }
 
     public async Task<BrowseRail?> RecommendAsync(ImmutableArray<string> seedWorkIds, CancellationToken cancellationToken)
