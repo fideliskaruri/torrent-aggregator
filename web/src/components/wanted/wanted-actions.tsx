@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { get, send } from "@/lib/api";
 import { RefreshCw, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 export interface WantedRow {
   status: string;
   statusLabel: string;
+  state?: string | null;
   workKey: string;
   title?: string | null;
   year?: number | null;
@@ -66,24 +67,31 @@ export function wantedRemoveDescription(target: WantedTarget): string {
 /** The owner's wanted rows, polled while the page is visible. */
 export function useWantedRows(enabled = true) {
   const [rows, setRows] = useState<WantedRow[]>([]);
+  const pending = useRef<AbortController | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ coalesce = false }: { coalesce?: boolean } = {}) => {
     if (!enabled) return;
+    if (coalesce && pending.current) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     try {
-      const res = await get("/api/wanted");
-      if (!res.ok) return;
-      const data = (await res.json()) as { wanted?: WantedRow[] };
-      setRows(data.wanted ?? []);
+      const res = await get<{ wanted?: WantedRow[] }>("/api/wanted", { signal: controller.signal });
+      if (!res.ok || controller.signal.aborted || !res.data) return;
+      setRows(res.data.wanted ?? []);
     } catch {
       // Keep the last rows; the next poll tries again.
+    } finally {
+      if (pending.current === controller) pending.current = null;
     }
   }, [enabled]);
 
   useEffect(() => {
     void load();
+    return () => { pending.current?.abort(); pending.current = null; };
   }, [load]);
 
-  useVisiblePoll(load, { intervalMs: 3_000 });
+  useVisiblePoll(() => load({ coalesce: true }), { intervalMs: 3_000, paused: !enabled });
 
   return { rows, setRows, reload: load };
 }

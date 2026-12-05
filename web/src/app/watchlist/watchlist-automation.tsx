@@ -73,7 +73,7 @@ export function WatchlistAutomation({ count }: { count: number }) {
         <span className="text-muted-foreground">Last automation{last.offline ? <Badge variant="danger" className="ml-1.5 align-middle">offline</Badge> : null}
           <span className="text-subtle-foreground"> · {last.sent} sent · {last.skipped} skipped · {last.failed} failed</span>
         </span>
-        <Link to="/history" className="inline-flex min-h-11 items-center gap-1 font-medium text-brand-foreground hover:underline lg:min-h-0">View in Activity <ArrowRight className="size-3" /></Link>
+        <Link to="/downloads" className="inline-flex min-h-11 items-center gap-1 font-medium text-brand-foreground hover:underline lg:min-h-0">View downloads <ArrowRight className="size-3" /></Link>
       </div> : null}
     </section>
     <ConfirmDialog open={confirmOpen} onOpenChange={setConfirmOpen} contentData={{ "data-automation-review": true }} title="Run library automation?" description="TorrentFlow searches every monitored title and may send matching sources to your download client right away. Review enabled titles and rules before you continue." cancelLabel="Review library" busy={automation.pending} icon={<Radar className="size-3.5" />} confirmLabel="Search and download matches" onConfirm={() => void run()} />

@@ -1,4 +1,4 @@
-import { Outlet, ScrollRestoration, type Location } from "react-router";
+import { Link, Outlet, ScrollRestoration, type Location } from "react-router";
 import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { UpdateBanner } from "@/components/layout/update-banner";
@@ -15,6 +15,8 @@ import { FeaturesProvider } from "@/lib/features";
 import { SessionProvider } from "@/lib/session";
 import { ShellGate } from "@/components/layout/shell-gate";
 import { PreviewBanner } from "@/components/layout/preview-banner";
+import { ContextPanelsProvider } from "@/components/layout/context-panels";
+import { ContextPanelHost } from "@/components/layout/context-panel-host";
 import { useRouteDocumentTitle } from "@/hooks/use-document-title";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
@@ -45,12 +47,14 @@ export default function RootLayout() {
         <FeaturesProvider>
         <UiPreferencesProvider>
           <DownloadSetupProvider>
+          <ContextPanelsProvider>
           <KeyboardRoot>
             <a href="#main-content" className="skip-link">
               Skip to main content
             </a>
             <PreviewBanner />
             <Header />
+            <MobileNav />
             <UpdateBanner />
             <ConnectionBanner />
             <main
@@ -66,12 +70,12 @@ export default function RootLayout() {
                   Self-hosted aggregator · respect local law & indexer terms
                 </p>
                 <div className="flex items-center gap-3 shrink-0">
-                  <a
-                    href="/about"
+                  <Link
+                    to="/about"
                     className="inline-flex min-h-[44px] items-center px-2 hover:text-muted-foreground lg:min-h-0 lg:px-0"
                   >
                     About
-                  </a>
+                  </Link>
                   <span
                     aria-hidden="true"
                     className="hidden sm:inline text-subtle-foreground"
@@ -90,10 +94,11 @@ export default function RootLayout() {
                 </div>
               </div>
             </footer>
-            <MobileNav />
             <Toaster />
             <ReleasePickerHost />
+            <ContextPanelHost />
           </KeyboardRoot>
+          </ContextPanelsProvider>
           </DownloadSetupProvider>
         </UiPreferencesProvider>
         </FeaturesProvider>

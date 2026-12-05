@@ -1,4 +1,3 @@
-import { ActivityColumn } from "@/components/notifications/activity-view-toggle";
 import { NotificationsList } from "@/components/notifications/notifications-list";
 import { PageQueryBoundary } from "@/components/tf/page-query-boundary";
 import { TfPageHeader } from "@/components/tf/page-header";
@@ -6,12 +5,16 @@ import { cn } from "@/lib/utils";
 import { useNotifications } from "./use-notifications";
 
 export default function NotificationsPage() {
+  return <NotificationsContent />;
+}
+
+export function NotificationsContent({ presentation = "page" }: { presentation?: "page" | "panel" }) {
   const notifications = useNotifications();
 
   return (
-    <ActivityColumn view="inbox">
+    <div className={presentation === "panel" ? "min-w-0" : "container-app"}><div className={presentation === "panel" ? "min-w-0" : "mx-auto w-full max-w-3xl min-w-0 py-6 sm:py-8"}>
       <div className="min-w-0 space-y-5">
-        <TfPageHeader title="Notifications" description="Finished downloads and updates that need your attention." />
+        {presentation === "page" && <TfPageHeader title="Notifications" description="Finished downloads and updates that need your attention." />}
         <PageQueryBoundary
           query={notifications.query}
           errorTitle="Could not load notifications"
@@ -25,9 +28,11 @@ export default function NotificationsPage() {
         >
           {(data) => (
             <NotificationsList
+              key={notifications.actorKey}
               items={data.items}
               unreadCount={data.unreadCount}
               busy={notifications.busy}
+              pending={notifications.pending}
               onRead={(item) => notifications.markRead(item.id)}
               onReadMany={(selected) => notifications.markManyRead(selected.map((item) => item.id))}
               onReadAll={notifications.markAllRead}
@@ -36,6 +41,6 @@ export default function NotificationsPage() {
           )}
         </PageQueryBoundary>
       </div>
-    </ActivityColumn>
+    </div></div>
   );
 }

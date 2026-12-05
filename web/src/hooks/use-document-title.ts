@@ -7,7 +7,7 @@ const DEFAULT_DOCUMENT_TITLE = "TorrentFlow";
 /**
  * Format a browser tab title the same way the mobile header names a route.
  * Pages that pass an explicit `title` win; otherwise the route map fills in
- * so `/history` never keeps a stale "Notifications" document title either.
+ * so page changes never keep a stale document title.
  */
 export function documentTitleFor(
   pathname: string,

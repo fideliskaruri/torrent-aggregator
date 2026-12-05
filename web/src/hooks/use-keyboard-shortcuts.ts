@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { SEARCH_HREF } from "@/lib/navigation";
 import { openSearchOverlay } from "@/components/search/search-overlay";
+import { hasActiveModal } from "@/components/layout/context-panels";
 
 /**
  * Global shortcuts:
@@ -17,6 +18,11 @@ export function useKeyboardShortcuts() {
     let gTimer: ReturnType<typeof setTimeout> | null = null;
 
     function onKey(e: KeyboardEvent) {
+      if (hasActiveModal()) {
+        pendingG = false;
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") e.preventDefault();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const editable =
@@ -58,8 +64,6 @@ export function useKeyboardShortcuts() {
         if (e.key === "c") void navigate("/downloads");
         if (e.key === "a") void navigate("/notifications");
         if (e.key === "r") void navigate("/rules");
-        // d = downloads log (history subset); prefer Activity for “what ran”
-        if (e.key === "d") void navigate("/history");
         if (e.key === "t") void navigate("/settings");
       }
     }

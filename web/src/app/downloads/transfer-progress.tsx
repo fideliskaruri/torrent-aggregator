@@ -10,7 +10,7 @@ export function transferBarTone(status: DownloadStatus, failing = false): string
       ? "bg-destructive"
       : status === "paused" || status === "queued"
         ? "bg-subtle-foreground"
-        : "bg-primary";
+        : "bg-info";
 }
 
 /**
@@ -51,7 +51,7 @@ export function TransferProgress({
         <span className="shrink-0 text-[12px] tabular-nums text-subtle-foreground">{percent}%</span>
       ) : null}
       {speed ? (
-        <span className="shrink-0 text-[12px] tabular-nums font-mono text-brand-foreground">
+        <span className="shrink-0 text-[12px] tabular-nums font-mono text-info">
           ↓ {speed}
         </span>
       ) : null}

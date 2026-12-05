@@ -16,10 +16,10 @@ export async function findAnotherCopy(mediaFileId: string, title: string): Promi
 }
 
 /** Deletes the old copy once the new one is ready. Throws PlaybackUncheckedError when Jellyfin can't be asked. */
-export async function keepNewCopy(mediaFileId: string, title: string, deleteAnyway = false): Promise<void> {
+export async function keepNewCopy(mediaFileId: string, title: string, deleteAnyway = false, confirmCurrentFiles = false): Promise<void> {
   const response = await send<{ ok?: boolean }>(fileUrl(mediaFileId, "keep-new"), {
     method: "POST",
-    body: deleteAnyway ? { deleteAnyway: true } : {},
+    body: { ...(deleteAnyway ? { deleteAnyway: true } : {}), ...(confirmCurrentFiles ? { confirmCurrentFiles: true } : {}) },
   });
   if (response.error || !response.data?.ok)
     throw deleteFailure(response.data, `Could not delete the old copy of ${title}. Try again.`);
@@ -31,5 +31,5 @@ export async function keepBothCopies(mediaFileId: string, title: string): Promis
     body: {},
   });
   if (response.error || !response.data?.ok)
-    throw new Error(response.data?.error ?? `Could not keep both copies of ${title}. Try again.`);
+    throw deleteFailure(response.data, `Could not keep both copies of ${title}. Try again.`);
 }

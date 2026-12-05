@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollArea,ScrollBar } from "@/components/ui/scroll-area";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { WantedAction } from "@/components/wanted/wanted-actions";
 import { type EpisodeRowModel } from "./merge-extras";
@@ -9,14 +9,23 @@ import { EMPTY_EPISODES_COPY,type EpisodeListView } from "./episode-list-state";
 import { type TitleAction,type TitleActionStatus } from "./title-actions";
 
 import { EpisodeCard } from "./episode-card";
+import type { ManualDownloadContext } from "./manual-download-destination";
 import { episodeIntentKey } from "./episode-key";
 import { CARD_WIDTH } from "./episode-card-layout";
 import { pageScrollDelta,railEdges } from "@/components/browse/rail-scroll";
 import { RailArrow } from "@/components/browse/rail-arrow";
 
 export function EpisodeStrip({
-  episodes, truncated, view, busy, season, statusFor, gated, onAction, onFindAnother, onPickRelease, onWantedAction, onFilesChanged, onRetry,
+  jellyfinUrl,
+  manualDownload,
+  onDownloadTo,
+  onRetry,
+  episodes, truncated, view, busy, season, statusFor, gated, onAction, onFindAnother, onPickRelease, onWantedAction, onFilesChanged,
 }: {
+  jellyfinUrl?: string | null;
+  manualDownload?: ManualDownloadContext;
+  onDownloadTo?: (season: number, episode: number) => void;
+  onRetry?: () => void;
   episodes: EpisodeRowModel[];
   truncated: boolean;
   view: EpisodeListView;
@@ -26,10 +35,9 @@ export function EpisodeStrip({
   gated: boolean;
   onAction: (action: TitleAction, label: string, resolution?: number) => void;
   onFindAnother?: (hash: string, episodeLabel: string, season: number, episode: number, packed: boolean) => void;
-  onPickRelease?: (season: number, episode: number) => void;
-  onWantedAction?: (season: number, episode: number, action: WantedAction) => void;
+  onPickRelease?: (season: number, episode: number, replaceMediaFileId?: string) => void;
+  onWantedAction?: (season: number, episode: number, action: WantedAction) => void | Promise<void>;
   onFilesChanged?: () => void;
-  onRetry?: () => void;
 }) {
   const stripRef = useRef<HTMLDivElement | null>(null);
   const viewport = useCallback(
@@ -40,6 +48,8 @@ export function EpisodeStrip({
     [],
   );
   const [edges, setEdges] = useState({ start: false, end: false });
+  const firstEpisode = episodes[0]?.episode;
+  useEffect(() => { viewport()?.scrollTo({ left: 0, top: 0 }); }, [season, firstEpisode, viewport]);
   const updateEdges = useCallback(() => {
     const element = viewport();
     if (!element) return;
@@ -94,8 +104,8 @@ export function EpisodeStrip({
           role="alert"
           className="surface mt-3 px-4 py-6 text-[13px] leading-relaxed text-subtle-foreground"
         >
-          <p>Could not load this season&apos;s episodes. {view.message}</p>
-          {onRetry ? <Button type="button" variant="outline" size="sm" className="mt-3 max-md:min-h-11 pointer-coarse:min-h-11" onClick={onRetry}>Try again</Button> : null}
+          Could not load this season&apos;s episodes. {view.message}
+          {onRetry ? <Button type="button" variant="outline" className="ml-3 min-h-11" onClick={onRetry}>Try again</Button> : null}
         </div>
       ) : view.kind === "empty" ? (
         <p className="surface mt-3 px-4 py-6 text-[13px] leading-relaxed text-subtle-foreground">
@@ -118,6 +128,9 @@ export function EpisodeStrip({
             >
               {episodes.map((episode) => (
                 <EpisodeCard
+                  jellyfinUrl={jellyfinUrl}
+                  manualDownload={manualDownload}
+                  onDownloadTo={onDownloadTo}
                   key={episode.episode}
                   episode={episode}
                   gated={gated}
@@ -139,7 +152,8 @@ export function EpisodeStrip({
           </div>
           {truncated ? (
             <p className="mt-2 text-[12px] text-subtle-foreground">
-              Only the first {episodes.length} episodes are listed.
+              Some episodes could not be loaded.
+              {onRetry ? <Button variant="link" className="min-h-11" onClick={onRetry}>Try again</Button> : null}
             </p>
           ) : null}
         </>

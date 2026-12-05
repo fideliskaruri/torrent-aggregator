@@ -34,7 +34,7 @@ export function useDownloadsPageView(ui: Ui, data: Data) {
     const q = ui.filter.trim().toLowerCase();
     const byStatus = downloadable.filter((torrent) => {
       const display = releaseDisplayFacts(torrent);
-      const moving = ["downloading", "finishing", "waiting"].includes(torrent.status);
+      const moving = ["downloading", "finishing"].includes(torrent.status);
       if (
         q &&
         !torrent.name.toLowerCase().includes(q) &&
@@ -43,6 +43,7 @@ export function useDownloadsPageView(ui: Ui, data: Data) {
       ) return false;
       if (ui.statusFilter === "downloading") return moving;
       if (ui.statusFilter === "queued") return torrent.status === "queued";
+      if (ui.statusFilter === "waiting") return torrent.status === "waiting";
       if (ui.statusFilter === "ready") return torrent.status === "ready";
       if (ui.statusFilter === "paused") return torrent.status === "paused";
       if (ui.statusFilter === "attention") return torrent.status === "error";
@@ -57,6 +58,10 @@ export function useDownloadsPageView(ui: Ui, data: Data) {
   const allVisibleSelected = useMemo(
     () => filtered.length > 0 && filtered.every((row) => ui.selected.has(row.transferId)),
     [filtered, ui.selected],
+  );
+  const someVisibleSelected = useMemo(
+    () => !allVisibleSelected && filtered.some((row) => ui.selected.has(row.transferId)),
+    [filtered, ui.selected, allVisibleSelected],
   );
   const allGroups = useMemo(() => groupDownloads(downloadable), [downloadable]);
   const wantedGroups = useMemo(() => groupWantedRows(data.wanted.rows), [data.wanted.rows]);
@@ -180,7 +185,7 @@ export function useDownloadsPageView(ui: Ui, data: Data) {
     : ui.rawSendError?.field === "source" ? ui.rawSendError.message : null;
   const showLoading = useStableLoading(data.loading && !torrents.length && !error);
   return {
-    downloadable, filtered, grouped, sortedGroups, allVisibleSelected, allGroups, openGroup,
+    downloadable, filtered, grouped, sortedGroups, allVisibleSelected, someVisibleSelected, allGroups, openGroup,
     wantedGroups, wantedByWorkKey, wantedOnly, wantedTitleCount: wantedTitles.length,
     stats, selectedTargets, rawSendTrimmed, rawSendInvalid,
     rawSendAnyError: rawSendClientError || ui.rawSendError?.message || null,

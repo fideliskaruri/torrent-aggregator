@@ -10,7 +10,26 @@ type View = ReturnType<typeof useDownloadsPageView>;
 
 export function useDownloadsSelection(ui: Ui, data: Data, view: View) {
   useEffect(() => {
+    if (!data.authoritative) return;
+    const existing = new Set(data.torrents.map((torrent) => torrent.transferId));
+    ui.setSelected((previous) => {
+      const remaining = new Set([...previous].filter((id) => existing.has(id)));
+      return remaining.size === previous.size ? previous : remaining;
+    });
+    ui.setPendingDelete((previous) => {
+      // Command receipts/results, not list presence, own an in-progress or
+      // unresolved deletion. A missing row does not prove physical deletion.
+      if (ui.deleteResult) return previous;
+      if (!previous) return previous;
+      const remaining = previous.filter((torrent) => existing.has(torrent.transferId));
+      return remaining.length === previous.length ? previous : remaining.length ? remaining : null;
+    });
+  }, [data.authoritative, data.torrents, ui.setSelected, ui.setPendingDelete, ui.deleteResult]);
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (ui.pendingDelete?.length ||
+          (event.target instanceof Element && event.target.closest("[data-delete-dialog]"))) return;
       if (event.key === "Escape") ui.setSelected(new Set());
       if (
         (event.key === "Delete" || event.key === "Backspace") &&
@@ -34,7 +53,7 @@ export function useDownloadsSelection(ui: Ui, data: Data, view: View) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ui.selected, ui.setSelected, ui.setPendingDelete, data.torrents, view.filtered]);
+  }, [ui.selected, ui.setSelected, ui.setPendingDelete, ui.pendingDelete, ui.deleteResult, data.torrents, view.filtered]);
 
   const toggleSelect = useCallback((transferId: string, additive: boolean) => {
     ui.setSelected((previous) => {

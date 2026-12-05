@@ -1,4 +1,5 @@
-import { Link } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
+import { useEffect, useState } from "react";
 import { HardDrive } from "lucide-react";
 import { PageQueryBoundary } from "@/components/tf/page-query-boundary";
 import { TfPageHeader } from "@/components/tf/page-header";
@@ -11,21 +12,47 @@ import { SourcesSettings } from "@/components/settings/sources-settings";
 import { DownloadSettingsSection } from "./download-settings-section";
 import { QualitySettingsSection } from "./quality-settings-section";
 import { useSettings } from "./use-settings";
+import { SettingsPresentation } from "@/components/settings/settings-disclosure";
+import { SETTINGS_SECTIONS, settingsSection, type SettingsSection } from "@/components/layout/context-panels";
 
 export default function SettingsPage() {
-  const { query, save, saving } = useSettings();
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <SettingsContent section={settingsSection(location.search, location.hash)}
+    onSectionChange={(section) => {
+      const params = new URLSearchParams(location.search);
+      params.set("tf-settings-section", section);
+      void navigate({ pathname: location.pathname, search: `?${params}`, hash: location.hash },
+        { replace: true, preventScrollReset: true });
+    }} />;
+}
+
+/** The complete Settings workspace, shared by route and contextual presentation. */
+export function SettingsContent({ presentation = "page", section = "downloads", onSectionChange, onImport }: {
+  presentation?: "page" | "panel";
+  section?: SettingsSection;
+  onSectionChange?: (section: SettingsSection) => void;
+  onImport?: () => void;
+}) {
+  const { query, save, saving, savingArea, savedArea, saveError } = useSettings();
+  const [visited, setVisited] = useState<Set<SettingsSection>>(() => new Set([section]));
+  useEffect(() => { setVisited((current) => current.has(section) ? current : new Set([...current, section])); }, [section]);
+  const panel = presentation === "panel";
+  const frameClass = panel ? "p-5" : "container-app settings-route-frame";
 
   return (
     <PageQueryBoundary
       query={query}
-      skeleton={(visible) => <SettingsSkeleton visible={visible} />}
+      skeleton={(visible) => <SettingsSkeleton visible={visible} panel={panel} />}
       errorTitle="Could not load your settings"
       errorMessage={(error) => `${error} Try again to reload your saved values.`}
-      frame={(node) => <main className="container-app max-w-2xl space-y-5 py-6 pb-24 sm:py-8">{node}</main>}
+      frame={(node) => <div className={frameClass}>{node}</div>}
     >
       {(settings) => (
-        <main className="container-app max-w-2xl space-y-5 py-6 pb-24 sm:py-8">
-          <TfPageHeader
+        <SettingsPresentation.Provider value="panel">
+        <div className={panel ? "settings-workspace" : frameClass}>
+          {!panel && <TfPageHeader
+            className="settings-route-header"
             title="Settings"
             description="Choose where downloads go and set your preferences."
             meta={
@@ -36,39 +63,51 @@ export default function SettingsPage() {
                 </Link>
               </Button>
             }
-          />
-          {!settings.setupComplete ? (
+          />}
+          <div className="settings-workspace">
+          <nav className="settings-category-rail" aria-label="Settings categories">{SETTINGS_SECTIONS.map(([id, title]) => <button key={id} type="button" aria-current={section === id ? "true" : undefined} onClick={() => onSectionChange?.(id)}>{title}</button>)}</nav>
+          <div className="settings-category-body">
+          <div className="space-y-5">
+          {!settings.setupComplete && section === "downloads" ? (
             <div role="status" className="rounded-lg border border-brand/30 bg-brand-dim p-3 text-sm">
               Add a storage location before your first download.
             </div>
           ) : null}
+          {(visited.has("downloads") || section === "downloads") && <div hidden={section !== "downloads"}>
+          {panel && <div className="mb-4 flex justify-end"><Button variant="link" data-context-import-entry onClick={onImport}><HardDrive aria-hidden className="size-4" />Import a folder</Button></div>}
           <DownloadSettingsSection
-            key={JSON.stringify([settings.baseDownloadPath, settings.maxStorageGb, settings.maxActiveDownloads])}
             settings={settings}
             saving={saving}
+            busy={savingArea === "downloads"}
+            saved={savedArea === "downloads"}
             onSave={save}
-          />
-          <QualitySettingsSection
-            key={JSON.stringify([settings.preferredResolution, settings.audioLanguage])}
+            error={saveError?.area === "downloads" ? saveError.message : undefined}
+          /></div>}
+          {(visited.has("quality-language") || section === "quality-language") && <div hidden={section !== "quality-language"}><QualitySettingsSection
             settings={settings}
             saving={saving}
+            busy={savingArea === "quality"}
+            saved={savedArea === "quality"}
             onSave={save}
-          />
-          <SourcesSettings />
-          <JellyfinSettings />
-          <RemoteAccessSection />
-          <DesktopSection />
-        </main>
+            error={saveError?.area === "quality" ? saveError.message : undefined}
+          /></div>}
+          {(visited.has("sources-settings") || section === "sources-settings") && <div hidden={section !== "sources-settings"}><SourcesSettings /></div>}
+          {(visited.has("jellyfin-settings") || section === "jellyfin-settings") && <div hidden={section !== "jellyfin-settings"}><JellyfinSettings /></div>}
+          {(visited.has("remote-access") || section === "remote-access") && <div hidden={section !== "remote-access"}><RemoteAccessSection /></div>}
+          {(visited.has("desktop-app") || section === "desktop-app") && <div hidden={section !== "desktop-app"}><DesktopSection /></div>}
+          </div></div></div>
+        </div>
+        </SettingsPresentation.Provider>
       )}
     </PageQueryBoundary>
   );
 }
 
-function SettingsSkeleton({ visible }: { visible: boolean }) {
+function SettingsSkeleton({ visible, panel = false }: { visible: boolean; panel?: boolean }) {
   return (
     <PageSkeletonFrame
       aria-label="Loading settings"
-      className={`container-app max-w-2xl space-y-5 py-6 transition-opacity duration-150 ${visible ? "" : "opacity-0"}`}
+      className={`${panel ? "p-5 w-full" : "container-app max-w-2xl py-6"} space-y-5 transition-opacity duration-150 ${visible ? "" : "opacity-0"}`}
     >
       <h1 className="sr-only">Settings</h1>
       <div className="surface space-y-4 p-4">

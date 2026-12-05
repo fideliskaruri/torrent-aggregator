@@ -119,23 +119,33 @@ export function useFocusReturn(onOpenAutoFocus: AutoFocusHandler, onCloseAutoFoc
 export function keepFocusNear(element: Element | null) {
   stopFollowing?.();
   if (!canHoldFocus(element) || document.activeElement !== element) return;
-  let anchor = snapshot(element);
+  followFocus(snapshot(element));
+}
 
-  const observer = new MutationObserver(() => {
-    if (anchor.element.isConnected) return;
+function followFocus(initial: FocusAnchor) {
+  stopFollowing?.();
+  let anchor = initial;
+
+  const restoreIfNeeded = () => {
+    if (document.activeElement === anchor.element && canHoldFocus(anchor.element)) return;
     const active = document.activeElement;
-    if ((active && active !== document.body) || anchor.pathname !== window.location.pathname) {
+    if ((active && active !== document.body && canHoldFocus(active) && !isClosedDialog(active.closest(DIALOG)) &&
+          !isParentScopeFallback(active, anchor)) ||
+        anchor.pathname !== window.location.pathname) {
       stop();
       return;
     }
-    const next = findNear(anchor);
+    const next = returnTarget(anchor);
     // Nothing yet: the list may still be re-rendering. Keep watching.
     if (!next) return;
     anchor = snapshot(next);
     moveFocus(next, true);
-  });
+  };
+  const observer = new MutationObserver(restoreIfNeeded);
   const onFocusIn = (event: FocusEvent) => {
-    if (event.target !== anchor.element) stop();
+    if (event.target instanceof Element && event.target !== anchor.element &&
+        canHoldFocus(event.target) && !isClosedDialog(event.target.closest(DIALOG)) &&
+        !isParentScopeFallback(event.target, anchor)) stop();
   };
   const timer = window.setTimeout(stop, FOLLOW_MS);
 
@@ -144,12 +154,15 @@ export function keepFocusNear(element: Element | null) {
     window.clearTimeout(timer);
     document.removeEventListener("focusin", onFocusIn, true);
     document.removeEventListener("pointerdown", stop, true);
+    window.removeEventListener("resize", restoreIfNeeded);
     if (stopFollowing === stop) stopFollowing = null;
   }
 
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+    attributeFilter: ["aria-hidden", "inert", "data-state"] });
   document.addEventListener("focusin", onFocusIn, true);
   document.addEventListener("pointerdown", stop, true);
+  window.addEventListener("resize", restoreIfNeeded);
   stopFollowing = stop;
 }
 
@@ -168,11 +181,21 @@ function returnFocus(from: FocusAnchor | null) {
   if (!from || from.pathname !== window.location.pathname) return;
   // Something took focus on purpose, like another dialog that replaced this one.
   const active = document.activeElement;
-  if (active && active !== document.body && active.isConnected) return;
+  if (active && active !== document.body && active.isConnected && !isClosedDialog(active.closest(DIALOG)) &&
+      !isParentScopeFallback(active, from)) return;
   const target = returnTarget(from);
-  if (!target) return;
+  // A removed bulk opener can have no focusable neighbour until Radix removes
+  // background inert/aria-hidden during portal cleanup. Follow that transition,
+  // rather than dropping the opener or guessing a timeout.
+  if (!target) { followFocus(from); return; }
   moveFocus(target, target !== from.element);
-  keepFocusNear(target);
+  if (document.activeElement === target) keepFocusNear(target);
+  else followFocus(snapshot(target));
+}
+
+/** A parent dialog's automatic focus-scope fallback is not deliberate new focus. */
+function isParentScopeFallback(element: Element, from: FocusAnchor) {
+  return element.matches(DIALOG) && from.path.some(step => step.node === element);
 }
 
 /**

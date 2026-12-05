@@ -5,6 +5,7 @@ export interface StatusCounts {
   total: number;
   downloading: number;
   queued: number;
+  waiting: number;
   paused: number;
   done: number;
   error: number;
@@ -52,7 +53,7 @@ interface SingleGroup<T> {
 export type DownloadGroup<T> = SeriesGroup<T> | SingleGroup<T>;
 
 function emptyStatusCounts(): StatusCounts {
-  return { total: 0, downloading: 0, queued: 0, paused: 0, done: 0, error: 0 };
+  return { total: 0, downloading: 0, queued: 0, waiting: 0, paused: 0, done: 0, error: 0 };
 }
 
 export function statusCounts(rows: readonly Pick<ClientTorrent, "status">[]): StatusCounts {
@@ -62,6 +63,7 @@ export function statusCounts(rows: readonly Pick<ClientTorrent, "status">[]): St
     if (row.status === "error") counts.error += 1;
     else if (row.status === "ready") counts.done += 1;
     else if (row.status === "queued") counts.queued += 1;
+    else if (row.status === "waiting") counts.waiting += 1;
     else if (row.status === "paused") counts.paused += 1;
     else counts.downloading += 1;
   }

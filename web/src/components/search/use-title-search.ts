@@ -24,13 +24,15 @@ interface TitleSearchResponse {
   failedProviders?: string[];
 }
 
-export function useTitleSearch() {
-  const [query, setQuery] = useState("");
-  const [scopeId, setScopeId] = useState<WorkSearchScope>(DEFAULT_SCOPE_ID);
+export function useTitleSearch(initial: { query?: string; category?: unknown } = {}) {
+  const initialQuery = initial.query ?? "";
+  const initialScope = parseWorkSearchScope(initial.category, DEFAULT_SCOPE_ID);
+  const [query, setQuery] = useState(initialQuery);
+  const [scopeId, setScopeId] = useState<WorkSearchScope>(initialScope);
   const [titles, setTitles] = useState<TitleResult[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(searchRequestFor(initialScope, initialQuery) != null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -113,6 +115,9 @@ export function useTitleSearch() {
   }, [cancelPending]);
 
   const onQueryChange = useCallback((value: string) => {
+    // Retire the prior query immediately, including during the debounce window.
+    reqIdRef.current += 1;
+    abortRef.current?.abort();
     setQuery(value);
     if (window.location.pathname === "/search") {
       window.history.replaceState(
@@ -130,6 +135,10 @@ export function useTitleSearch() {
       setLoading(false);
       return;
     }
+    // The debounce is a wait, not evidence that a completed search found nothing.
+    setLoading(true);
+    setError(null);
+    setNotice(null);
     debounceRef.current = setTimeout(() => runSearch(value, scopeId), 220);
   }, [runSearch, scopeId]);
 

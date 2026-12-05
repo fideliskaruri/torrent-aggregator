@@ -12,6 +12,7 @@ const ACTIONS: Record<LifecycleAction, { Icon: LucideIcon; label: string }> = {
 
 export function DownloadLifecycleActions({
   mode,
+  pending = false,
   onPause,
   onResume,
   onDelete,
@@ -27,6 +28,7 @@ export function DownloadLifecycleActions({
   deleteData,
 }: {
   mode: "bulk" | "menu";
+  pending?: boolean;
   onPause?: () => void;
   onResume?: () => void;
   onDelete: () => void;
@@ -42,9 +44,9 @@ export function DownloadLifecycleActions({
   deleteData?: Record<string, string | undefined>;
 }) {
   const actions = [
-    { key: "pause" as const, callback: onPause, shown: showPause, enabled: canPause, label: pauseLabel, data: pauseData },
-    { key: "resume" as const, callback: onResume, shown: showResume, enabled: canResume, label: resumeLabel, data: resumeData },
-    { key: "delete" as const, callback: onDelete, shown: true, enabled: true, label: deleteLabel, data: deleteData },
+    { key: "pause" as const, callback: onPause, shown: showPause, enabled: canPause && !pending, label: pauseLabel, data: pauseData },
+    { key: "resume" as const, callback: onResume, shown: showResume, enabled: canResume && !pending, label: resumeLabel, data: resumeData },
+    { key: "delete" as const, callback: onDelete, shown: true, enabled: !pending, label: deleteLabel, data: deleteData },
   ];
 
   const visible = actions.filter((action) => action.shown);
@@ -65,7 +67,7 @@ export function DownloadLifecycleActions({
     }
     return [...divider, (
       <DropdownMenuItem key={key} variant={key === "delete" ? "destructive" : "default"}
-        onClick={callback} {...data}>
+        disabled={!enabled} onClick={() => { if (enabled) callback?.(); }} {...data}>
         <Icon />{label}
       </DropdownMenuItem>
     )];

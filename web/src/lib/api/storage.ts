@@ -17,6 +17,8 @@ export interface StorageRoot {
   label: string;
   kinds: LibraryKind[];
   priority: number;
+  /** Omitted by older servers; only explicit false excludes a location from automatic placement. */
+  automaticPlacementAllowed?: boolean;
   enabled: boolean;
   online: boolean;
   reviewRequired: boolean;
@@ -26,6 +28,8 @@ export interface StorageRoot {
   totalBytes: number | null;
   freeBytes: number | null;
   committedBytes: number;
+  reservedBytes?: number;
+  capacityReason?: "disk" | "reserve" | "commitments" | "limit" | null;
   maxAllocatedBytes: number | null;
   usedBytes: number;
   /** The space kept free right now, including the automatic default. */
@@ -108,8 +112,8 @@ async function rootCall(path: string, method: string, body?: unknown): Promise<S
   return response.data?.root ?? null;
 }
 
-export async function listStorageRoots(): Promise<StorageRoot[]> {
-  const response = await get<{ roots: StorageRoot[] }>("/api/library/roots");
+export async function listStorageRoots(signal?: AbortSignal): Promise<StorageRoot[]> {
+  const response = await get<{ roots: StorageRoot[] }>("/api/library/roots", { signal });
   if (response.error || !response.data)
     throw new Error(failureMessage(response.data, "Could not load storage locations."));
   return [...response.data.roots].sort((a, b) => a.priority - b.priority);
@@ -177,18 +181,20 @@ export type CleanupScope = "watched" | "whole";
 export interface CleanupDeleteResult {
   freedBytes: number;
   failedFiles: number;
+  failures: string[];
 }
 
 export async function deleteCleanupItem(
   item: CleanupItem,
   scope: CleanupScope,
   deleteAnyway = false,
+  confirmCurrentFiles = false,
 ): Promise<CleanupDeleteResult> {
   const body =
     item.kind === "series" && scope === "watched"
-      ? { workId: item.workId, scope: "episodes", episodeIds: item.watchedEpisodeIds, confirm: true, deleteAnyway }
-      : { workId: item.workId, scope: "show", confirm: true, deleteAnyway };
-  const response = await send<{ ok?: boolean; freedBytes?: number; failed?: unknown[] }>("/api/library/delete", {
+      ? { workId: item.workId, scope: "episodes", episodeIds: item.watchedEpisodeIds, confirm: true, deleteAnyway, ...(confirmCurrentFiles ? { confirmCurrentFiles: true } : {}) }
+      : { workId: item.workId, scope: "show", confirm: true, deleteAnyway, ...(confirmCurrentFiles ? { confirmCurrentFiles: true } : {}) };
+  const response = await send<{ ok?: boolean; freedBytes?: number; failed?: { message?: string; code?: string }[]; code?: string; message?: string }>("/api/library/delete", {
     method: "POST",
     body,
   });
@@ -196,5 +202,9 @@ export async function deleteCleanupItem(
   return {
     freedBytes: response.data.freedBytes ?? 0,
     failedFiles: response.data.ok === false ? Math.max(response.data.failed?.length ?? 0, 1) : 0,
+    failures: response.data.ok === false
+      ? [...new Set(response.data.failed?.map(failure => deleteFailure(failure, `Could not delete some files in ${item.title}.`).message)
+          ?? [deleteFailure(response.data, `Could not delete some files in ${item.title}.`).message])]
+      : [],
   };
 }

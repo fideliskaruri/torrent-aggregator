@@ -52,7 +52,7 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
     >
       <div
         className={cn(
-          "absolute inset-0 -z-10",
+          "absolute inset-0 z-0",
           releaseGate.gated && "grayscale",
         )}
         style={{ background: posterTint(title) }}
@@ -72,14 +72,14 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
           brightness, so it carries its own background with it. */}
       <div
         aria-hidden
-        className="absolute inset-0 -z-10 bg-[linear-gradient(to_top,var(--bg)_0%,color-mix(in_srgb,var(--bg)_70%,transparent)_45%,transparent_100%)]"
+        className="absolute inset-0 z-0 bg-[linear-gradient(to_top,var(--bg)_0%,color-mix(in_srgb,var(--bg)_70%,transparent)_45%,transparent_100%)]"
       />
       <div
         aria-hidden
-        className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,var(--bg)_0%,color-mix(in_srgb,var(--bg)_55%,transparent)_50%,transparent_100%)]"
+        className="absolute inset-0 z-0 bg-[linear-gradient(to_right,var(--bg)_0%,color-mix(in_srgb,var(--bg)_55%,transparent)_50%,transparent_100%)]"
       />
 
-      <div className="container-app">
+      <div className="container-app relative z-10">
         <motion.div
           className={HERO_FRAME}
           initial={false}
@@ -118,7 +118,7 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
             {factsText ? <span className="tabular-nums">{factsText}</span> : null}
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center gap-2">
+          <div className="mt-5 flex scroll-mt-24 flex-wrap items-center gap-2">
             {pageOnly ? (
               <Button asChild size="lg" data-hero-primary>
                 <Link to={action.href}>{action.label}</Link>

@@ -5,6 +5,8 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { SettingsDisclosure } from "@/components/settings/settings-disclosure";
 import type { AudioLanguage, SettingsPatch } from "./settings-types";
+import { useSettingDraft } from "./use-setting-draft";
+import { LoadingGlyph } from "@/components/ui/loading";
 
 const AUDIO_CHOICES: ReadonlyArray<{
   value: AudioLanguage;
@@ -36,15 +38,24 @@ interface QualitySettings {
 export function QualitySettingsSection({
   settings,
   saving,
+  busy,
+  saved,
   onSave,
+  error,
 }: {
   settings: QualitySettings;
   saving: boolean;
+  busy: boolean;
+  saved: boolean;
   onSave: (patch: SettingsPatch) => Promise<boolean>;
+  error?: string;
 }) {
-  const [resolution, setResolution] = useState(settings.preferredResolution);
-  const [language, setLanguage] = useState(settings.audioLanguage);
+  const [resolution, setResolution] = useSettingDraft(settings.preferredResolution, saving);
+  const [language, setLanguage] = useSettingDraft(settings.audioLanguage, saving);
   const [open, setOpen] = useState(true);
+  const dirty = resolution !== settings.preferredResolution ||
+    (language === "english" ? "en" : language) !== (settings.audioLanguage === "english" ? "en" : settings.audioLanguage);
+  const canSave = !saving && dirty;
 
   return (
     <SettingsDisclosure
@@ -94,13 +105,21 @@ export function QualitySettingsSection({
             Releases with unknown language download as usual. Only releases clearly marked as another language are skipped.
           </p>
         </fieldset>
-        <div className="flex justify-end">
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <span role="status" className="min-w-12 text-xs text-subtle-foreground">
+            {busy ? "Saving…" : saved && !dirty && !error ? "Saved" : ""}
+          </span>
           <Button
             type="button"
-            disabled={saving}
-            onClick={() => void onSave({ preferredResolution: resolution, audioLanguage: language })}
+            className="relative"
+            aria-disabled={!canSave}
+            aria-busy={busy}
+            aria-label={busy ? "Saving quality and language" : undefined}
+            onClick={() => { if (canSave) void onSave({ preferredResolution: resolution, audioLanguage: language }); }}
           >
-            Save quality and language
+            <span className={busy ? "invisible" : undefined}>Save quality and language</span>
+            {busy && <LoadingGlyph className="absolute size-4" />}
           </Button>
         </div>
       </div>

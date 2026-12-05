@@ -24,7 +24,8 @@ export function JellyfinSettings() {
       <div className="min-w-0" data-jellyfin-settings>
         {status ? (
           status.configured
-            ? <JellyfinConnected status={status} onChange={setStatus} />
+            ? <JellyfinConnected key={`${status.serverUrl ?? ""}|${status.serverId ?? ""}|${status.userId ?? ""}`}
+                status={status} onChange={setStatus} />
             : <JellyfinSignIn initialServer={status.serverUrl ?? ""} onConnected={setStatus} />
         ) : query.error ? (
           <TfErrorState title="Could not load Jellyfin settings" message={query.error} onRetry={query.refetch} />

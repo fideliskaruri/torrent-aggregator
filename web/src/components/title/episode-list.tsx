@@ -1,4 +1,9 @@
-import { Download } from "lucide-react";
+import { Download, FolderOpen, MoreHorizontal } from "lucide-react";
+import { useState } from "react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { episodeWindow } from "./episode-window";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useManualDownloadDestination, type ManualDownloadContext } from "./manual-download-destination";
 import { Button } from "@/components/ui/button";
 import { SeasonSwitcher } from "@/components/tf/season-switcher";
 import { useCapabilities } from "@/lib/capabilities";
@@ -14,6 +19,8 @@ import { EpisodeStrip } from "./episode-strip";
 export { episodeIntentKey } from "./episode-key";
 
 export interface EpisodeListProps {
+  jellyfinUrl?: string | null;
+  manualDownload?: ManualDownloadContext;
   onRetry?: () => void;
   seasons: TitleSeason[];
   season: number | null;
@@ -29,13 +36,15 @@ export interface EpisodeListProps {
   onSeasonGrab: (season: number) => void;
   onAction: (action: TitleAction, label: string, resolution?: number) => void;
     onFindAnother?: (hash: string, episodeLabel: string, season: number, episode: number, packed: boolean) => void;
-    onPickRelease?: (season: number, episode: number) => void;
-    onWantedAction?: (season: number, episode: number, action: WantedAction) => void;
+    onPickRelease?: (season: number, episode: number, replaceMediaFileId?: string) => void;
+    onWantedAction?: (season: number, episode: number, action: WantedAction) => void | Promise<void>;
     /** Set when the viewer may manage files; enables the audio-check actions. */
     onFilesChanged?: () => void;
 }
 
 export function EpisodeList({
+  jellyfinUrl,
+  manualDownload,
   onRetry,
   seasons,
   season,
@@ -56,6 +65,9 @@ export function EpisodeList({
   onFilesChanged,
 }: EpisodeListProps) {
   const { canDownload } = useCapabilities();
+  const manual = useManualDownloadDestination(canDownload ? manualDownload : undefined);
+  const [range, setRange] = useState({ season, page: 0 });
+  const window = episodeWindow(episodes, range.season === season ? range.page : 0);
 
   const view = episodeListView(loadState, episodes.length);
   const showSeasonGrab = !gated && canOfferSeasonGrab(season);
@@ -72,7 +84,7 @@ export function EpisodeList({
       {seasons.length > 1 || showSeasonGrab || season != null ? (
         <div
           data-season-toolbar
-          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 sm:flex sm:flex-wrap"
+          className="sticky top-[calc(var(--header-h)+var(--mobile-tabs-h))] z-20 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 bg-background py-2 sm:flex sm:flex-wrap md:top-[var(--header-h)]"
         >
           <h2 id="title-episodes-heading" className="text-title min-w-0 sm:w-auto">
             Episodes
@@ -103,6 +115,17 @@ export function EpisodeList({
                 Season {season}
               </span>
             ) : null}
+
+            {window.ranges.length > 1 ? <Select value={String(window.page)}
+              onValueChange={value => setRange({ season, page: Number(value) })}>
+              <SelectTrigger aria-label="Episode range" data-episode-range className="min-h-11 w-auto shrink-0 bg-card">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                {window.ranges.map(option => <SelectItem key={option.value} value={option.value}
+                  className="min-h-11" data-episode-range-option={option.value}>{option.label}</SelectItem>)}
+              </SelectContent>
+            </Select> : null}
 
             {seasonCountLabel ? (
               <p
@@ -136,6 +159,17 @@ export function EpisodeList({
                   Download season
                 </ButtonBody>
               </Button>
+              {manualDownload && seasonDownloadCanRun ? <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon-lg"
+                  className="ml-2 size-11" aria-label={`Download options for season ${season}`} data-season-download-options>
+                  <MoreHorizontal aria-hidden />
+                </Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem data-season-download-to onSelect={() => manual.open({ season, episode: null })}>
+                    <FolderOpen aria-hidden />Download season to…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu> : null}
             </div>
           ) : null}
 
@@ -144,9 +178,16 @@ export function EpisodeList({
         <h2 id="title-episodes-heading" className="text-title">Episodes</h2>
       )}
 
+      {loadState.status === "error" && episodes.length > 0 ? <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+        <span>Could not refresh this season&apos;s episodes. {loadState.message}</span>
+        {onRetry ? <Button type="button" variant="outline" className="min-h-11" onClick={onRetry}>Try again</Button> : null}
+      </div> : null}
       <EpisodeStrip
+        jellyfinUrl={jellyfinUrl}
+        manualDownload={manualDownload}
+        onDownloadTo={manualDownload && canDownload ? (targetSeason, episode) => manual.open({ season: targetSeason, episode }) : undefined}
         onRetry={onRetry}
-        episodes={episodes}
+        episodes={window.rows}
         truncated={truncated}
         view={view}
         busy={busy}
@@ -159,7 +200,7 @@ export function EpisodeList({
         onWantedAction={onWantedAction}
         onFilesChanged={onFilesChanged}
       />
-
+      {manual.dialog}
     </section>
   );
 }

@@ -25,9 +25,9 @@ export function ReleasePickerHost() {
   if (!target) return null;
   return (
     <ReleasePickerDialog
-      key={`${target.workKey}:${target.season ?? "-"}:${target.episode ?? "-"}`}
+      key={`${target.workKey}:${target.season ?? "-"}:${target.episode ?? "-"}:${target.replaceTransferId ?? "-"}:${target.replaceMediaFileId ?? "-"}`}
       target={target}
-      onClose={() => setTarget(null)}
+      onClose={() => setTarget(current => current === target ? null : current)}
     />
   );
 }

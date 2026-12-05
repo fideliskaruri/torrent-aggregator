@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useApiQuery } from "@/hooks/use-api-query";
 import { get, send } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -65,7 +65,6 @@ function RemoteAccessPanel() {
     >
       {(settings) => (
         <RemoteAccessForm
-          key={JSON.stringify(settings)}
           settings={settings}
           onSaved={query.refetch}
         />
@@ -99,6 +98,13 @@ function RemoteAccessForm({
   const [check, setCheck] = useState<RemoteAccessCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const prevSettingsRef = useRef(settings);
+  useEffect(() => {
+    if (prevSettingsRef.current !== settings) {
+      prevSettingsRef.current = settings;
+      setForm(toForm(settings));
+    }
+  }, [settings]);
 
   const isDirty = useMemo(() => {
     const saved = toForm(settings);

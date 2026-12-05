@@ -10,9 +10,10 @@ export interface ReleasePickTarget {
   episode?: number | null;
   /** The search we used; the dialog starts from it. The server's default is used when absent. */
   query?: string | null;
-  /** Set when the pick is for a request, so the transfer joins that request. */
   /** Replaces this active download atomically when a source is picked. */
   replaceTransferId?: string | null;
+  /** Selects a replacement for this exact completed file; the existing copy is kept. */
+  replaceMediaFileId?: string | null;
   /** Called after a source started, e.g. to refresh the page that offered the pick. */
   onPicked?: () => void;
 }
@@ -23,6 +24,8 @@ type Listener = (target: ReleasePickTarget) => void;
 const listeners = new Set<Listener>();
 
 export function openReleasePicker(target: ReleasePickTarget): void {
+  if (target.replaceMediaFileId && target.replaceTransferId)
+    throw new Error("Choose either an unfinished download or a completed file.");
   for (const listener of listeners) listener(target);
 }
 

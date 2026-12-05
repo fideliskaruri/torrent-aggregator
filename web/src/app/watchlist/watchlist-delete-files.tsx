@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
+import { CurrentFilesConsent, useCurrentFilesConsent } from "@/components/tf/current-files-consent";
 import { PlaybackUncheckedNote } from "@/components/tf/playback-unchecked-note";
 import { deleteFailure, PlaybackUncheckedError } from "@/lib/api/delete-refusal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -41,6 +42,10 @@ export function WatchlistDeleteFiles({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unchecked, setUnchecked] = useState<string | null>(null);
+  const deleting = useRef(false);
+  const [confirmCurrentFiles, setConfirmCurrentFiles] = useCurrentFilesConsent(
+    open ? `${item.id}\u001f${scope.kind}\u001f${scope.kind === "season" ? scope.season : ""}` : null,
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +71,8 @@ export function WatchlistDeleteFiles({
   if (season != null) scopes.push({ value: "season", label: `Season ${season}`, scope: { kind: "season", season } });
 
   async function confirm() {
-    if (!plan || plan.outcome !== "deletes") return;
+    if (!plan || plan.outcome !== "deletes" || deleting.current) return;
+    deleting.current = true;
     setBusy(true);
     try {
       const response = await deleteLibraryFiles({
@@ -74,6 +80,7 @@ export function WatchlistDeleteFiles({
         scope: scope.kind,
         ...(scope.kind === "season" ? { season: scope.season } : {}),
         confirm: true,
+        ...(confirmCurrentFiles ? { confirmCurrentFiles: true } : {}),
         ...(unchecked != null ? { deleteAnyway: true } : {}),
       });
       if (!response.ok || !response.data?.ok)
@@ -85,6 +92,7 @@ export function WatchlistDeleteFiles({
       if (error instanceof PlaybackUncheckedError) setUnchecked(error.message);
       else toast.error(error instanceof Error ? error.message : "Could not delete these files. Nothing else changed. Try again.");
     } finally {
+      deleting.current = false;
       setBusy(false);
     }
   }
@@ -104,6 +112,8 @@ export function WatchlistDeleteFiles({
         {plan?.releases.length ? <ul className="mt-2 list-inside list-disc text-xs text-subtle-foreground">{plan.releases.map((release) => <li key={release.name}>{release.name}</li>)}</ul> : null}
       </div>
       {unchecked != null ? <PlaybackUncheckedNote message={unchecked} /> : null}
+      {plan?.outcome === "deletes" ? <CurrentFilesConsent checked={confirmCurrentFiles}
+        onCheckedChange={setConfirmCurrentFiles} disabled={busy} /> : null}
     </ConfirmDialog>
   </>;
 }

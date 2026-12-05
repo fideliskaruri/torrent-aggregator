@@ -17,9 +17,13 @@
 import type { TorrentResult } from "@/lib/torrents/types";
 import { type ReleaseStatus } from "@/lib/browse/release-status";
 import type { RequestState } from "@/lib/requests";
+import type { CatalogCardAction } from "@/lib/api/catalog-types";
 
 
 export interface TitleResult {
+  action?: CatalogCardAction;
+  inTheatricalWindow?: boolean;
+  nextHomeReleaseAt?: string | null;
   /** Opaque work key. Stable React key. */
   key: string;
   /** Display name (catalog spelling). */
@@ -50,4 +54,4 @@ export interface TitleResult {
   releases?: TorrentResult[];
 }
 
-  
+

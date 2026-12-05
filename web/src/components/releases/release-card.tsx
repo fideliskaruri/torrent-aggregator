@@ -8,7 +8,7 @@ import type { LiHTMLAttributes, ReactNode } from "react";
 import { QualityChip } from "@/lib/torrents/quality-chip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { LoadingGlyph } from "@/components/ui/loading";
+import { ButtonBody } from "@/components/title/button-body";
 import { RULE_SOURCE_OPTIONS } from "@/lib/rules/form";
 import { formatBytes, formatWhen } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -151,16 +151,16 @@ export function ReleaseCard({
       <Button
         type="button"
         variant={featured ? "default" : "secondary"}
-        className="w-full sm:w-auto"
-        disabled={disabled}
+        className="relative w-full sm:w-auto"
+        disabled={disabled && !pending}
+        aria-disabled={disabled || pending || undefined}
         aria-busy={pending}
-        aria-label={`${label}: ${release.title}`}
-        onClick={onUse}
+        aria-label={`${pending ? pendingLabel : label}: ${release.title}`}
+        onClick={() => { if (!disabled && !pending) onUse(); }}
         data-pending={pending ? "true" : undefined}
         {...buttonData}
       >
-        {pending ? <LoadingGlyph /> : null}
-        {pending ? pendingLabel : label}
+        <ButtonBody pending={pending} icon={null}>{label}</ButtonBody>
       </Button>
     </li>
   );

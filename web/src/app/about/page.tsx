@@ -72,7 +72,7 @@ export default function AboutPage() {
             <dt className="flex items-center gap-1 text-muted-foreground"><Kbd className="font-mono">g</Kbd> then</dt>
             <dd className="break-words text-subtle-foreground">
               {canManage
-                ? "h browse · s search · w watchlist · c downloads · a notifications · r rules · d download log · t settings"
+                ? "h browse · s search · w watchlist · c downloads · a notifications · r rules · t settings"
                 : "h browse · s search · w watchlist · a notifications"}
             </dd>
           </div>

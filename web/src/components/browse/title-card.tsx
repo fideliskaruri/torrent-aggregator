@@ -1,6 +1,6 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Library } from "lucide-react";
+import { Download, HardDrive, Library } from "lucide-react";
 import type { ActionStatus, CatalogCardAction } from "@/lib/api/catalog-types";
 import type { RailItem } from "@/lib/browse";
 import { browseReleaseGate } from "@/lib/browse/release-status";
@@ -19,9 +19,17 @@ const CARD_WIDTH = RAIL_CARD_WIDTH;
 export interface TitleCardProps {
   item: RailItem;
   status?: ActionStatus;
-  onAction: (item: RailItem, action: CatalogCardAction) => void;
+  onAction?: (item: RailItem, action: CatalogCardAction) => void;
   priority?: boolean;
   layout?: "rail" | "grid";
+  /** Artwork-only consumers retain the same card/identity without duplicate captions or lift. */
+  presentation?: "standard" | "artwork";
+  /** Navigation-only shelves do not invent a separate acquisition controller. */
+  actions?: "default" | "none";
+  /** DataList owns its list item; do not nest another li for that consumer. */
+  as?: "li" | "div";
+  /** Context may place the same status beside selection without covering it. */
+  chip?: ReactNode;
 }
 
 export function TitleCard({
@@ -30,6 +38,10 @@ export function TitleCard({
   onAction,
   priority = false,
   layout = "rail",
+  presentation = "artwork",
+  actions = "default",
+  as: CardRoot = "li",
+  chip,
 }: TitleCardProps) {
   const releaseGate = browseReleaseGate(item);
   const unreleased = releaseGate.gated;
@@ -61,12 +73,13 @@ export function TitleCard({
     </>
   );
   const actionRowClass = cn(
-    "absolute inset-x-0 bottom-0 z-[3] flex items-center gap-1 px-1.5 pb-1.5 pt-6",
+    "absolute inset-x-0 bottom-0 z-[3] flex items-center gap-1 rounded-b-lg bg-gradient-to-t from-black/75 via-black/30 to-transparent px-1.5 pb-1.5 pt-8",
     "opacity-100 transition-opacity duration-150",
     "[@media(hover:hover)_and_(pointer:fine)]:md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100",
     "pointer-events-none",
   );
-  const runnable = !unreleased && !blocked && action.kind === "get";
+  const artwork = presentation === "artwork";
+  const runnable = !unreleased && !blocked && action.kind === "get" && onAction != null;
   const cardVisual = (
     <>
       <MediaPoster
@@ -82,29 +95,34 @@ export function TitleCard({
         gated={unreleased}
         dimmed={blocked && action.kind !== "downloading"}
         className={cn(
-          "transition-[transform,border-color,box-shadow] duration-150 ease-out",
-          "group-hover:border-input group-hover:shadow-md",
-          "motion-safe:group-hover:-translate-y-1 motion-safe:group-focus-within:-translate-y-1",
+          "transition-colors duration-150 ease-out group-hover:border-input",
+          !artwork && "transition-[transform,border-color,box-shadow] group-hover:shadow-md motion-safe:group-hover:-translate-y-1 motion-safe:group-focus-within:-translate-y-1",
         )}
         chip={
-          unreleased ? (
+          chip !== undefined ? chip : unreleased ? (
             <ReleaseGateChip gate={releaseGate} data-card-coming />
-          ) : action.kind === "get" || action.kind === "downloading" || !canSeeTransfers ? null : (
+          ) : artwork ? owned && canSeeTransfers ? (
+            <Badge variant="success" className="bg-card text-success" data-card-owned>
+              <HardDrive aria-hidden className="size-3" />On device
+            </Badge>
+          ) : action.kind === "downloading" && canSeeTransfers ? (
+            <Badge variant="info" className="bg-card text-info"><Download aria-hidden className="size-3" />Downloading</Badge>
+          ) : null : action.kind === "get" || action.kind === "downloading" || !canSeeTransfers ? null : (
             <AvailabilityChip state={item.availability} compact />
           )
         }
       >
-        {owned ? (
+        {owned && !artwork ? (
           <span title={label} data-card-owned
             className="absolute right-1.5 top-1.5 z-[1] flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-sm">
             <Library aria-hidden className="size-3.5" />
           </span>
         ) : null}
       </MediaPoster>
-      <MediaPosterCaption title={title} fullTitle={item.title} subtitle={item.subtitle} />
+      {artwork ? null : <MediaPosterCaption title={title} fullTitle={item.title} subtitle={item.subtitle} />}
     </>
   );
-  const actionRow = unreleased ? null : runnable ? (
+  const actionRow = actions === "none" || unreleased ? null : runnable ? (
     <span className={actionRowClass}>
       <Button
         type="button"
@@ -115,7 +133,7 @@ export function TitleCard({
         onClick={(event) => {
           event.stopPropagation();
           event.preventDefault();
-          if (status !== "pending") onAction(item, action);
+          if (status !== "pending") onAction?.(item, action);
         }}
         className="pointer-events-auto h-auto min-h-11 min-w-0 max-w-full cursor-pointer items-end justify-start rounded-md p-0 hover:bg-transparent disabled:cursor-default disabled:opacity-100 dark:hover:bg-transparent lg:min-h-0"
       >
@@ -148,12 +166,13 @@ export function TitleCard({
   ) : null;
 
   return (
-    <li
+    <CardRoot
       className={cn(
         "relative",
         layout === "grid" ? "min-w-0" : cn("shrink-0 snap-start", CARD_WIDTH),
       )}
       data-unreleased={unreleased ? "true" : undefined}
+      data-card-presentation={presentation}
     >
       <div className="group relative">
         <Link
@@ -161,6 +180,7 @@ export function TitleCard({
           data-rail-card
           data-card-target="title"
           aria-label={accessibleName}
+          title={artwork ? accessibleName : undefined}
           aria-describedby={describedBy}
           className="block min-h-[44px] w-full rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
@@ -181,17 +201,20 @@ export function TitleCard({
           </p>
         ) : null}
       </div>
-    </li>
+    </CardRoot>
   );
 }
 
-export function TitleCardSkeleton({ layout = "rail" }: { layout?: "rail" | "grid" }) {
+export function TitleCardSkeleton({ layout = "rail", presentation = "artwork" }: {
+  layout?: "rail" | "grid";
+  presentation?: "standard" | "artwork";
+}) {
   return (
     <li
       className={cn(layout === "grid" ? "min-w-0" : cn("shrink-0", CARD_WIDTH))}
       aria-hidden
     >
-      <MediaPosterSkeleton variant="rail" />
+      <MediaPosterSkeleton variant="rail" caption={presentation !== "artwork"} />
     </li>
   );
 }

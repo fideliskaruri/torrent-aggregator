@@ -38,6 +38,8 @@ export interface ClientTorrent extends MediaInspectionSummary {
   upspeed: number;
   status: DownloadStatus;
   statusLabel: string;
+  state?: string;
+  reason?: string | null;
   quality: DownloadQuality;
   mediaKind: DownloadMediaKind;
   isSeries: boolean;
@@ -63,4 +65,4 @@ export interface ClientTorrent extends MediaInspectionSummary {
   magnet?: string | null;
 }
 
-export type TorrentRowAction = "pause" | "resume" | "force" | "retry-filing" | "find-another-release";
+export type TorrentRowAction = "pause" | "resume" | "force" | "retry-filing" | "find-another-release" | "change-source";

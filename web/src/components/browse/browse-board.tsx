@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { send } from "@/lib/api";
 import type { ActionStatus, CatalogCardAction } from "@/lib/api/catalog-types";
 import { Link } from "react-router";
@@ -10,7 +10,6 @@ import { RAIL_PREVIEWS, missingRailPreviews } from "./first-run";
 import { HeroBanner } from "./hero-banner";
 import { pickHeroItem } from "./hero";
 import { Rail, RailGrid } from "./rail";
-import { UpNextRail } from "./up-next-rail";
 
 /**
  * The browse page's one piece of state.
@@ -22,6 +21,7 @@ import { UpNextRail } from "./up-next-rail";
  */
 export function BrowseBoard({ payload, filters }: { payload: BrowsePayload; filters?: ReactNode }) {
   const [statuses, setStatuses] = useState<Record<string, ActionStatus>>({});
+  const inFlight = useRef(new Set<string>());
   const { ensureDownloadSetup } = useDownloadSetup();
 
   const rails = payload.rails;
@@ -46,12 +46,16 @@ export function BrowseBoard({ payload, filters }: { payload: BrowsePayload; filt
   const runAction = useCallback(
     async (item: RailItem, action: CatalogCardAction) => {
       if (action.kind !== "get") return;
-      if (statuses[item.id] === "pending") return;
-      if (!(await ensureDownloadSetup())) return;
+      if (statuses[item.id] === "pending" || inFlight.current.has(item.id)) return;
+      inFlight.current.add(item.id);
 
       const label = item.title;
       setStatuses((prev) => ({ ...prev, [item.id]: "pending" }));
       try {
+        if (!(await ensureDownloadSetup())) {
+          setStatuses((prev) => ({ ...prev, [item.id]: "idle" }));
+          return;
+        }
         const res = await send("/api/library/ondemand", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -75,6 +79,8 @@ export function BrowseBoard({ payload, filters }: { payload: BrowsePayload; filt
         toast.error(`Could not grab ${label}`, {
           description: err instanceof Error ? err.message : undefined,
         });
+      } finally {
+        inFlight.current.delete(item.id);
       }
     },
     [statuses, ensureDownloadSetup],
@@ -92,8 +98,6 @@ export function BrowseBoard({ payload, filters }: { payload: BrowsePayload; filt
 
       <div className="container-app min-w-0 pb-14" data-browse-board>
         {filters}
-        {/* Up next arrives after the page; under the first rail its late arrival does not push down what is being read. */}
-        {!genrePage && (payload.view ?? "all") === "all" && shownRails.length === 0 ? <UpNextRail /> : null}
         {genrePage
           ? shownRails.map((rail) => (
               <RailGrid
@@ -116,7 +120,6 @@ export function BrowseBoard({ payload, filters }: { payload: BrowsePayload; filt
                       : undefined
                   }
                 />
-                {index === 0 && (payload.view ?? "all") === "all" ? <UpNextRail /> : null}
               </Fragment>
             ))}
         {(payload.view ?? "all") === "all" ? <MissingRailsNote rails={rails} /> : null}

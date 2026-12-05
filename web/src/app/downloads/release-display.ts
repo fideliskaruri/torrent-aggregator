@@ -24,10 +24,10 @@ export function titleWithYear(title: string, year: number | null | undefined): s
   return typeof year === "number" && year > 0 ? `${title} (${year})` : title;
 }
 
-export function stateBadgeVariant(status: DownloadStatus): "accent" | "success" | "danger" | "default" {
+export function stateBadgeVariant(status: DownloadStatus): "info" | "success" | "danger" | "default" {
   if (status === "error") return "danger";
   if (status === "ready") return "success";
-  if (status === "downloading" || status === "finishing") return "accent";
+  if (status === "downloading" || status === "finishing") return "info";
   return "default";
 }
 
@@ -42,7 +42,7 @@ export function rollupChip(set: {
   status: DownloadStatus;
   statusLabel: string;
   counts: StatusCounts;
-}): { label: string; variant: "accent" | "success" | "danger" | "default"; failing: boolean } {
+}): { label: string; variant: "info" | "success" | "danger" | "default"; failing: boolean } {
   const summary = summarizeStatus(set.counts);
   if (summary.label) return { label: summary.label, variant: summary.tone, failing: summary.tone === "danger" };
   return {
@@ -71,8 +71,8 @@ export function pauseResumeTargets<T extends Pick<ClientTorrent, "actions">>(
   return targets;
 }
 
-export function showsProgressBar(torrent: Pick<ClientTorrent, "status" | "progress">): boolean {
-  return torrent.status !== "ready" && (
+export function showsProgressBar(torrent: Pick<ClientTorrent, "status" | "progress" | "filesMissing">): boolean {
+  return !torrent.filesMissing && torrent.status !== "ready" && !(torrent.status === "waiting" && torrent.progress >= 1) && (
     torrent.status === "downloading" || torrent.status === "finishing" ||
     torrent.status === "waiting" || torrent.progress > 0
   );

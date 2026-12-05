@@ -20,9 +20,17 @@ export interface CatalogCardData {
 }
 
 export type MediaFileInspectionState = "pending" | "unknown" | "verified" | "rejected";
+export type MediaFileAvailability = "available" | "drive_offline" | "needs_review" |
+  "outside_locations" | "unknown" | "missing";
 
 export interface MediaFileInspection {
   mediaFileId: string;
+  /** Server-verified present file on an available location; absent is not proof of availability. */
+  present?: boolean;
+  /** Snapshot-only native containment/location eligibility; command rechecks disk and links. */
+  nativeOpenEligible?: boolean | null;
+  /** Derived from existing roots/inventory; absent from older servers means unknown. */
+  availability?: MediaFileAvailability | null;
   inspectionState: MediaFileInspectionState;
   audioLanguages: string[];
   replacement?: MediaFileReplacement | null;

@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { send } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { copyDownloadPath,openDownload,type OpenDownloadMode } from "@/lib/open-download";
@@ -5,7 +6,7 @@ import type { ClientTorrent } from "./types";
 import type { useDownloadsPageState } from "./use-downloads-page-state";
 
 type Ui = ReturnType<typeof useDownloadsPageState>;
-type DeleteMany = (action: "delete", transfers: ClientTorrent[], deleteFiles: boolean) => Promise<void>;
+type DeleteMany = (action: "delete", transfers: ClientTorrent[], deleteFiles: boolean, confirmCurrentFiles?: boolean) => Promise<void>;
 
 const SHARE_TRACKERS = [
   "udp://tracker.opentrackr.org:1337/announce",
@@ -24,13 +25,18 @@ function magnetFor(torrent: ClientTorrent): string {
 }
 
 export function useDownloadManagementActions(ui: Ui, actionMany: DeleteMany) {
-  async function confirmDelete(deleteFiles: boolean) {
-    if (!ui.pendingDelete?.length || ui.deleting) return;
-    ui.setDeleting(true);
+  const deletingRef = useRef(false);
+  async function confirmDelete(deleteFiles: boolean, confirmCurrentFiles = false) {
+    if (!ui.pendingDelete?.length || deletingRef.current) return;
+    const generation = ui.deletePrompt?.generation;
+    if (generation === undefined || !ui.isDeletePromptCurrent(generation)) return;
+    deletingRef.current = true;
+    ui.setDeleteAction(deleteFiles ? "delete-files" : "keep-files", generation);
     try {
-      await actionMany("delete", ui.pendingDelete, deleteFiles);
+      await actionMany("delete", ui.pendingDelete, deleteFiles, deleteFiles && confirmCurrentFiles);
     } finally {
-      ui.setDeleting(false);
+      deletingRef.current = false;
+      ui.finishDeleteAction(generation);
     }
   }
 

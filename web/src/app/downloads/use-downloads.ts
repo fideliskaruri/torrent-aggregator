@@ -17,47 +17,86 @@ export function useDownloads(pausePolling: boolean) {
   const [loading, setLoading] = useState(true);
   const requestSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef<{
+    controller: AbortController;
+    promise: Promise<void>;
+  } | null>(null);
 
   const invalidateInFlight = useCallback(() => {
+    const previous = inFlightRef.current;
+    inFlightRef.current = null;
+    previous?.controller.abort();
     requestSeqRef.current += 1;
     appliedSeqRef.current = requestSeqRef.current;
+    if (mountedRef.current) setLoading(false);
   }, []);
 
-  const load = useCallback(async (opts?: { quiet?: boolean }) => {
+  const removeConfirmed = useCallback((transferIds: readonly string[]) => {
+    if (!mountedRef.current) return;
+    invalidateInFlight();
+    const removed = new Set(transferIds);
+    setSnapshot((previous) => ({
+      torrents: previous.torrents.filter((torrent) => !removed.has(torrent.transferId)),
+      error: null,
+      authoritative: true,
+    }));
+    setLoading(false);
+  }, [invalidateInFlight]);
+
+  const load = useCallback((opts?: { quiet?: boolean; coalesce?: boolean }): Promise<void> => {
+    if (!mountedRef.current) return Promise.resolve();
+    // Polling joins an existing read; an explicit refresh supersedes it.
+    if (opts?.coalesce && inFlightRef.current) return inFlightRef.current.promise;
+    inFlightRef.current?.controller.abort();
     if (!opts?.quiet) setLoading(true);
     const seq = ++requestSeqRef.current;
+    const request = { controller: new AbortController(), promise: Promise.resolve() };
+    inFlightRef.current = request;
     const commit = (apply: () => void) => {
-      if (!shouldApplySnapshot(seq, appliedSeqRef.current)) return false;
+      if (!mountedRef.current || request.controller.signal.aborted || inFlightRef.current !== request ||
+          !shouldApplySnapshot(seq, appliedSeqRef.current)) return false;
       appliedSeqRef.current = seq;
       apply();
       return true;
     };
-    try {
-      const res = await get("/api/client/torrents");
-      const text = await res.text();
-      let data: { torrents?: ClientTorrent[]; message?: string; error?: string } = {};
+    request.promise = (async () => {
       try {
-        data = text ? JSON.parse(text) as typeof data : {};
-      } catch {
-        throw new Error(text.trim() ? `Bad response: ${text.slice(0, 120)}` : "Empty response from TorrentFlow");
+        // The API helper already parses JSON; avoid decoding the same list twice.
+        const res = await get<{ torrents?: ClientTorrent[]; message?: string; error?: string }>(
+          "/api/client/torrents", { signal: request.controller.signal });
+        const data = res.data;
+        if (!res.ok) throw new Error(data?.message || data?.error || res.error?.message || `TorrentFlow answered HTTP ${res.status}.`);
+        if (!data || !Array.isArray(data.torrents)) throw new Error("Invalid downloads response from TorrentFlow.");
+        const rows = data.torrents;
+        commit(() => setSnapshot((previous) => applySnapshot(previous, {
+          ok: true,
+          torrents: rows,
+        })));
+      } catch (cause) {
+        commit(() => setSnapshot((previous) => applySnapshot(previous, {
+          ok: false,
+          error: cause instanceof Error ? cause.message : String(cause),
+        })));
+      } finally {
+        if (inFlightRef.current === request) {
+          inFlightRef.current = null;
+          if (mountedRef.current && !request.controller.signal.aborted) setLoading(false);
+        }
       }
-      if (!res.ok) throw new Error(data.message || data.error || `TorrentFlow answered HTTP ${res.status}.`);
-      commit(() => setSnapshot((previous) => applySnapshot(previous, {
-        ok: true,
-        torrents: data.torrents ?? [],
-      })));
-    } catch (cause) {
-      commit(() => setSnapshot((previous) => applySnapshot(previous, {
-        ok: false,
-        error: cause instanceof Error ? cause.message : String(cause),
-      })));
-    } finally {
-      setLoading(false);
-    }
+    })();
+    return request.promise;
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
-  useVisiblePoll(() => load({ quiet: true }), {
+  useEffect(() => {
+    mountedRef.current = true;
+    void load();
+    return () => {
+      mountedRef.current = false;
+      invalidateInFlight();
+    };
+  }, [invalidateInFlight, load]);
+  useVisiblePoll(() => load({ quiet: true, coalesce: true }), {
     intervalMs: 5_000,
     paused: pausePolling,
   });
@@ -74,6 +113,7 @@ export function useDownloads(pausePolling: boolean) {
     loading,
     load,
     invalidateInFlight,
+    removeConfirmed,
     maxActive,
     wanted,
   };

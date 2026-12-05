@@ -23,15 +23,16 @@ export function transferTitleParts({
     text: href ? (
       <Link
         to={href}
-        className="flex min-h-[44px] items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring lg:block lg:min-h-0"
+        className="flex min-h-[44px] min-w-0 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring lg:block lg:min-h-0"
+        title={title}
         data-dialog-title-link={heading ? "" : undefined}
       >
-        <Text className="line-clamp-2 text-[13px] font-medium leading-snug text-foreground hover:text-brand-foreground">
+        <Text className="min-w-0 truncate text-[13px] font-medium leading-snug text-foreground hover:text-brand-foreground">
           {title}
         </Text>
       </Link>
     ) : (
-      <Text className="line-clamp-2 text-[13px] font-medium leading-snug text-foreground">{title}</Text>
+      <Text title={title} className="min-w-0 truncate text-[13px] font-medium leading-snug text-foreground">{title}</Text>
     ),
   };
 }

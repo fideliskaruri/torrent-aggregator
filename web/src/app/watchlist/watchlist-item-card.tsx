@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Ellipsis, Play, Search } from "lucide-react";
+import { Calendar, Download, Ellipsis, HardDrive, Search, Unplug, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -27,9 +27,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
-import { PlaybackUncheckedNote } from "@/components/tf/playback-unchecked-note";
-import { PlaybackUncheckedError } from "@/lib/api/delete-refusal";
-import { MediaPoster, MediaPosterCaption } from "@/components/browse/media-poster-card";
+import { TitleCard } from "@/components/browse/title-card";
+import type { RailItem } from "@/lib/browse";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { QualityOptions } from "@/components/settings/quality-options";
@@ -40,20 +39,17 @@ import { titlePath } from "@/components/title/work-key";
 import { toast } from "@/lib/toast";
 import { itemLibraryStatus, libraryStatusLine, libraryStorageWait } from "@/components/library/library-state";
 import { audioCheckSummary } from "@/lib/library/audio-check";
-import { followLine } from "./card-state";
-import { removeFromLibraryCopy } from "@/lib/library/remove-copy";
 import { WatchlistDeleteFiles } from "./watchlist-delete-files";
+import type { WatchlistPatch, WatchlistUpdateOptions } from "./use-watchlist";
+import { LoadingGlyph } from "@/components/ui/loading";
+import { MediaPlayButton } from "@/components/tf/media-play-button";
+import { useCapabilities } from "@/lib/capabilities";
+import { useFeatures } from "@/lib/features";
+import { openMediaFile } from "@/lib/open-download";
 
-type WatchlistUpdate = {
-  id: string;
-  status?: string;
-  monitored?: boolean;
-  fromSeason?: number;
-  fromEpisode?: number;
-  preferredResolution?: number | null;
-};
+type WatchlistUpdate = WatchlistPatch;
 
-type UpdateWatchlistItem = (body: WatchlistUpdate) => Promise<WatchlistItem | null>;
+type UpdateWatchlistItem = (body: WatchlistUpdate, options?: WatchlistUpdateOptions) => Promise<WatchlistItem | null>;
 
 export function WatchlistItemCard({
   item,
@@ -61,18 +57,25 @@ export function WatchlistItemCard({
   onUpdate,
   onRemove,
   onRefresh,
+  selecting = false,
 }: {
   item: WatchlistItem;
   readOnly: boolean;
   onUpdate: UpdateWatchlistItem;
-  onRemove: (id: string, deleteAnyway?: boolean) => Promise<void>;
+  onRemove: (id: string, savedRevision?: string) => Promise<void>;
   onRefresh: () => void;
+  selecting?: boolean;
 }) {
+  const capabilities = useCapabilities();
+  const features = useFeatures();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [deleteFilesOpen, setDeleteFilesOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [unchecked, setUnchecked] = useState<string | null>(null);
+  const removeTarget = useRef<{ id: string; revision?: string } | null>(null);
+  const removingRef = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const titleHref = item.workKey?.trim()
     ? titlePath(item.workKey, {
         title: item.title,
@@ -90,99 +93,76 @@ export function WatchlistItemCard({
       mediaType === "tv" || mediaType === "series" ? "Series" :
         mediaType === "anime" ? "Anime" :
           item.mediaType;
-  const removeCopy = removeFromLibraryCopy(item.title);
   const hasFiles = Boolean(item.hasFiles || item.ready);
   const audio = audioCheckSummary(item, isSeriesMediaType(item.mediaType));
 
   async function remove() {
+    const target = removeTarget.current;
+    if (!target || removingRef.current) return;
+    removingRef.current = true;
     setRemoving(true);
     try {
-      await onRemove(item.id, unchecked != null);
+      await onRemove(target.id, target.revision);
+      if (!alive.current) return;
       setConfirmRemove(false);
-      setUnchecked(null);
-      toast.success("Removed from library");
+      toast.success("Removed from Watchlist");
     } catch (error) {
-      if (error instanceof PlaybackUncheckedError) setUnchecked(error.message);
-      else toast.error(error instanceof Error ? error.message : "Could not remove this title. Try again.");
+      if (alive.current) toast.error(error instanceof Error ? error.message : "Could not remove this title. Try again.");
     } finally {
-      setRemoving(false);
+      removingRef.current = false;
+      if (alive.current) setRemoving(false);
     }
   }
 
   const comingUpFilm = state === "coming_up" && !isSeriesMediaType(item.mediaType);
-  const subtitle = `${mediaTypeLabel} · ${status.text}`;
-  const cardVisual = (
-    <>
-      <MediaPoster
-        variant="rail"
-        src={item.posterUrl}
-        title={item.title}
-        sizes="(min-width: 1024px) 200px, (min-width: 640px) 180px, 120px"
-        gated={comingUpFilm}
-        className={cn(
-          "transition-[transform,border-color,box-shadow] duration-150 ease-out",
-          "group-hover:border-input group-hover:shadow-md",
-          "motion-safe:group-hover:-translate-y-1 motion-safe:group-focus-within:-translate-y-1",
-        )}
-      />
-      <MediaPosterCaption
-        title={item.title}
-        subtitle={
-          <span title={status.title ?? `${subtitle} · ${followLine(item)}`}>
-            {mediaTypeLabel}
-            <span aria-hidden> · </span>
-            <span data-card-state>{status.text}</span>
-            {audio.label ? (
-              <span
-                data-card-audio={audio.kind}
-                className={cn("block whitespace-normal break-words font-medium", audio.kind === "wrong-audio" || audio.kind === "failed" ? "text-destructive" : "text-info")}
-              >
-                {audio.label}
-              </span>
-            ) : null}
-          </span>
-        }
-      />
-    </>
-  );
-  const badgeClass = "pointer-events-auto min-w-0 justify-start py-1 leading-none";
+  const subtitle = `${mediaTypeLabel} · ${hasFiles ? "On device" : state === "idle" ? "Saved" : status.text}`;
+  const card: RailItem = {
+    id: item.id, workKey: item.workKey, title: item.title, subtitle,
+    posterUrl: item.posterUrl, backdropUrl: null, availability: hasFiles ? "ready" : null,
+    infoHash: null, watchListItemId: item.id, mediaType: item.mediaType,
+    season: null, episode: null, href: titleHref ?? searchHref,
+    releaseDate: comingUpFilm ? item.nextReleaseAt : null,
+    action: { kind: "search", label: "Details", href: titleHref ?? searchHref, disabled: false, reason: null, request: null },
+  };
+  const badgeClass = "pointer-events-none min-w-0 justify-start border-border bg-card px-1 py-1 leading-none";
   const storage = libraryStorageWait(item);
   const stateBadge =
     storage ? (
       <Link
-        to={storage.state === "no_space" ? "/downloads" : "/settings?tab=folders"}
+        to="/settings?tab=folders"
         aria-label={`${storage.label}: ${item.title}`}
-        className="flex min-h-11 min-w-0 items-end rounded-md lg:min-h-0"
+        className="pointer-events-auto flex min-h-11 min-w-0 items-end rounded-md"
       >
-        <Badge variant="solid" className={badgeClass}>
+        <Badge variant="outline" className={cn(badgeClass, "text-warning")}>
+          {storage.state === "waiting_drive" ? <Unplug aria-hidden /> : <TriangleAlert aria-hidden />}
           <span className="truncate">{storage.short}</span>
         </Badge>
       </Link>
     ) : state === "looking" ? (
-      <Link to={searchHref} aria-label={`Pick a copy of ${item.title}`} className="flex min-h-11 min-w-0 items-end rounded-md lg:min-h-0">
-        <Badge variant="solid" className={badgeClass}>
+      <Link to={searchHref} aria-label={`Pick a copy of ${item.title}`} className="pointer-events-auto flex min-h-11 min-w-0 items-end rounded-md">
+        <Badge variant="info" className={badgeClass}>
           <Search aria-hidden className="size-3 shrink-0" />
           <span className="truncate">Pick a copy</span>
         </Badge>
       </Link>
     ) : state === "downloading" ? (
-      <Link to="/downloads" aria-label={`View download of ${item.title}`} className="flex min-h-11 min-w-0 items-end rounded-md lg:min-h-0">
-        <Badge variant="solid" className={badgeClass}>
+      <Link to="/downloads" aria-label={`View download of ${item.title}`} className="pointer-events-auto flex min-h-11 min-w-0 items-end rounded-md">
+        <Badge variant="info" className={badgeClass}>
+          <Download aria-hidden />
           <span className="truncate">Downloading</span>
         </Badge>
       </Link>
-    ) : item.jellyfin?.playUrl ? (
-      <a href={item.jellyfin.playUrl} target="_blank" rel="noopener noreferrer" data-library-play
-        aria-label={`Play ${item.title} in Jellyfin (opens in a new tab)`}
-        className="flex min-h-11 min-w-0 items-end rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0">
-        <Badge variant="solid" className={badgeClass}>
-          <Play aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">Play</span>
-        </Badge>
-      </a>
+    ) : audio.label && (audio.kind === "wrong-audio" || audio.kind === "failed") ? (
+      <Badge variant="danger" className={badgeClass} data-card-audio={audio.kind} title={audio.label}>
+        <TriangleAlert aria-hidden /><span className="truncate">{audio.label}</span>
+      </Badge>
+    ) : hasFiles ? (
+      <Badge variant="success" className={cn(badgeClass, "text-success")} data-card-owned>
+        <HardDrive aria-hidden /><span className="truncate">On device</span>
+      </Badge>
     ) : state === "coming_up" ? (
-      <Badge aria-hidden className={cn(badgeClass, "pointer-events-none bg-card text-subtle-foreground")}>
-        <span className="truncate">Coming up</span>
+      <Badge className={cn(badgeClass, "pointer-events-none text-muted-foreground")}>
+        <Calendar aria-hidden /><span className="truncate">Upcoming</span>
       </Badge>
     ) : null;
 
@@ -192,29 +172,32 @@ export function WatchlistItemCard({
       data-library-card
       data-library-state={state}
     >
-      {titleHref ? (
-        <Link
-          to={titleHref}
-          data-library-card-link
-          aria-label={`${item.title}, ${subtitle}`}
-          className="block w-full rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          {cardVisual}
-        </Link>
-      ) : (
-        <div>{cardVisual}</div>
-      )}
+      <TitleCard item={card} as="div" layout="grid" presentation="artwork" actions="none" chip={null} />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-[3] aspect-[2/3] transition-transform duration-150 ease-out motion-safe:group-hover:-translate-y-1 motion-safe:group-focus-within:-translate-y-1">
-        {stateBadge ? (
-          <div className="absolute inset-x-0 bottom-0 flex min-w-0 px-1.5 pb-1.5">{stateBadge}</div>
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-[3] aspect-[2/3]">
+        {!selecting && stateBadge ? (
+          <div className="absolute inset-x-0 bottom-0 flex min-w-0 rounded-b-lg bg-gradient-to-t from-black/75 via-black/30 to-transparent px-1.5 pb-1.5 pt-8">
+            {stateBadge}
+          </div>
+        ) : null}
+        {!selecting && hasFiles && !storage && (item.jellyfin?.playUrl || item.playableMediaFileId) ? (
+          <div className="pointer-events-auto absolute left-0 top-0 flex size-11 items-start justify-start">
+            <MediaPlayButton name={item.title} jellyfinUrl={item.jellyfin?.playUrl}
+              nativeAvailable={!readOnly && capabilities.canSeePaths && features.openFolder &&
+                !isSeriesMediaType(item.mediaType) && Boolean(item.playableMediaFileId)}
+              onOpenNative={async () => { if (item.playableMediaFileId) await openMediaFile(item.playableMediaFileId, "open"); }}
+              label="" variant="ghost" size="icon" className="size-11 bg-transparent before:absolute before:inset-1.5 before:rounded-md before:border before:border-border before:bg-card/95 [&>span:first-child]:relative"
+              data-library-play />
+          </div>
         ) : null}
 
-        <DropdownMenu>
+        {!selecting ? <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label={`More actions for ${item.title}`}
+              aria-label={removing ? `Removing ${item.title} from Watchlist` : `More actions for ${item.title}`}
+              aria-busy={removing}
+              disabled={removing}
               data-library-more
               className={cn(
                 "pointer-events-auto absolute right-0 top-0 flex size-11 items-start justify-end p-1.5 outline-none transition-opacity duration-150",
@@ -223,7 +206,7 @@ export function WatchlistItemCard({
               )}
             >
               <span className="flex size-7 items-center justify-center rounded-md border border-border bg-card/90 text-foreground shadow-sm hover:bg-card">
-                <Ellipsis aria-hidden className="size-4" />
+                {removing ? <LoadingGlyph className="size-4" /> : <Ellipsis aria-hidden className="size-4" />}
               </span>
             </button>
           </DropdownMenuTrigger>
@@ -246,14 +229,19 @@ export function WatchlistItemCard({
             {!readOnly ? (
               <DropdownMenuItem
                 variant="destructive"
-                onSelect={() => setConfirmRemove(true)}
+                disabled={removing || !item.savedRevision}
+                onSelect={() => {
+                  removeTarget.current = { id: item.savedId ?? item.id, revision: item.savedRevision ?? undefined };
+                  if (item.automation?.enabled ?? item.monitored) setConfirmRemove(true);
+                  else void remove();
+                }}
                 data-remove-from-library
               >
-                Remove from library
+                Remove from Watchlist
               </DropdownMenuItem>
             ) : null}
           </DropdownMenuContent>
-        </DropdownMenu>
+        </DropdownMenu> : null}
       </div>
 
       {!readOnly ? (
@@ -274,20 +262,15 @@ export function WatchlistItemCard({
       ) : null}
       <ConfirmDialog
         open={confirmRemove}
-        onOpenChange={(open) => {
-          setConfirmRemove(open);
-          if (!open) setUnchecked(null);
-        }}
+        onOpenChange={setConfirmRemove}
         contentData={{ "data-remove-from-library": true }}
-        title={removeCopy.title}
-        description={removeCopy.body}
-        variant="destructive"
+        title="Remove from Watchlist?"
+        description={`“${item.title}” will leave your Watchlist. Auto-download stays on. Your files and accepted downloads are kept.`}
+        variant="default"
         busy={removing}
-        confirmLabel={unchecked != null ? "Delete anyway" : removeCopy.confirmLabel}
+        confirmLabel="Remove from Watchlist"
         onConfirm={() => void remove()}
-      >
-        {unchecked != null ? <PlaybackUncheckedNote message={unchecked} /> : null}
-      </ConfirmDialog>
+      />
     </article>
   );
 }
@@ -303,6 +286,7 @@ function WatchlistSettingsDialog({
   onOpenChange: (open: boolean) => void;
   onUpdate: UpdateWatchlistItem;
 }) {
+  const startSeasonId = useId();
   const [monitored, setMonitored] = useState(Boolean(item.monitored));
   const [status, setStatus] = useState(item.status);
   const [startSeason, setStartSeason] = useState(
@@ -312,6 +296,11 @@ function WatchlistSettingsDialog({
     item.preferredResolution ?? null,
   );
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const savingRef = useRef(false);
+  const session = useRef(0);
+  const wasOpen = useRef(false);
+  const baseline = useRef(item);
   const series = isSeriesMediaType(item.mediaType);
   const seasonNumber = startSeason ? Number(startSeason) : null;
   const validSeason =
@@ -319,7 +308,12 @@ function WatchlistSettingsDialog({
     (Number.isInteger(seasonNumber) && seasonNumber >= 1 && seasonNumber <= 99);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) { wasOpen.current = false; return; }
+    if (wasOpen.current) return;
+    wasOpen.current = true;
+    session.current++;
+    baseline.current = item;
+    setSaveError(null);
     setMonitored(Boolean(item.monitored));
     setStatus(item.status);
     setStartSeason(String(item.fromSeason ?? item.cursorSeason ?? ""));
@@ -327,20 +321,40 @@ function WatchlistSettingsDialog({
   }, [item, open]);
 
   async function save() {
-    if (!validSeason) return;
+    if (!validSeason || savingRef.current) return;
+    const original = baseline.current;
+    const capturedSession = session.current;
+    const automationChanged = monitored !== Boolean(original.automation?.enabled ?? original.monitored);
+    const scopeChanged = series && seasonNumber != null &&
+      startSeason !== String(original.fromSeason ?? original.cursorSeason ?? "");
+    const revision = original.automation?.revision ?? original.automationRevision;
+    if ((automationChanged || scopeChanged) && !revision) {
+      setSaveError("Close and reopen these settings before changing auto-download.");
+      return;
+    }
+    savingRef.current = true;
+    setSaveError(null);
     setSaving(true);
-    const body: WatchlistUpdate = { id: item.id, monitored, status };
-    if (series && seasonNumber != null && seasonNumber !== item.fromSeason) {
+    const body: WatchlistUpdate = { id: original.id };
+    if (status !== original.status) body.status = status;
+    if (automationChanged || scopeChanged) {
+      body.monitored = monitored;
+      body.automationRevision = revision ?? undefined;
+    }
+    if (scopeChanged) {
       body.fromSeason = seasonNumber;
       body.fromEpisode = 1;
     }
-    if (preferredResolution !== (item.preferredResolution ?? null)) {
+    if (preferredResolution !== (original.preferredResolution ?? null)) {
       body.preferredResolution = preferredResolution;
     }
     try {
-      const updatedItem = await onUpdate(body);
-      if (updatedItem) onOpenChange(false);
+      const updatedItem = await onUpdate(body, { onError: message => {
+        if (wasOpen.current && session.current === capturedSession) setSaveError(message);
+      } });
+      if (updatedItem && wasOpen.current && session.current === capturedSession) onOpenChange(false);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -348,14 +362,14 @@ function WatchlistSettingsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
         data-library-settings
       >
-        <DialogHeader>
-          <DialogTitle>Library settings</DialogTitle>
+        <DialogHeader className="shrink-0 border-b border-border p-4 pr-12 sm:p-5 sm:pr-12">
+          <DialogTitle>Watchlist settings</DialogTitle>
           <DialogDescription>{item.title}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <div className="min-h-0 space-y-5 overflow-y-auto p-4 sm:p-5" data-library-settings-body>
           <Label className="flex min-h-11 items-center justify-between gap-3">
             <span className="text-sm text-foreground">Auto-download</span>
             <Switch
@@ -366,19 +380,18 @@ function WatchlistSettingsDialog({
             />
           </Label>
           {series ? (
-            <Label className="block space-y-1.5">
-              <span className="text-sm text-foreground">Start season</span>
-              <Input
-                type="number"
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Label htmlFor={startSeasonId} className="text-sm text-foreground">Start season</Label>
+              <NumberField
+                id={startSeasonId}
                 min={1}
                 max={99}
                 value={startSeason}
-                onChange={(event) => setStartSeason(event.currentTarget.value)}
-                aria-label={`Start season for ${item.title}`}
-                aria-invalid={!validSeason}
-                data-library-start-season
+                onValueChange={setStartSeason}
+                label={`Start season for ${item.title}`}
+                invalid={!validSeason}
               />
-            </Label>
+            </div>
           ) : null}
           <div className="space-y-2">
             <Label className="text-sm text-foreground">Quality minimum</Label>
@@ -425,23 +438,27 @@ function WatchlistSettingsDialog({
             </Select>
           </Label>
         </div>
-        <DialogFooter>
+        {saveError ? <p role="alert" className="shrink-0 px-4 pb-3 text-sm text-destructive sm:px-5" data-library-settings-error>{saveError}</p> : null}
+        <DialogFooter className="m-0 shrink-0 border-t border-border p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:p-5">
           <Button
             type="button"
             variant="outline"
             className="min-h-11"
             onClick={() => onOpenChange(false)}
+            data-library-settings-dismiss
           >
-            Cancel
+            {saving ? "Close" : "Cancel"}
           </Button>
           <Button
             type="button"
-            className="min-h-11"
+            className="relative min-h-11"
             disabled={saving || !validSeason}
+            aria-busy={saving}
             onClick={() => void save()}
             data-library-settings-save
           >
-            {saving ? "Saving" : "Save settings"}
+            <span className={saving ? "opacity-0" : undefined}>Save settings</span>
+            {saving ? <span className="absolute inset-0 flex items-center justify-center"><LoadingGlyph className="size-4" /></span> : null}
           </Button>
         </DialogFooter>
       </DialogContent>

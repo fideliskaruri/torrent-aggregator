@@ -71,6 +71,12 @@ export function disconnect() {
   return expect(send<JellyfinStatus>(JELLYFIN_URL, { method: "DELETE" }), "Could not disconnect Jellyfin. Try again.");
 }
 
+/** Explicit user retry bypasses the passive status cache. */
+export function checkConnection(signal?: AbortSignal) {
+  return expect(send<JellyfinStatus>(`${JELLYFIN_URL}/check`, { method: "POST", signal }),
+    "Could not check the Jellyfin connection. Try again.");
+}
+
 export function saveOptions(options: JellyfinOptions) {
   return expect(send<JellyfinStatus>(`${JELLYFIN_URL}/options`, { method: "PATCH", body: options }),
     "Could not save this change. Try again.");

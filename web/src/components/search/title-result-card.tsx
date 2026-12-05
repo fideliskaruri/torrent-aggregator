@@ -7,6 +7,8 @@ import { ReleaseGateChip } from "@/components/browse/release-gate-chip";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { browseReleaseGate } from "@/lib/browse/release-status";
+import { SearchTitleAction } from "./search-title-action";
 
 interface TitleResultCardProps {
   title: TitleResult;
@@ -24,15 +26,15 @@ interface TitleResultCardProps {
 /**
  * One clickable card per TMDB title.
  *
- * Search is discovery only: poster + name + year + type. The whole card is a
- * single link to the title page. Download / Releases must never run
- * here — torrent matching starts only after the title click.
+ * The title link and compact action are siblings so clicking Download never
+ * navigates or nests a button inside a link.
  */
 export function TitleResultCard({
   title,
   featured = false,
   actions,
 }: TitleResultCardProps) {
+  const gate = browseReleaseGate({ ...title, mediaType: title.isSeries ? "series" : "movie" });
   const typeLabel = mediaTypeLabel(
     title.mediaType,
     title.isSeries,
@@ -42,7 +44,7 @@ export function TitleResultCard({
     title.name,
     title.year ? String(title.year) : null,
     typeLabel,
-    title.status.comingLabel,
+    gate.label,
   ]
     .filter(Boolean)
     .join(", ");
@@ -83,8 +85,7 @@ export function TitleResultCard({
             {typeLabel ? (
               <Badge variant="outline" className="text-[12px] text-muted-foreground">{typeLabel}</Badge>
             ) : null}
-            <ReleaseGateChip gate={{ gated: title.status.unreleased, label: title.status.comingLabel }} />
-
+            <ReleaseGateChip gate={gate} />
           </div>
         </div>
         {title.overview ? (
@@ -104,17 +105,19 @@ export function TitleResultCard({
   const shellClass = cn(
     "group relative block scroll-mt-24 rounded-xl outline-none",
     "focus-visible:ring-2 focus-visible:ring-ring",
-    title.status.unreleased && "opacity-60 saturate-[0.35]",
+    gate.gated && "opacity-60 saturate-[0.35]",
   );
   const card = (
     <Card
       className={cn(
-        "gap-0 py-0 p-3 transition-shadow motion-reduce:transition-none sm:p-4",
+        "flex-row flex-wrap items-start gap-3 py-0 p-3 transition-shadow motion-reduce:transition-none sm:p-4",
         featured && "ring-brand/60",
         title.href && "group-hover:ring-foreground/25",
       )}
     >
-      {body}
+      {title.href ? <Link to={title.href} aria-label={accessibleName} data-card-target="title"
+        className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">{body}</Link> : body}
+      {title.href ? <SearchTitleAction title={title} /> : null}
     </Card>
   );
 
@@ -124,7 +127,7 @@ export function TitleResultCard({
         className={shellClass}
         data-title-card
         data-featured-result={featured ? "true" : undefined}
-        data-unreleased={title.status.unreleased ? "true" : undefined}
+        data-unreleased={gate.gated ? "true" : undefined}
         aria-label={accessibleName}
       >
         {card}
@@ -133,17 +136,15 @@ export function TitleResultCard({
   }
 
   return (
-    <Link
-      to={title.href}
+    <article
       aria-label={accessibleName}
-      data-card-target="title"
       data-title-card
       data-featured-result={featured ? "true" : undefined}
-      data-unreleased={title.status.unreleased ? "true" : undefined}
+      data-unreleased={gate.gated ? "true" : undefined}
       className={shellClass}
     >
       {card}
-    </Link>
+    </article>
   );
 }
 function mediaTypeLabel(

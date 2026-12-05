@@ -34,8 +34,10 @@ export interface TitleEpisode {
   owned?: TitleOwned | null;
 }
 
-/** An owned item: the best owned file's resolution, null when the file names none, plus Jellyfin's audio check. */
+/** Recorded ownership, not availability. Selected usable copy quality, else best recorded quality. */
 export interface TitleOwned extends MediaInspectionSummary {
+  /** Exact accessible playback copy; ownership is retained when no copy is accessible. */
+  mediaFileId?: string | null;
   resolution: number | null;
 }
 
@@ -43,6 +45,7 @@ export type TitleTransferState =
   | "looking"
   | "waiting_english"
   | "waiting_sources"
+  | "waiting_pick"
   | "waiting_season_list"
   | "waiting_drive"
   | "no_space"
@@ -97,7 +100,22 @@ export interface TitleSeason {
 }
 
 /** Where this work stands in the user's library. */
+export interface TitleAutomationPreferences {
+  resolutionFloor: number | null;
+  preferredResolution: number | null;
+  storageRootOverrideId: string | null;
+  storageRootOverridePath: string | null;
+}
+
 export interface TitleLibraryState {
+  /** Readonly stored automation settings; omission means an older server. */
+  automationPreferences?: TitleAutomationPreferences | null;
+  /** Explicit saved membership; owned files and legacy inLibrary never imply this. */
+  saved?: boolean;
+  savedId?: string | null;
+  savedRevision?: string | null;
+  automation?: { enabled: boolean; revision: string };
+  automationRevision?: string | null;
   inLibrary: boolean;
   watchListItemId: string | null;
   monitored: boolean;
@@ -233,6 +251,12 @@ export interface TitleExtrasPayload {
   airedEpisodes?: Record<string, number>;
   episodes: TitleEpisodeMeta[];
   moreLikeThis: TitleSimilar[];
+  /** Recommendation read facts are independent from episode/detail resolution. */
+  moreLikeThisProvider?: string | null;
+  moreLikeThisSupported?: boolean;
+  moreLikeThisComplete?: boolean;
+  moreLikeThisStale?: boolean;
+  moreLikeThisError?: { code: string; message: string; retryAt?: string | null } | null;
 
   partOf?: TitleSimilar;
 

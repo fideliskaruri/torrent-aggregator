@@ -14,7 +14,7 @@ export function DownloadTransferList({ page }: { page: Model }) {
   const hasNoDownloadsOrWanted = page.downloadable.length === 0 && page.wantedGroups.length === 0;
   return (
     <>
-      {hasNoDownloadsOrWanted && !page.loading ? (
+      {hasNoDownloadsOrWanted && (page.authoritative || !page.loading) ? (
         <div className="space-y-4">
           <TfEmptyState icon={HardDriveDownload} title="No downloads yet"
             description="Find a title and choose Download to see it here."
@@ -33,7 +33,7 @@ export function DownloadTransferList({ page }: { page: Model }) {
           <div className="surface overflow-hidden" data-client-table>
             <div className="hidden items-center gap-3 border-b border-border px-3 py-2 text-[12px] font-medium uppercase tracking-wide text-subtle-foreground sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto]">
               {page.filtered.length > 0 ? (
-                <Checkbox checked={page.allVisibleSelected} onCheckedChange={page.toggleSelectAll}
+                <Checkbox checked={page.allVisibleSelected ? true : page.someVisibleSelected ? "indeterminate" : false} onCheckedChange={page.toggleSelectAll}
                   aria-label="Select all" data-select-all />
               ) : <span aria-hidden className="size-4" />}
               <span>Name</span>
@@ -41,13 +41,14 @@ export function DownloadTransferList({ page }: { page: Model }) {
             </div>
             <div className="divide-y divide-border">
               {page.sortedGroups.map((group) => group.kind === "series" ? (
-                <DownloadGroupRow key={group.key} group={group} selected={page.selected}
+                <DownloadGroupRow key={group.key} group={group} selected={page.selected} pendingActions={page.pendingActions}
                   onToggleGroupSelect={page.toggleGroupSelect} onOpenDetails={page.openSeriesDialog}
                   onActionMany={(act, rows) => void page.actionMany(act, rows)}
                   onDeleteRequest={page.openDeleteDialog}
                   wantedGroups={page.wantedByWorkKey.get(group.key) ?? []} wantedState={page.wanted} />
               ) : (
                 <DownloadFilmRow key={group.torrent.transferId} torrent={group.torrent}
+                  pendingAction={page.pendingActions[group.torrent.transferId]}
                   isSelected={page.selected.has(group.torrent.transferId)}
                   highlighted={group.torrent.transferId === page.linkedTransferId}
                   openingHash={page.openingHash} onToggleSelect={page.toggleSelect}

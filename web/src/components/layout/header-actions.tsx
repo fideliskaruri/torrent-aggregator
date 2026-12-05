@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { CircleUser, Eye, LogOut, Search } from "lucide-react";
+import { CircleUser, Eye, LogOut, Search, Settings } from "lucide-react";
 import { NotificationBell } from "@/components/notifications/notification-feed";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -13,7 +13,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { signOut } from "@/lib/sign-out";
 import { HEADER_SEARCH_HREF, navActive } from "@/lib/navigation";
-import { setPreviewAsRequester } from "@/lib/capabilities";
+import { setPreviewAsRequester, useCapabilities } from "@/lib/capabilities";
+import { useContextPanels } from "./context-panels";
 import { openSearchOverlay } from "@/components/search/search-overlay";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,8 @@ export function HeaderActions({
   pathname: string;
 }) {
   const searchActive = navActive(pathname, HEADER_SEARCH_HREF);
+  const panels = useContextPanels();
+  const capabilities = useCapabilities();
 
   function onSearchClick(e: React.MouseEvent<HTMLAnchorElement>) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -44,7 +47,6 @@ export function HeaderActions({
 
   return (
     <div className="flex items-center gap-1 sm:gap-1.5 ml-auto shrink-0">
-      <NotificationBell />
       <Button
         asChild
         variant="outline"
@@ -71,22 +73,12 @@ export function HeaderActions({
           ) : null}
         </Link>
       </Button>
-      <Button
-        asChild
-        variant="ghost"
-        size="icon"
-        className={cn("md:hidden size-11", searchActive ? "bg-muted text-foreground" : "text-subtle-foreground")}
-      >
-        <Link
-          to={HEADER_SEARCH_HREF}
-          onClick={onSearchClick}
-          aria-label="Search"
-          aria-current={searchActive ? "page" : undefined}
-          data-search-trigger
-        >
-          <Search className="size-4" aria-hidden />
+      {capabilities.canManage && <Button asChild variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground">
+        <Link to="/settings" aria-label="Settings" data-settings-trigger onClick={(event) => panels?.open("settings", event)}>
+          <Settings className="size-5" aria-hidden />
         </Link>
-      </Button>
+      </Button>}
+      <NotificationBell />
       {showPreview && isDesktop ? (
         <Button
           type="button"

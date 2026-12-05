@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   AlertDialog,
@@ -18,6 +18,9 @@ import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { PlaybackUncheckedNote } from "@/components/tf/playback-unchecked-note";
+import { CurrentFilesConsent, useCurrentFilesConsent } from "@/components/tf/current-files-consent";
+import { DialogBodyLoading } from "@/components/ui/dialog-loading";
+import { SkeletonBlock } from "@/components/ui/loading";
 import { PlaybackUncheckedError } from "@/lib/api/delete-refusal";
 import {
   deleteCleanupItem,
@@ -67,6 +70,7 @@ export function CleanupSheet({
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [retry, setRetry] = useState<{ message: string; items: CleanupItem[] } | null>(null);
+  const deletingRef = useRef(false);
 
   const load = useCallback(async () => {
     setState({ status: "loading" });
@@ -96,6 +100,8 @@ export function CleanupSheet({
     [items, selected, scope],
   );
   const total = chosen.reduce((sum, item) => sum + freedBytes(item, scope), 0);
+  const [confirmCurrentFiles, setConfirmCurrentFiles] = useCurrentFilesConsent(open && confirming
+    ? `${scope}\u001f${(retry?.items ?? chosen).map((item) => item.workId).sort().join("\u001f")}` : null);
   const hasSeries = items.some((item) => item.kind === "series");
 
   function toggle(workId: string, checked: boolean) {
@@ -108,6 +114,8 @@ export function CleanupSheet({
   }
 
   async function remove(list: CleanupItem[] = chosen, deleteAnyway = false) {
+    if (deletingRef.current || !list.length) return;
+    deletingRef.current = true;
     setDeleting(true);
     const failed: string[] = [];
     const unchecked: CleanupItem[] = [];
@@ -116,10 +124,10 @@ export function CleanupSheet({
     let done = 0;
     for (const item of list) {
       try {
-        const result = await deleteCleanupItem(item, scope, deleteAnyway);
+        const result = await deleteCleanupItem(item, scope, deleteAnyway, confirmCurrentFiles);
         freed += result.freedBytes;
         if (result.failedFiles > 0)
-          failed.push(`Some files in ${item.title} could not be deleted. Close any player using them and try again.`);
+          failed.push(`${item.title}: ${result.failures.join(" ")}`);
         else done += 1;
       } catch (error) {
         if (error instanceof PlaybackUncheckedError) {
@@ -129,6 +137,7 @@ export function CleanupSheet({
       }
     }
     setDeleting(false);
+    deletingRef.current = false;
     if (unchecked.length > 0) setRetry({ message: uncheckedMessage, items: unchecked });
     else {
       setConfirming(false);
@@ -216,6 +225,7 @@ export function CleanupSheet({
             </AlertDialogDescription>
           </AlertDialogHeader>
           {retry ? <PlaybackUncheckedNote message={retry.message} /> : null}
+          <CurrentFilesConsent checked={confirmCurrentFiles} onCheckedChange={setConfirmCurrentFiles} disabled={deleting} />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -248,7 +258,12 @@ function CleanupBody({
   onToggle: (workId: string, checked: boolean) => void;
   onRetry: () => void;
 }) {
-  if (state.status === "loading") return <p className="p-4 text-sm text-subtle-foreground">Checking what you have watched…</p>;
+  if (state.status === "loading") return <DialogBodyLoading label="Checking what you have watched…">
+    {Array.from({ length: 3 }, (_, index) => <div key={index} className="flex items-center gap-3">
+      <SkeletonBlock className="size-5 shrink-0" /><SkeletonBlock className="h-14 w-10 shrink-0" />
+      <div className="flex-1 space-y-2"><SkeletonBlock className="h-4 w-4/5" /><SkeletonBlock className="h-3 w-1/2" /></div>
+    </div>)}
+  </DialogBodyLoading>;
 
   if (state.status === "error")
     return (

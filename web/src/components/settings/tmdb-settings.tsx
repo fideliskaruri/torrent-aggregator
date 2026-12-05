@@ -3,6 +3,8 @@ import { get, send } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ConfirmAction } from "@/components/tf/confirm-action";
+import { readJsonBody } from "@/lib/api-json";
 import { SettingsDisclosure } from "./settings-disclosure";
 import { toast } from "@/lib/toast";
 
@@ -31,14 +33,13 @@ export function TmdbSettings({ embedded = false, onChanged }: { embedded?: boole
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  async function update(action: "save" | "test" | "remove") {
-    if (action === "remove" && !window.confirm("Remove the saved TMDB key? Any environment key will be used instead.")) return;
+  async function update(action: "save" | "test") {
     setBusy(true);
     try {
       const response = await send(`/api/settings/tmdb${action === "test" ? "/test" : ""}`, {
-        method: action === "save" ? "PUT" : action === "test" ? "POST" : "DELETE",
+        method: action === "save" ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: action === "remove" ? undefined : JSON.stringify(key.trim() ? { apiKey: key } : {}),
+        body: JSON.stringify(key.trim() ? { apiKey: key } : {}),
       });
       const body = await response.json();
       if (!response.ok) throw new Error("Request failed");
@@ -50,10 +51,32 @@ export function TmdbSettings({ embedded = false, onChanged }: { embedded?: boole
         setStatus(body);
         setKey("");
         onChanged?.();
-        toast.success(action === "save" ? "TMDB key saved. It is active now." : "Saved TMDB key removed.");
+        toast.success("TMDB key saved. It is active now.");
       }
     } catch {
       toast.error(action === "save" ? "Could not save. Enter a usable TMDB key and try again." : "Could not complete the request. Try again.");
+    } finally { setBusy(false); }
+  }
+
+  // Removal keeps the caller-visible busy flag so the other commands lock while
+  // it runs. A refusal rethrows into ConfirmAction, which keeps the dialog open.
+  async function removeKey() {
+    setBusy(true);
+    try {
+      const response = await send("/api/settings/tmdb", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+      });
+      const body = await readJsonBody<Status & { message?: string; error?: string; detail?: string }>(response);
+      if (!response.ok) {
+        const message = [body?.message, body?.error, body?.detail]
+          .find((value) => typeof value === "string" && value.trim())?.trim();
+        throw new Error(message ?? "Could not remove the saved TMDB key. Try again.");
+      }
+      if (body) setStatus(body);
+      setKey("");
+      onChanged?.();
+      toast.success("Saved TMDB key removed.");
     } finally { setBusy(false); }
   }
 
@@ -79,8 +102,20 @@ export function TmdbSettings({ embedded = false, onChanged }: { embedded?: boole
           onClick={() => void update("save")}>Save</Button>
         <Button type="button" variant="secondary" data-tmdb-test aria-label="Test TMDB key" disabled={busy || (!key.trim() && !status?.configured)}
           onClick={() => void update("test")}>Test</Button>
-        <Button type="button" variant="ghost" data-tmdb-remove aria-label="Remove saved TMDB key" disabled={busy || status?.source !== "settings"}
-          onClick={() => void update("remove")}>Remove</Button>
+        <ConfirmAction
+          label="Remove"
+          title="Remove the saved TMDB key?"
+          description="Any environment key will be used instead."
+          confirmLabel="Remove"
+          variant="ghost"
+          confirmVariant="destructive"
+          buttonProps={{
+            "data-tmdb-remove": true,
+            "aria-label": "Remove saved TMDB key",
+            disabled: busy || status?.source !== "settings",
+          }}
+          onConfirm={removeKey}
+        />
       </div>
       {busy && status && <p role="status" className="text-sm">Updating TMDB settings…</p>}
       {error && <div role="alert" className="space-y-2 text-sm text-destructive">

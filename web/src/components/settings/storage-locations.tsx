@@ -9,14 +9,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
-  listJellyfinOrphanPaths,
-  listStorageRoots,
   removeRootFromJellyfin,
   removeStorageRoot,
   reorderStorageRoots,
@@ -24,25 +21,16 @@ import {
   updateStorageRoot,
   type JellyfinOrphanPath,
   type StorageRoot,
-  type StorageStatus,
 } from "@/lib/api/storage";
 import { StorageLocationDialog, type StorageDialogTarget } from "./storage-location-dialog";
 import { CleanupSheet } from "./cleanup-sheet";
+import { useStorageRoots } from "./use-storage-roots";
+export { useStorageRoots } from "./use-storage-roots";
 
-const POLL_MS = 10_000;
-
-const STATUS: Record<StorageStatus, { label: string; className: string }> = {
+const STATUS: Record<"online" | "offline", { label: string; className: string }> = {
   online: { label: "Online", className: "bg-success/15 text-success" },
   offline: { label: "Offline", className: "bg-destructive/15 text-destructive" },
-  full: { label: "Full", className: "bg-warning/15 text-warning" },
-  review: { label: "Check needed", className: "bg-warning/15 text-warning" },
-  off: { label: "Off", className: "bg-muted text-muted-foreground" },
 };
-
-type LoadState =
-  | { status: "loading" }
-  | { status: "error"; message: string }
-  | { status: "ready" };
 
 function move<T>(items: T[], from: number, to: number): T[] {
   const next = [...items];
@@ -55,64 +43,39 @@ function sameOrder(a: StorageRoot[], b: StorageRoot[]) {
   return a.length === b.length && a.every((root, index) => root.id === b[index].id);
 }
 
-export function useStorageRoots() {
-  const [roots, setRoots] = useState<StorageRoot[]>([]);
-  const [orphans, setOrphans] = useState<JellyfinOrphanPath[]>([]);
-  const [load, setLoad] = useState<LoadState>({ status: "loading" });
-  const pending = useRef(0);
+const automatic = (root: StorageRoot) => root.automaticPlacementAllowed !== false;
 
-  const refresh = useCallback(async () => {
-    try {
-      const [next, stale] = await Promise.all([
-        listStorageRoots(),
-        listJellyfinOrphanPaths().catch(() => null),
-      ]);
-      if (pending.current === 0) setRoots(next);
-      if (stale) setOrphans(stale);
-      setLoad({ status: "ready" });
-    } catch (error) {
-      setLoad((current) =>
-        current.status === "ready" ? current : { status: "error", message: (error as Error).message },
-      );
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-  useVisiblePoll(refresh, {
-    intervalMs: roots.some(root => root.enabled && root.status === "offline") ? 2_000 : POLL_MS,
-  });
-
-  const run = useCallback(
-    async (work: () => Promise<unknown>) => {
-      pending.current += 1;
-      try {
-        await work();
-        return true;
-      } catch (error) {
-        toast.error((error as Error).message);
-        return false;
-      } finally {
-        pending.current -= 1;
-        await refresh();
-      }
-    },
-    [refresh],
-  );
-
-  return { roots, setRoots, orphans, load, refresh, run, pending };
+/** Reorder only automatic slots, retaining the latest facts and every manual location. */
+function withAutomaticOrder(current: StorageRoot[], ordered: StorageRoot[]): StorageRoot[] | null {
+  const byId = new Map(current.filter(automatic).map((root) => [root.id, root]));
+  if (ordered.length !== byId.size || new Set(ordered.map((root) => root.id)).size !== byId.size ||
+      ordered.some((root) => !byId.has(root.id))) return null;
+  let index = 0;
+  return current.map((root) => automatic(root) ? byId.get(ordered[index++].id)! : root);
 }
 
 export function StorageLocations() {
-  const { roots, setRoots, orphans, load, refresh, run, pending } = useStorageRoots();
+  const { roots, setRoots, orphans, load, refresh, run, pending } = useStorageRoots({ includeJellyfinPaths: true });
   const [dialog, setDialog] = useState<StorageDialogTarget | null>(null);
+  const dialogSession = useRef(0);
+  const renderedDialogSession = dialogSession.current;
+  function openDialog(target: StorageDialogTarget) {
+    dialogSession.current += 1;
+    setDialog(target);
+  }
+  function closeDialog() {
+    dialogSession.current += 1;
+    setDialog(null);
+  }
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const committed = useRef<StorageRoot[]>([]);
   const latest = useRef(roots);
   latest.current = roots;
   const isPhone = useMediaQuery("(max-width: 767px)");
-  const reorderable = roots.length > 1;
+  const automaticRoots = roots.filter(automatic);
+  const manualRoots = roots.filter((root) => !automatic(root));
+  const reorderable = automaticRoots.length > 1;
+  const enabledAutomaticCount = automaticRoots.filter((root) => root.enabled).length;
 
   const orderWrites = useRef<Promise<void>>(Promise.resolve());
 
@@ -120,7 +83,10 @@ export function StorageLocations() {
   // until the queue drains; a failure reloads the saved order instead of rolling back to a stale copy.
   function saveOrder(next: StorageRoot[], previous: StorageRoot[]) {
     if (sameOrder(next, previous)) return;
-    setRoots(next);
+    const merged = withAutomaticOrder(latest.current, next);
+    if (!merged) { void refresh(); return; }
+    latest.current = merged;
+    setRoots(merged);
     pending.current += 1;
     const ids = next.map((root) => root.id);
     orderWrites.current = orderWrites.current.then(async () => {
@@ -135,12 +101,12 @@ export function StorageLocations() {
     });
   }
 
-  function moveBy(index: number, delta: number) {
+  function moveBy(id: string, delta: number) {
+    const current = latest.current.filter(automatic);
+    const index = current.findIndex((root) => root.id === id);
     const target = index + delta;
-    const current = latest.current;
-    if (target < 0 || target >= current.length) return;
+    if (index < 0 || target < 0 || target >= current.length) return;
     const next = move(current, index, target);
-    latest.current = next;
     saveOrder(next, current);
   }
 
@@ -160,47 +126,29 @@ export function StorageLocations() {
   }
 
   const adminMessage = needsAdminMessage(roots);
-  return (
-    <div className="space-y-3" data-storage-locations>
-      <div className="space-y-1">
-        <h3 className="text-sm font-medium">Storage locations</h3>
-        <p className="text-xs text-subtle-foreground">
-          {reorderable
-            ? "New downloads go to the first location with room. If it is full or unplugged, the next one is used."
-            : "Add another drive so downloads keep going when this one is full or unplugged."}
-        </p>
-        {adminMessage ? (
-          <p className="text-xs text-warning" data-root-jellyfin="needs-admin">
-            {adminMessage}
-          </p>
-        ) : null}
-      </div>
-
-      <Reorder.Group
-        axis="y"
-        values={roots}
-        onReorder={setRoots}
-        className="divide-y divide-border overflow-hidden rounded-lg border border-border"
-        as="ol"
-      >
-        {roots.map((root, index) => (
+  function renderRoot(root: StorageRoot, index: number, count: number) {
+    const isAutomatic = automatic(root);
+    const removable = !isAutomatic || (automaticRoots.length > 1 && (!root.enabled || enabledAutomaticCount > 1));
+    return (
           <StorageRow
             key={root.id}
             root={root}
             index={index}
-            count={roots.length}
-            reorderable={reorderable}
+            count={count}
+            reorderable={isAutomatic && reorderable}
+            manual={!isAutomatic}
+            removable={removable}
             isPhone={isPhone}
             onDragStart={() => {
-              committed.current = roots;
+              committed.current = latest.current.filter(automatic);
               pending.current += 1;
             }}
             onDragEnd={() => {
               pending.current -= 1;
-              void saveOrder(latest.current, committed.current);
+              void saveOrder(latest.current.filter(automatic), committed.current);
             }}
-            onMove={(delta) => moveBy(index, delta)}
-            onEdit={() => setDialog({ mode: "edit", root })}
+            onMove={(delta) => moveBy(root.id, delta)}
+            onEdit={() => openDialog({ mode: "edit", root })}
             onConfirm={() =>
               run(() =>
                 updateStorageRoot(root, {
@@ -245,8 +193,47 @@ export function StorageLocations() {
               run(async () => toast.success(await removeRootFromJellyfin(root.id)))
             }
           />
-        ))}
-      </Reorder.Group>
+    );
+  }
+  return (
+    <div className="space-y-3" data-storage-locations>
+      <div className="space-y-1">
+        <h3 className="text-sm font-medium">Storage locations</h3>
+        <p className="text-xs text-subtle-foreground">
+          {reorderable
+            ? "New downloads go to the first location with room. If it is full or unplugged, the next one is used."
+            : automaticRoots.length === 1
+              ? "Add another drive so downloads keep going when this one is full or unplugged."
+              : "Add a location for automatic downloads. Manual destinations are used only when chosen for a download."}
+        </p>
+        {adminMessage ? (
+          <p className="text-xs text-warning" data-root-jellyfin="needs-admin">
+            {adminMessage}
+          </p>
+        ) : null}
+      </div>
+
+      {automaticRoots.length > 0 ? <Reorder.Group
+        axis="y"
+        values={automaticRoots}
+        onReorder={(ordered) => {
+          const merged = withAutomaticOrder(latest.current, ordered);
+          if (!merged) return;
+          latest.current = merged;
+          setRoots(merged);
+        }}
+        className="divide-y divide-border overflow-hidden rounded-lg border border-border"
+        aria-label="Automatic download locations"
+        as="ol"
+      >
+        {automaticRoots.map((root, index) => renderRoot(root, index, automaticRoots.length))}
+      </Reorder.Group> : null}
+      {manualRoots.length > 0 ? <ol
+        aria-label="Manual download destinations"
+        className="divide-y divide-border overflow-hidden rounded-lg border border-border"
+      >
+        {manualRoots.map((root, index) => renderRoot(root, index, manualRoots.length))}
+      </ol> : null}
 
       <RemovedInJellyfin
         orphans={orphans.filter((orphan) => orphan.state === "removed-root")}
@@ -254,7 +241,7 @@ export function StorageLocations() {
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => setDialog({ mode: "add" })}>
+        <Button type="button" variant="outline" size="sm" onClick={() => openDialog({ mode: "add" })}>
           <Plus aria-hidden />
           Add location
         </Button>
@@ -264,10 +251,12 @@ export function StorageLocations() {
       </div>
 
       <StorageLocationDialog
+        key={renderedDialogSession}
         target={dialog}
-        onClose={() => setDialog(null)}
+        onClose={closeDialog}
         onSaved={() => {
-          setDialog(null);
+          // The accepted write still refreshes inventory; it only closes its own session.
+          if (dialogSession.current === renderedDialogSession) closeDialog();
           void refresh();
         }}
         run={run}
@@ -282,6 +271,8 @@ function StorageRow({
   index,
   count,
   reorderable,
+  manual,
+  removable,
   isPhone,
   onDragStart,
   onDragEnd,
@@ -298,6 +289,8 @@ function StorageRow({
   index: number;
   count: number;
   reorderable: boolean;
+  manual: boolean;
+  removable: boolean;
   isPhone: boolean;
   onDragStart: () => void;
   onDragEnd: () => void;
@@ -335,23 +328,15 @@ function StorageRow({
       setConfirming(false);
     }
   }
-  const status = STATUS[root.status];
+  const status = STATUS[root.online ? "online" : "offline"];
   const total = root.totalBytes ?? 0;
   const used = total > 0 && root.freeBytes !== null ? total - root.freeBytes : 0;
   const usedPercent = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
   const reservePercent = total > 0 ? Math.min(100 - usedPercent, (root.reserveBytes / total) * 100) : 0;
   const showArrows = reorderable && !isPhone;
 
-  return (
-    <Reorder.Item
-      value={root}
-      dragListener={false}
-      dragControls={controls}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      className="flex items-center gap-2 bg-card px-2 py-3 sm:gap-3 sm:px-3"
-      data-storage-root={root.id}
-    >
+  const content = (
+    <>
       {reorderable && !isPhone ? (
         <button
           type="button"
@@ -372,10 +357,19 @@ function StorageRow({
             <span ref={rootName} tabIndex={-1} className="truncate text-sm font-medium" title={root.path}>
               {root.path}
             </span>
+            {root.reviewRequired || root.status === "full" || !root.enabled ? (
+              <span className="shrink-0 text-xs text-warning">
+                {root.reviewRequired ? "Check needed" : !root.enabled ? "Disabled"
+                  : root.capacityReason === "limit" ? "Usage limit reached"
+                    : root.capacityReason === "reserve" ? "Free-space reserve reached"
+                      : root.capacityReason === "commitments" ? "Space reserved for downloads" : "Disk space low"}
+              </span>
+            ) : null}
             <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", status.className)}>
               {status.label}
             </span>
           </div>
+          {manual ? <p className="text-xs text-subtle-foreground">Manual destination</p> : null}
           {total > 0 ? (
             <div
               className="relative h-1.5 overflow-hidden rounded-full bg-muted"
@@ -401,6 +395,11 @@ function StorageRow({
               aria-disabled={confirming} aria-label={`Confirm ${root.path} is the right storage location`}>
               {confirming ? "Confirming…" : "Confirm location"}
             </button>
+          ) : null}
+          {root.enabled && root.status === "full" && (root.capacityReason === "limit" || root.capacityReason === "reserve") ? (
+            <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={onEdit}>
+              {root.capacityReason === "limit" ? "Increase limit" : "Adjust reserve"}
+            </Button>
           ) : null}
         </div>
         <JellyfinLine root={root} stillInJellyfin={stillInJellyfin} onSync={onJellyfinSync} onRemove={onJellyfinRemove} />
@@ -450,7 +449,7 @@ function StorageRow({
             </>
           ) : null}
           <DropdownMenuItem onSelect={onToggle}>{root.enabled ? "Turn off" : "Turn on"}</DropdownMenuItem>
-          {count > 1 ? (
+          {removable ? (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onSelect={onRemove}>
@@ -460,15 +459,22 @@ function StorageRow({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
-    </Reorder.Item>
+    </>
   );
+  const rowClass = "flex items-center gap-2 bg-card px-2 py-3 sm:gap-3 sm:px-3";
+  return manual ? <li className={rowClass} data-storage-root={root.id} data-manual-destination>
+    {content}
+  </li> : <Reorder.Item value={root} dragListener={false} dragControls={controls}
+    onDragStart={onDragStart} onDragEnd={onDragEnd} className={rowClass} data-storage-root={root.id}>
+    {content}
+  </Reorder.Item>;
 }
 
 function describe(root: StorageRoot): string {
   if (root.status === "offline")
     return "Unplugged or unreachable. Downloads for this drive wait and resume when it is back.";
   if (root.status === "review")
-    return root.lastError || "Cannot verify this storage location. Confirm it if it is the right drive.";
+    return root.lastError || "Confirm this storage location before downloads use it.";
   if (root.status === "off") return "Turned off. New downloads skip this location.";
   const parts: string[] = [];
   const free = formatBytes(root.freeBytes);
