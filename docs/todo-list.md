@@ -1,3 +1,11 @@
+## Current delivery status - 5 December 2026
+
+- [x] Download/finishing/deletion and connected-drive fixes shipped as 0.4.7 and installed through the in-app updater.
+- [x] Exact installed build, healthy startup, active-transfer resumption and preservation of all captured download/library IDs and user settings verified.
+- [x] Runtime behavior documented in download-lifecycle-current.md; measured evidence and limits are in release-0.4.7-verification.md.
+- Older unchecked publication/install entries below describe historical checkpoints; this release record supersedes them only for the covered fixes. Physical USB, power-loss and extended reliability remain unverified.
+- Released source: audit-runtime/deletion-performance, codex/release-0.4.7, tag v0.4.7. Other checkout source is not implicitly updated.
+
 # Todo list
 
 The working list the orchestrator keeps alongside its own tracking. Update it when work starts, lands or gets verified. Standing rules are in [rules.md](rules.md).

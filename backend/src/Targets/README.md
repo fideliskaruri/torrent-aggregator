@@ -1,10 +1,12 @@
 # Targets
 
+Current publication coordination and deletion contract: [download lifecycle shipped in 0.4.7](../../../docs/download-lifecycle-current.md).
+
 Targets skip items already recorded in the Library. The first full root scan and
 scheduler enablement remain required before automatic downloads can run.
 
 `TargetPipeline` owns accepted item intent and the bounded `PipelineWorker`. Its project
-references are exactly Domain, Find, Check, Plan, Engine, Library, Metadata and Store.
+references are Domain, Find, Plan, Engine, Library, Metadata and Store; the historical Check composition is not a separate project reference.
 HTTP performs validation and authorization only. `DiscoveryPlan` is the shared checked
 Find -> Check -> Plan composition used by the worker.
 
@@ -166,7 +168,7 @@ unlinking the foreign payload.
 Library/Store deduplicates identical source/final physical claims. Normal
 transfer filing therefore commits inventory and Done in one version-fenced
 transaction, with no second placement pipeline or synthetic watch intent.
-Pending in-place filing replays only after its recorded digest matches.
+Pending in-place filing replays only after guarded legacy-digest or original-torrent verification succeeds; persisted ownership metadata alone is not content proof.
 A truncated container requires an explicit Import pick rather than speculative
 ownership. Fresh HTTP recheck, finish, interrupted-filing restart and ordinary
 Sintel regression evidence is in `tools\.eadm2-proof\report.md`.

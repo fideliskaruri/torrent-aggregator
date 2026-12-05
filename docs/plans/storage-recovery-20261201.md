@@ -40,7 +40,8 @@ flowchart TD
 - [x] Final generated real host on 3991: initial automatic recovery; folder offline/return; wrong marker refusal/original return; healthy version stable. Both returns approximately 4.2 seconds, no confirmation, 24 missing records retained as per-file facts.
 - [x] Coordinator reviewed source and independently reran storage, writer, process-kill managed/raw recovery, final publication/HTTP deletion and substituted-file refusal. Evidence: `../handoffs/coordinator-verification-20261205.md`.
 - [x] Reproduced initial confirmation/save conflict fixed with an offline checkpoint, preserved prior identity, live-operation exclusion and safe marker replacement; final native and real-HTTP conflict/failure/retry checks passed. The same initial-save protection covers Add and default-root changes. See the final confirmation section of the coordinator handoff.
-- [ ] Physical USB/power-loss/non-Windows testing and installed update are not performed or claimed; they are outside this isolated source checkpoint.
+- [x] Subsequently authorized delivery: 0.4.7 published and installed through the updater on 5 December; exact installed build, startup and preserved downloads/settings verified. See `../release-0.4.7-verification.md`.
+- [ ] Physical USB/power-loss/non-Windows testing is not performed or claimed.
 
 ### Original slice ordering (historical planning record)
 

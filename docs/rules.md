@@ -1,5 +1,9 @@
 # Owner rules
 
+## Delivered update — 5 December 2026
+
+The owner explicitly authorized publication and in-app installation of the verified download/storage fixes. Release 0.4.7 is installed; exact build, startup and preserved downloads/settings were verified. See `release-0.4.7-verification.md` and `download-lifecycle-current.md`. This was one delivery authorization, not standing permission for future installed-app changes. Current canonical owner instructions are in the workspace entry point's `app/docs/rules.md`; newer instructions there supersede historical rules below, including removal of Requests in 0.4.6.
+
 Standing rules from the owner. Every agent reads this before starting work. When the owner complains or sets a new rule, add it here and add the follow-up work to [todo-list.md](todo-list.md).
 
 ## Product and UI

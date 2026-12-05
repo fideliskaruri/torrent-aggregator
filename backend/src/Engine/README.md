@@ -1,5 +1,8 @@
 # Probe metadata and observation
 
+Current completion/ownership contract: [download lifecycle shipped in 0.4.7](../../../docs/download-lifecycle-current.md).
+This supersedes unconditional digest requirements in the older proof descriptions below.
+
 Torrent HTTP metadata permits at most five redirects, including relative
 locations. Every HTTP(S) hop retains the public-address connection check and
 rejects embedded credentials. The whole chain, headers and body share one
@@ -68,7 +71,7 @@ Engine does not name media or reference Library.
 `PrepareFilingAsync` requires **every piece touching each requested file** to be
 hash-valid, stops and flushes the manager, unselects those files, and grants a permit.
 Other selected files remain attached, but cannot start during the permit. After
-Library has validated the drained file and persisted the rename intent and digest,
+Library has validated the drained file and persisted the rename intent and applicable verification receipt,
 `IEngineFilePublisher.PublishFilingAsync` uses MonoTorrent 3.0.2's
 `MoveFileAsync`: one same-directory, no-overwrite rename plus path rebind on its
 I/O loop. A separate `File.Move` while MonoTorrent still has the partial binding

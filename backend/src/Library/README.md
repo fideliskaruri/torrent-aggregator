@@ -1,12 +1,15 @@
 # Library placement and download filing
 
+Current ownership, deletion and root recovery contract: [download lifecycle shipped in 0.4.7](../../../docs/download-lifecycle-current.md).
+Older proof descriptions below retain their historical context; verification is no longer an unconditional full-file digest at every step.
+
 Library depends on **Domain only**. Placement chooses a validated enrolled root,
 pins series folders, preserves the existing Jellyfin kind folders and sanitized
 torrent leaf names, and reserves final/partial bindings. Existing final names are
 never adopted or overwritten. A reserve-full root returns `No drive has space`.
 
 `DownloadFiling` validates drained, hash-complete files, creates downloaded
-`MediaFile` proposals, handles interrupted publication from its stored digest,
+`MediaFile` proposals, handles interrupted publication through guarded legacy-digest or original-torrent verification,
 and deletes only the download's authorized paths after Engine drains. ISO,
 Matroska/WebM and AVI media dimensions are read with bounded container-header
 traversal, not ffmpeg. Resolution is derived
@@ -22,10 +25,10 @@ pack files stay attached and continue after acknowledgement.
 Store's Library download capability persists bindings, pins, rename intent and
 source/destination claims. It commits a filed binding, downloaded inventory, item
 completion and operation completion together. A crash after rename but before
-inventory is recovered only when the final file matches the recorded digest.
+inventory is recovered only after the final file passes its applicable guarded legacy-digest or original-torrent verification.
 Identical source/final paths reserve one physical claim. Hash-verified external
 files publish without a move or rename; pending in-place publication is recovered
-from that same recorded digest before inventory and Targets completion commit.
+through the same guarded recovery policy before inventory and Targets completion commit.
 The rebound final is never turned back into a `.partial` or re-downloaded.
 Unselected shared boundary fragments remain in hidden `.unwanted/<hash>` with
 `.ignore`; they are not visible to the simulated Jellyfin scan.
@@ -43,7 +46,7 @@ Owner-only `GET /api/library/delete` previews a `watchListItemId` and `scope`
 not release-name guesses. API removal delegates to Targets' public removal and
 download-file deletion APIs, which drain Engine before Library unlinks files.
 Counts include known partial siblings and the exact download's unwanted subtree.
-Recorded sidecars are digest-checked too. Empty-folder pruning only walks the
+Recorded sidecars follow the same explicit-versus-strict ownership policy. Empty-folder pruning only walks the
 removed files' ancestor chains, never recursively prunes other titles or a root.
 Already-cleared download bindings do not create phantom preview releases.
 
@@ -197,7 +200,7 @@ Completed scan proposals survive restart. Confirmed and dismissed items leave th
 pending projection, with decisions retained for audit. Interrupted scans are shown
 as failed and can be scanned again.
 
-Root reconciliation reuses marker/volume identity and mass-vanish protection.
+Complete import-scan reconciliation retains its missing-file safety checks. Ordinary root checks use matching marker/volume identity without treating mass absence as a different drive.
 Incomplete or offline scans mark files offline and cannot confirm missing files.
 A missing file stays owned until a second complete scan at least six hours later;
 only confirmed missing rows older than 30 days can be pruned. Returning files clear
