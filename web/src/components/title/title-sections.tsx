@@ -7,7 +7,7 @@ import { wantedRemoveDescription } from "@/components/wanted/wanted-actions";
 import type { TitleContentViewModel } from "./use-title-content-view-model";
 
 export function TitleSections({ model }: { model: TitleContentViewModel }) {
-  const { payload, seasons, activeSeason, rows, allRows, truncated, episodeListState, refreshing, season, statusFor, activeSeasonGrabStatus, gated, onSeasonChange, requestSeasonGrab, handleEpisodeListAction, caps, handleFindEpisodeSource, handlePickEpisodeRelease, handleWantedAction, removingEpisode, setRemovingEpisode, episodeName, workKey, removingBusy, confirmRemoveEpisode, similar, similarLoading, hint } = model;
+  const { payload, seasons, activeSeason, rows, allRows, truncated, episodeListState, refreshing, season, statusFor, gated, onSeasonChange, handleEpisodeListAction, caps, handleFindEpisodeSource, handlePickEpisodeRelease, handleWantedAction, removingEpisode, setRemovingEpisode, episodeName, workKey, removingBusy, confirmRemoveEpisode, similar, similarLoading, hint } = model;
   const hasBelowHero =
     payload.isSeries ||
     caps.canManage ||
@@ -34,10 +34,8 @@ export function TitleSections({ model }: { model: TitleContentViewModel }) {
             loadState={episodeListState}
             busy={rows.length === 0 && refreshing && season != null && season !== payload.season}
             statusFor={statusFor}
-            seasonGrabStatus={activeSeasonGrabStatus}
             gated={gated}
             onSeasonChange={onSeasonChange}
-            onSeasonGrab={requestSeasonGrab}
             onAction={handleEpisodeListAction}
             onFindAnother={caps.canDownload ? handleFindEpisodeSource : undefined}
             onPickRelease={caps.canDownload ? handlePickEpisodeRelease : undefined}

@@ -253,7 +253,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
       ) : null}
 
       <div
-        className="flex w-full min-w-0 items-center gap-2"
+        className="flex w-full min-w-0 flex-nowrap items-center gap-2"
         data-title-action-row
       >
         {/* ONE Primary CTA */}
@@ -268,7 +268,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
               disabled={openingFile !== null && openingFile !== "play"}
               label={playUrl ? "Play in Jellyfin" : "Play"}
               size="lg"
-              className="min-h-11 min-w-0 max-md:flex-1"
+              className="min-h-11 min-w-0 flex-1 md:flex-none"
               data-title-play-jellyfin={playUrl ? true : undefined}
               data-title-play-local={!playUrl ? true : undefined}
             />
@@ -276,7 +276,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
             <Button
               asChild
               size="lg"
-              className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[9rem]"
+              className="relative min-h-11 min-w-0 flex-1 md:min-w-[9rem] md:flex-none"
             >
               <Link
                 to="/downloads"
@@ -304,7 +304,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
               aria-busy={downloadStatus === "pending" || undefined}
               disabled={!downloadCanRun}
               onClick={() => onAction(downloadAction, DOWNLOAD_KEY, title)}
-              className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[9rem]"
+              className="relative min-h-11 min-w-0 flex-1 md:min-w-[9rem] md:flex-none"
             >
               <ButtonBody
                 pending={downloadStatus === "pending"}
@@ -334,7 +334,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
             onOpenNative={() => {}}
             label="Play in Jellyfin"
             size="lg"
-            className="min-h-11 min-w-0 max-md:flex-1"
+            className="min-h-11 min-w-0 flex-1 md:flex-none"
             data-title-play-jellyfin
           />
         ) : canGrabActiveSeason && activeSeason != null ? (
@@ -347,7 +347,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
             aria-busy={seriesSeasonGrabBusy || undefined}
             disabled={seriesSeasonGrabDisabled}
             onClick={() => requestSeasonGrab(activeSeason)}
-            className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[11rem]"
+            className="relative min-h-11 min-w-0 flex-1 md:min-w-[11rem] md:flex-none"
           >
             <ButtonBody
               pending={seriesSeasonGrabBusy}
@@ -368,7 +368,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
             aria-busy={discoveryPending || undefined}
             disabled={discoveryPending}
             onClick={() => void refetchExtras()}
-            className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[9rem]"
+            className="relative min-h-11 min-w-0 flex-1 md:min-w-[9rem] md:flex-none"
           >
             <ButtonBody
               pending={discoveryPending}
