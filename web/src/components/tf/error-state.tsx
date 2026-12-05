@@ -66,6 +66,8 @@ export function TfErrorState({
             variant="secondary"
             onClick={onRetry}
             disabled={retrying}
+            aria-busy={retrying || undefined}
+            data-retrying={retrying ? "" : undefined}
           >
             <RotateCw
               className={cn("size-3.5", retrying && "animate-spin")}

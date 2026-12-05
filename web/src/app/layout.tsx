@@ -13,7 +13,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { FeaturesProvider } from "@/lib/features";
 import { SessionProvider } from "@/lib/session";
-import { ShellGate } from "@/components/layout/shell-gate";
 import { PreviewBanner } from "@/components/layout/preview-banner";
 import { ContextPanelsProvider } from "@/components/layout/context-panels";
 import { ContextPanelHost } from "@/components/layout/context-panel-host";
@@ -43,7 +42,6 @@ export default function RootLayout() {
       <TooltipProvider delayDuration={300}>
       <AuthSessionProvider>
         <SessionProvider>
-        <ShellGate>
         <FeaturesProvider>
         <UiPreferencesProvider>
           <DownloadSetupProvider>
@@ -102,7 +100,6 @@ export default function RootLayout() {
           </DownloadSetupProvider>
         </UiPreferencesProvider>
         </FeaturesProvider>
-        </ShellGate>
         </SessionProvider>
       </AuthSessionProvider>
       </TooltipProvider>

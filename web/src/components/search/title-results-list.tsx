@@ -1,5 +1,7 @@
 import { SearchX } from "lucide-react";
 import { TfEmptyState } from "@/components/tf/empty-state";
+import { LoadingGlyph } from "@/components/ui/loading";
+import { cn } from "@/lib/utils";
 import type { TitleResult } from "./group-titles";
 import {
   TitleResultCard,
@@ -52,14 +54,31 @@ export function TitleResultsList({
   }
 
   return (
-    <div className="space-y-3" data-results-list>
-      {titles.map((title, i) => (
-        <TitleResultCard
-          key={title.key}
-          title={title}
-          featured={i === 0}
-        />
-      ))}
+    <div
+      className="space-y-3"
+      data-results-list
+      aria-busy={loading || undefined}
+      data-results-refining={loading ? "" : undefined}
+    >
+      {loading ? (
+        <div
+          className="flex items-center gap-2 text-xs text-muted-foreground"
+          role="status"
+          aria-live="polite"
+        >
+          <LoadingGlyph className="size-3.5 text-brand-foreground" />
+          <span>Searching for “{query.trim()}”…</span>
+        </div>
+      ) : null}
+      <div className={cn("space-y-3 transition-opacity duration-150", loading && "opacity-60")}>
+        {titles.map((title, i) => (
+          <TitleResultCard
+            key={title.key}
+            title={title}
+            featured={i === 0}
+          />
+        ))}
+      </div>
     </div>
   );
 }

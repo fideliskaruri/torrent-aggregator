@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -30,11 +31,13 @@ export interface SessionInfo {
   known: boolean;
   /** `/api/me` failed before it ever answered, so the role is unknown. */
   failed: boolean;
+  /** Static server features when `/api/me` carries them (null: ask `/api/features`). */
+  features: unknown | null;
   /** Asks `/api/me` again. */
   retry: () => void;
 }
 
-export type MeInfo = Pick<SessionInfo, "role" | "via" | "email" | "pendingRequests">;
+export type MeInfo = Pick<SessionInfo, "role" | "via" | "email" | "pendingRequests" | "features">;
 
 const SessionContext = createContext<SessionInfo>({
   role: "owner",
@@ -43,6 +46,7 @@ const SessionContext = createContext<SessionInfo>({
   pendingRequests: null,
   known: false,
   failed: false,
+  features: null,
   retry: () => {},
 });
 
@@ -52,6 +56,7 @@ export function parseMe(json: unknown): MeInfo {
     email?: unknown;
     role?: unknown;
     pendingRequests?: unknown;
+    features?: unknown;
   };
   const role: SessionRole = body.role === "requester" ? "requester" : "owner";
   return {
@@ -62,6 +67,7 @@ export function parseMe(json: unknown): MeInfo {
       role === "owner" && typeof body.pendingRequests === "number" && body.pendingRequests >= 0
         ? body.pendingRequests
         : null,
+    features: body.features && typeof body.features === "object" ? body.features : null,
   };
 }
 
@@ -79,8 +85,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const email = data?.email ?? null;
   const role = data?.role ?? "owner";
   const pendingRequests = data?.pendingRequests ?? null;
+  const features = data?.features ?? null;
   const known = data != null;
   const failed = data == null && settled;
+  const value = useMemo<SessionInfo>(
+    () => ({ role, via, email, pendingRequests, known, failed, features, retry: refetch }),
+    [role, via, email, pendingRequests, known, failed, features, refetch],
+  );
 
   useEffect(() => {
     // Sticky: once a page is known to be remote, a failed poll must not demote it to "unknown".
@@ -93,7 +104,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [data]);
 
   return (
-    <SessionContext.Provider value={{ role, via, email, pendingRequests, known, failed, retry: refetch }}>
+    <SessionContext.Provider value={value}>
       {children}
       <SessionExpiredPrompt />
     </SessionContext.Provider>

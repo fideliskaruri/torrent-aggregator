@@ -104,20 +104,32 @@ export function SettingsContent({ presentation = "page", section = "downloads", 
 }
 
 function SettingsSkeleton({ visible, panel = false }: { visible: boolean; panel?: boolean }) {
+  const show = panel || visible;
   return (
     <PageSkeletonFrame
       aria-label="Loading settings"
-      className={`${panel ? "p-5 w-full" : "container-app max-w-2xl py-6"} space-y-5 transition-opacity duration-150 ${visible ? "" : "opacity-0"}`}
+      className={`${panel ? "settings-workspace w-full" : "container-app settings-route-frame"} transition-opacity duration-150 ${show ? "" : "opacity-0"}`}
     >
       <h1 className="sr-only">Settings</h1>
-      <div className="surface space-y-4 p-4">
-        <SkeletonBlock className="h-5 w-36" />
-        <SkeletonBlock className="h-11 w-full" />
-        <SkeletonBlock className="h-11 w-48 max-w-full" />
-      </div>
-      <div className="surface space-y-4 p-4">
-        <SkeletonBlock className="h-5 w-36" />
-        <SkeletonBlock className="h-11 w-full" />
+      <div className={panel ? "settings-workspace" : "settings-workspace min-h-0 flex-1"}>
+        <div className="settings-category-rail" aria-hidden>
+          {Array.from({ length: 6 }, (_, i) => (
+            <SkeletonBlock key={i} className="h-9 w-24 md:w-full rounded-md" />
+          ))}
+        </div>
+        <div className="settings-category-body">
+          <div className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted/35 space-y-3 p-4">
+              <SkeletonBlock className="h-5 w-40" />
+              <SkeletonBlock className="h-10 w-full" />
+              <SkeletonBlock className="h-10 w-48 max-w-full" />
+            </div>
+            <div className="rounded-lg border border-border bg-muted/35 space-y-3 p-4">
+              <SkeletonBlock className="h-5 w-36" />
+              <SkeletonBlock className="h-10 w-full" />
+            </div>
+          </div>
+        </div>
       </div>
     </PageSkeletonFrame>
   );
