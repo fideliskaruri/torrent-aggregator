@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApiQuery } from "@/hooks/use-api-query";
 import { send } from "@/lib/api";
+import { useSseConnected } from "@/lib/live-events";
 import { useSessionInfo } from "@/lib/session";
 import { toast } from "@/lib/toast";
 import { removeSavedWatchlistItem } from "@/lib/api/watchlist";
@@ -45,15 +46,16 @@ export function useWatchlist() {
   }, [scope]);
   const owns = (captured: Scope) => captured.alive && scopeRef.current === captured;
 
+  const sseConnected = useSseConnected();
   const owner = useApiQuery<WatchlistResponse>(
     "/api/watchlist/saved",
-    { refreshMs: 30_000, emptyOnUnauthorized: false, dataIdentity: identity },
+    { refreshMs: sseConnected ? 0 : 30_000, emptyOnUnauthorized: false, dataIdentity: identity },
   );
   const ownerItems = owner.data?.items ?? [];
   // Local rendering never waits for optional Jellyfin HTTP.
   const watchState = useApiQuery<{ items: LibraryWatchState[] }>(
     ownerItems.length > 0 ? "/api/library/watch-state" : null,
-    { refreshMs: 30_000, dataIdentity: `${identity}:${ownerItems.map((item) => item.id).join("\n")}` },
+    { refreshMs: sseConnected ? 0 : 30_000, dataIdentity: `${identity}:${ownerItems.map((item) => item.id).join("\n")}` },
   );
   const [acknowledgements, setAcknowledgements] = useState<Acknowledgements>(() => ({ scope, rows: new Map() }));
   const localItems = useMemo(() => {

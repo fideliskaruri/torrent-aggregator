@@ -11,6 +11,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { browseReleaseGate } from "@/lib/browse/release-status";
 import { ReleaseGateChip } from "./release-gate-chip";
 import { cardActionLabel } from "./card-action-label";
+import { titleRouteState } from "@/components/title/title-preview";
+import { titlePrefetchHandlers } from "@/lib/prefetch";
 
 export interface HeroBannerProps {
   pick: HeroPick;
@@ -86,6 +88,14 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
           {titleHref ? (
             <Link
               to={titleHref}
+              state={titleRouteState({
+                title: item.title,
+                year: item.year ?? null,
+                posterUrl: item.posterUrl,
+                backdropUrl: item.backdropUrl,
+                mediaType: item.mediaType,
+              })}
+              {...titlePrefetchHandlers(titleHref)}
               id="browse-hero-title"
               title={item.title}
               aria-label={item.title}

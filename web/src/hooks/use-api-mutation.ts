@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, send } from "@/lib/api";
+import { invalidateSwrCache } from "@/lib/swr-cache";
 
 /**
  * One command endpoint. Safe against double clicks and overlapping calls:
@@ -46,6 +47,7 @@ export function useApiMutation<TBody, TResult>(
           if (!result.ok) {
             throw result.error ?? new ApiError(`Request failed (${result.status})`, result.status);
           }
+          invalidateSwrCache(path);
           return result.data;
         } catch (cause) {
           if (mountedRef.current && ticket === latestRef.current) {

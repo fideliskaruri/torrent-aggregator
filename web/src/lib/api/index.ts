@@ -18,6 +18,15 @@ export interface ApiResponse<T> extends Response {
 }
 
 type RequestOptions = Omit<RequestInit, "body">;
+type MutationListener = (path: string, method: string) => void;
+const mutationListeners = new Set<MutationListener>();
+
+export function onApiMutationSuccess(listener: MutationListener): () => void {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
 
 export function get<T = unknown>(
   path: string,
@@ -53,7 +62,12 @@ export function send<T = unknown>(
     }
   }
 
-  return request<T>(path, { ...options, headers, method, body: requestBody });
+  return request<T>(path, { ...options, headers, method, body: requestBody }).then((res) => {
+    if (res.ok && method.toUpperCase() !== "GET" && method.toUpperCase() !== "HEAD") {
+      for (const listener of mutationListeners) listener(path, method);
+    }
+    return res;
+  });
 }
 
 async function request<T>(

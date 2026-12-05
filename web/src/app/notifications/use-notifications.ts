@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useApiQuery } from "@/hooks/use-api-query";
 import { send } from "@/lib/api";
+import { useSseConnected } from "@/lib/live-events";
 import { useSessionInfo } from "@/lib/session";
 
 export const NOTIFICATIONS_CHANGED = "tf:notifications-read";
@@ -45,9 +46,10 @@ function parseNotifications(json: unknown): NotificationResponse {
 
 export function useNotifications() {
   const session = useSessionInfo();
+  const sseConnected = useSseConnected();
   const actorKey = JSON.stringify([session.via, session.email]);
   const source = useApiQuery<NotificationResponse>("/api/notifications", {
-    refreshMs: 15_000,
+    refreshMs: sseConnected ? 0 : 15_000,
     emptyOnUnauthorized: false,
     select: parseNotifications,
     dataIdentity: actorKey,

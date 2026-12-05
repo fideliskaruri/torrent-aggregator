@@ -8,6 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { browseReleaseGate } from "@/lib/browse/release-status";
+import { titleRouteState } from "@/components/title/title-preview";
+import { titlePrefetchHandlers } from "@/lib/prefetch";
 import { SearchTitleAction } from "./search-title-action";
 
 interface TitleResultCardProps {
@@ -115,8 +117,26 @@ export function TitleResultCard({
         title.href && "group-hover:ring-foreground/25",
       )}
     >
-      {title.href ? <Link to={title.href} aria-label={accessibleName} data-card-target="title"
-        className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">{body}</Link> : body}
+      {title.href ? (
+        <Link
+          to={title.href}
+          state={titleRouteState({
+            title: title.name,
+            year: title.year,
+            posterUrl: title.posterUrl,
+            mediaType: title.mediaType,
+            format: title.format,
+            isSeries: title.isSeries,
+            overview: title.overview,
+          })}
+          {...titlePrefetchHandlers(title.href)}
+          aria-label={accessibleName}
+          data-card-target="title"
+          className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {body}
+        </Link>
+      ) : body}
       {title.href ? <SearchTitleAction title={title} /> : null}
     </Card>
   );

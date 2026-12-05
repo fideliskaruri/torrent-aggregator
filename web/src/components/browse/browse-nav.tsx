@@ -13,6 +13,7 @@ import {
   browseHref,
   type BrowseQuery,
 } from "@/lib/browse/views";
+import { navPrefetchHandlers } from "@/lib/prefetch";
 import { cn } from "@/lib/utils";
 
 const focusRing =
@@ -60,6 +61,7 @@ export function GenreFilters({
               <li key={view.id}>
                 <Link
                   to={browseHref(view.id)}
+                  {...navPrefetchHandlers(browseHref(view.id))}
                   aria-current={active ? (query.genre ? "true" : "page") : undefined}
                   className={sectionClass(active)}
                   data-browse-type={view.id}

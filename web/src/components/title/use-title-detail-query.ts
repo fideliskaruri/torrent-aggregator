@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useApiQuery } from "@/hooks/use-api-query";
 import { useCapabilities } from "@/lib/capabilities";
+import { subscribeLiveEvents, useSseConnected } from "@/lib/live-events";
 import { type TitleActionStatus } from "./title-actions";
 import { type SeasonGrabStatus } from "./season-grab-state";
 import { resolveInitialSeason, resolveSeasonOnPropsChange } from "./season-persistence";
@@ -166,6 +167,7 @@ export function useTitleDetailQuery(props: TitleDetailProps) {
     if (titleNeedsTransferPoll(rawData)) startTransferPoll();
   }, [rawData, startTransferPoll]);
 
+  const sseConnected = useSseConnected();
   const progressUrl = caps.canSeeTransfers && transferPoll.active
     ? `/api/title/${encodeURIComponent(props.workKey)}/progress?session=${transferPoll.session}`
     : null;
@@ -173,9 +175,22 @@ export function useTitleDetailQuery(props: TitleDetailProps) {
     data: progress,
     error: progressError,
     settled: progressSettled,
+    refetch: refetchProgress,
   } = useApiQuery<TitleProgressPayload>(progressUrl, {
-    refreshMs: transferPoll.active ? 2_500 : 0,
+    refreshMs: transferPoll.active && !sseConnected ? 2_500 : 0,
+    freshMs: 0,
   });
+  useEffect(() => {
+    if (!transferPoll.active) return;
+    return subscribeLiveEvents((event) => {
+      if (
+        event.type === "downloads" ||
+        (event.type === "title" && (!event.workKey || event.workKey.toLowerCase() === props.workKey.toLowerCase()))
+      ) {
+        refetchProgress();
+      }
+    });
+  }, [transferPoll.active, props.workKey, refetchProgress]);
   useEffect(() => {
     if (!progressSettled || progressError || !progress) return;
     setCurrentProgress({

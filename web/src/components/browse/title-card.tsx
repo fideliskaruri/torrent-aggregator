@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadingGlyph } from "@/components/ui/loading";
+import { titleRouteState } from "@/components/title/title-preview";
+import { titlePrefetchHandlers } from "@/lib/prefetch";
 import { AvailabilityChip } from "./availability-chip";
 import { MediaPoster, MediaPosterCaption, MediaPosterSkeleton, RAIL_CARD_WIDTH } from "./media-poster-card";
 import { ReleaseGateChip } from "./release-gate-chip";
@@ -177,6 +179,14 @@ export function TitleCard({
       <div className="group relative">
         <Link
           to={item.href}
+          state={titleRouteState({
+            title: item.title,
+            year: item.year ?? null,
+            posterUrl: item.posterUrl,
+            backdropUrl: item.backdropUrl,
+            mediaType: item.mediaType,
+          })}
+          {...titlePrefetchHandlers(item.href)}
           data-rail-card
           data-card-target="title"
           aria-label={accessibleName}

@@ -1,4 +1,5 @@
 import { Search } from "lucide-react";
+import { useLocation } from "react-router";
 import { send } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { openReleasePicker } from "@/components/releases/release-picker-store";
 import { TfEmptyState } from "@/components/tf/empty-state";
 import { TfErrorState } from "@/components/tf/error-state";
 import { TitleDetailSkeleton } from "./title-detail-skeleton";
+import { readTitlePreviewState, TitlePreviewHero } from "./title-preview";
 import type { TitleDetailProps } from "./title-props";
 import { useTitleDetailQuery } from "./use-title-detail-query";
 import { useTitleDetailActions } from "./use-title-detail-actions";
@@ -53,9 +55,11 @@ export function TitleDetail(props: TitleDetailProps) {
     findingAnother,
     setFindingAnother,
   } = detail;
+  const location = useLocation();
+  const preview = readTitlePreviewState(location.state);
   const pendingInitial = loading && !data;
-  const showSkeleton = useStableLoading(pendingInitial, {
-    terminal: Boolean(error && !data),
+  const showSkeleton = useStableLoading(pendingInitial && !preview, {
+    terminal: Boolean((error && !data) || preview),
   });
   const pickOwnRelease = () => {
     if (!findAnother || !data?.workKey) return;
@@ -78,7 +82,9 @@ export function TitleDetail(props: TitleDetailProps) {
       className="flex min-h-[calc(100dvh_-_var(--header-h)_-_var(--mobile-nav-h)_-_var(--safe-bottom))] min-w-0 flex-col md:min-h-[calc(100dvh_-_var(--header-h)_-_3.5rem)]"
       data-title-detail
     >
-      {showSkeleton ? (
+      {pendingInitial && preview ? (
+        <TitlePreviewHero preview={preview} props={props} />
+      ) : showSkeleton ? (
         <TitleDetailSkeleton
           mediaType={props.mediaType}
           format={props.format}

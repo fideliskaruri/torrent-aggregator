@@ -9,6 +9,8 @@ import { RailStrip } from "@/components/browse/rail";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { titlePath } from "@/components/title/work-key";
+import { titleRouteState } from "@/components/title/title-preview";
+import { titlePrefetchHandlers } from "@/lib/prefetch";
 
 /**
  * One rail of suggestions, headed with the library title that explains it.
@@ -136,6 +138,15 @@ export function RecommendationRailSection({
             {titleHref ? (
               <Link
                 to={titleHref}
+                state={titleRouteState({
+                  title: item.title,
+                  year: item.year ?? null,
+                  posterUrl: item.posterUrl,
+                  mediaType: item.titleMediaType ?? item.mediaType,
+                  format: item.format,
+                  isSeries: item.isSeries,
+                })}
+                {...titlePrefetchHandlers(titleHref)}
                 data-rail-card
                 data-card-target="title"
                 className="block min-h-[44px] rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-background"
