@@ -30,62 +30,17 @@ export interface StorageRoot {
   committedBytes: number;
   reservedBytes?: number;
   capacityReason?: "disk" | "reserve" | "commitments" | "limit" | null;
-  maxAllocatedBytes: number | null;
   usedBytes: number;
   /** The space kept free right now, including the automatic default. */
   reserveBytes: number;
   /** What the owner set; 0 means automatic. */
   reserveSetting: number;
   missingCount: number;
-  jellyfin: StorageJellyfin;
-}
-
-export interface StorageJellyfin {
-  state: "off" | "pending" | "registered" | "indexed" | "failed";
-  libraries: string[];
-  message: string | null;
-}
-
-export interface JellyfinOrphanPath {
-  rootId: string;
-  libraryName: string;
-  path: string;
-  state: "off" | "removed-root";
-}
-
-/** Null when Jellyfin could not be asked, so callers keep the list they already show. */
-export async function listJellyfinOrphanPaths(): Promise<JellyfinOrphanPath[] | null> {
-  const response = await get<{ paths: JellyfinOrphanPath[] }>("/api/jellyfin/orphan-paths");
-  return response.ok && response.data ? response.data.paths : null;
-}
-
-export async function syncRootToJellyfin(rootId: string): Promise<StorageJellyfin> {
-  const response = await send<{ jellyfin?: StorageJellyfin; message?: string }>(
-    `/api/library/roots/${encodeURIComponent(rootId)}/jellyfin/sync`,
-    { method: "POST" },
-  );
-  const status = response.data?.jellyfin;
-  if (status?.state === "failed") throw new Error(status.message ?? "Jellyfin did not take the folder. Try again.");
-  if (response.error || !status)
-    throw new Error(failureMessage(response.data, "Could not reach Jellyfin. Check that it is running and try again."));
-  return status;
-}
-
-export async function removeRootFromJellyfin(rootId: string): Promise<string> {
-  const response = await send<{ removed?: number; failed?: number; message?: string }>(
-    `/api/library/roots/${encodeURIComponent(rootId)}/jellyfin/remove`,
-    { method: "POST" },
-  );
-  const message = response.data?.message ?? "Could not reach Jellyfin. Check that it is running and try again.";
-  if (response.error || !response.data || (response.data.removed ?? 0) === 0 || (response.data.failed ?? 0) > 0)
-    throw new Error(message);
-  return message;
 }
 
 export interface StorageRootEdit {
   kinds: LibraryKind[];
   reserveBytes: number;
-  maxAllocatedBytes: number | null;
   enabled: boolean;
   confirmIdentity?: boolean;
 }
@@ -119,8 +74,8 @@ export async function listStorageRoots(signal?: AbortSignal): Promise<StorageRoo
   return [...response.data.roots].sort((a, b) => a.priority - b.priority);
 }
 
-export function addStorageRoot(path: string, kinds: LibraryKind[], reserveBytes = 0, maxAllocatedBytes: number | null = null) {
-  return rootCall("/api/library/roots", "POST", { path, kinds, reserveBytes, maxAllocatedBytes });
+export function addStorageRoot(path: string, kinds: LibraryKind[], reserveBytes = 0) {
+  return rootCall("/api/library/roots", "POST", { path, kinds, reserveBytes });
 }
 
 export function updateStorageRoot(root: StorageRoot, edit: StorageRootEdit) {
@@ -130,8 +85,6 @@ export function updateStorageRoot(root: StorageRoot, edit: StorageRootEdit) {
     kinds: edit.kinds,
     reserveBytes: edit.reserveBytes,
     enabled: edit.enabled,
-    maxAllocatedBytes: edit.maxAllocatedBytes,
-    clearMaxAllocatedBytes: edit.maxAllocatedBytes === null,
     confirmIdentity: edit.confirmIdentity ?? false,
   });
 }

@@ -1,21 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApiQuery } from "@/hooks/use-api-query";
 import { send } from "@/lib/api";
-import { parseLibrary } from "@/lib/requests";
 import { useSessionInfo } from "@/lib/session";
 import { toast } from "@/lib/toast";
 import { removeSavedWatchlistItem } from "@/lib/api/watchlist";
 import type { WatchlistItem, WatchlistResponse } from "@/lib/api/watchlist-types";
-
-type LibraryRow = {
-  key?: string;
-  id?: string;
-  workKey?: string | null;
-  title: string;
-  mediaType: string;
-  posterUrl: string | null;
-  year?: number | null;
-};
 
 export type WatchlistPatch = {
   id: string;
@@ -44,26 +33,9 @@ const validRevision = (value: string | null | undefined): value is string =>
   typeof value === "string" && /^[a-f\d]{64}$/i.test(value);
 const failureMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
-function readOnlyItem(row: LibraryRow): WatchlistItem {
-  return {
-    id: row.key ?? row.id ?? row.title,
-    workKey: row.workKey ?? row.key,
-    mediaType: row.mediaType,
-    externalId: "",
-    title: row.title,
-    posterUrl: row.posterUrl,
-    synopsis: null,
-    rating: null,
-    status: "available",
-    updatedAt: "",
-  };
-}
-
-export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
+export function useWatchlist() {
   const session = useSessionInfo();
-  const canManage = ownerSession && !readOnly;
-  // Separates remote actors with the same role; preview role never grants access.
-  const identity = JSON.stringify([ownerSession, readOnly, session.role, session.via, session.email]);
+  const identity = JSON.stringify([session.via, session.email]);
   const scopeRef = useRef<Scope>({ identity, alive: true });
   if (scopeRef.current.identity !== identity) scopeRef.current = { identity, alive: true };
   const scope = scopeRef.current;
@@ -74,29 +46,17 @@ export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
   const owns = (captured: Scope) => captured.alive && scopeRef.current === captured;
 
   const owner = useApiQuery<WatchlistResponse>(
-    ownerSession ? "/api/watchlist/saved" : null,
+    "/api/watchlist/saved",
     { refreshMs: 30_000, emptyOnUnauthorized: false, dataIdentity: identity },
   );
-  const requester = useApiQuery<WatchlistResponse>(
-    ownerSession ? null : "/api/requester/library",
-    {
-      refreshMs: 60_000,
-      emptyOnUnauthorized: false,
-      dataIdentity: identity,
-      select: (json) => ({ items: parseLibrary(json).map(readOnlyItem) }),
-    },
-  );
-  const source = ownerSession ? owner : requester;
   const ownerItems = owner.data?.items ?? [];
   // Local rendering never waits for optional Jellyfin HTTP.
   const watchState = useApiQuery<{ items: LibraryWatchState[] }>(
-    canManage && ownerItems.length > 0 ? "/api/library/watch-state" : null,
+    ownerItems.length > 0 ? "/api/library/watch-state" : null,
     { refreshMs: 30_000, dataIdentity: `${identity}:${ownerItems.map((item) => item.id).join("\n")}` },
   );
   const [acknowledgements, setAcknowledgements] = useState<Acknowledgements>(() => ({ scope, rows: new Map() }));
   const localItems = useMemo(() => {
-    if (!ownerSession) return requester.data?.items ?? [];
-    if (readOnly) return ownerItems.map(readOnlyItem);
     if (acknowledgements.scope !== scope) return ownerItems;
     return ownerItems.flatMap((item) => {
       const ack = acknowledgements.rows.get(item.id);
@@ -104,7 +64,7 @@ export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
       if (!ack || owner.dataAttempt >= ack.readGeneration || item.savedRevision !== ack.revision) return [item];
       return ack.item ? [ack.item] : [];
     });
-  }, [ownerSession, requester.data, readOnly, owner.data, owner.dataAttempt, acknowledgements, scope]);
+  }, [owner.data, owner.dataAttempt, acknowledgements, scope]);
   const latestItems = useRef(localItems);
   latestItems.current = localItems;
   const pending = useRef(new Map<string, { scope: Scope; revision: string; promise: Promise<void>; token: object }>());
@@ -119,7 +79,6 @@ export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
   }, [scope, owner.dataAttempt]);
 
   const items = useMemo(() => {
-    if (!canManage) return localItems;
     const byId = new Map((watchState.error ? [] : watchState.data?.items ?? []).map((item) => [item.id, item]));
     return localItems.map((item) => {
       const { watchState: _watchState, jellyfinNextUp: _nextUp, jellyfin: _jellyfin, ...local } = item;
@@ -127,7 +86,7 @@ export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
       const extra = byId.get(item.id);
       return extra ? { ...local, watchState: extra.watchState, jellyfinNextUp: extra.jellyfinNextUp, jellyfin: extra.jellyfin } : local;
     });
-  }, [localItems, canManage, watchState.data, watchState.error]);
+  }, [localItems, watchState.data, watchState.error]);
 
   function acknowledge(captured: Scope, item: WatchlistItem, replacement: WatchlistItem | null) {
     if (!owns(captured)) return;
@@ -150,7 +109,7 @@ export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
     const item = latestItems.current.find((row) => row.id === body.id);
     const operation = { scope: captured };
     try {
-      if (!canManage || !owns(captured)) throw new Error("You cannot change this Watchlist.");
+      if (!owns(captured)) throw new Error("You cannot change this Watchlist.");
       if (!item || updating.current.get(body.id)?.scope === captured || pending.current.get(body.id)?.scope === captured)
         throw new Error("This title is changing. Refresh before editing it again.");
       const changesAutomation = body.monitored != null || body.fromSeason != null || body.fromEpisode != null;
@@ -208,7 +167,7 @@ export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
     const captured = scope;
     const item = latestItems.current.find((row) => row.id === id);
     const revision = savedRevision ?? item?.savedRevision;
-    if (!canManage || !owns(captured)) return Promise.reject(new Error("You cannot change this Watchlist."));
+    if (!owns(captured)) return Promise.reject(new Error("You cannot change this Watchlist."));
     const existing = pending.current.get(id);
     if (existing?.scope === captured && existing.revision === revision) return existing.promise;
     if (!item || item.saved !== true || item.savedId !== id || !validRevision(revision) || item.savedRevision !== revision) {
@@ -266,10 +225,10 @@ export function useWatchlist(ownerSession: boolean, readOnly: boolean) {
 
   return {
     items,
-    query: source,
+    query: owner,
     update,
     remove,
     removeMany,
-    refresh: () => { source.refetch(); watchState.refetch(); },
+    refresh: () => { owner.refetch(); watchState.refetch(); },
   };
 }

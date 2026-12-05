@@ -8,7 +8,6 @@ import {
 } from "react-router";
 import RootLayout from "@/app/layout";
 import { NotFoundPage } from "@/app/not-found";
-import { CapabilityGuard } from "@/components/layout/capability-guard";
 import { TfEmptyState } from "@/components/tf/empty-state";
 import { isChunkLoadError, reloadForNewBuild } from "@/lib/chunk-reload";
 import { RefreshCw, TriangleAlert } from "lucide-react";
@@ -68,25 +67,23 @@ const routes: RouteObject[] = [
     children: [
       {
         errorElement: <RouteBoundary />,
-        // One guard for every page: routes someone can't use show "Not available" instead of mounting.
-        Component: CapabilityGuard,
         children: [
           { index: true, ...page(() => import("@/app/page")) },
           { path: "search", ...page(() => import("@/app/search/page")) },
           { path: "everything", ...page(() => import("@/app/everything/page")) },
-          { path: "library", ...page(() => import("@/app/watchlist/page")) },
+          { path: "library", element: <Navigate to="/watchlist" replace /> },
           { path: "watchlist", ...page(() => import("@/app/watchlist/page")) },
-          { path: "watch-later", ...page(() => import("@/app/watchlist/page")) },
+          { path: "watch-later", element: <Navigate to="/watchlist" replace /> },
           { path: "watch/*", element: <Navigate to="/" replace /> },
           { path: "title/:workKey", ...page(() => import("@/app/title/[workKey]/page")) },
           { path: "downloads", ...page(() => import("@/app/downloads/page")) },
           { path: "notifications", ...page(() => import("@/app/notifications/page")) },
           { path: "client", ...page(() => import("@/app/client/page")) },
-          { path: "rules", ...page(() => import("@/app/rules/page")) },
+          { path: "rules", element: <Navigate to="/" replace /> },
           { path: "requests/*", element: <Navigate to="/" replace /> },
           { path: "settings", ...page(() => import("@/app/settings/page")) },
           { path: "settings/library", ...page(() => import("@/app/settings/library/page")) },
-          { path: "about", ...page(() => import("@/app/about/page")) },
+          { path: "about", element: <Navigate to="/settings" replace /> },
           { path: "*", Component: NotFoundPage },
         ],
       },

@@ -53,7 +53,6 @@ export function StorageLocationDialog({
   const [path, setPath] = useState("");
   const [kinds, setKinds] = useState<LibraryKind[]>(ALL_KINDS);
   const [keepFree, setKeepFree] = useState("");
-  const [useAtMost, setUseAtMost] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -62,15 +61,11 @@ export function StorageLocationDialog({
     setPath(root?.path ?? "");
     setKinds(root?.kinds ?? ALL_KINDS);
     setKeepFree(toGb(root?.reserveSetting ?? null));
-    setUseAtMost(toGb(root?.maxAllocatedBytes ?? null));
   }, [target, root]);
 
   const reserveSetting = root?.reserveSetting ?? null;
-  const maxAllocated = root?.maxAllocatedBytes ?? null;
   const reserve = root && keepFree === toGb(reserveSetting) ? (reserveSetting || null) : toBytes(keepFree);
-  const cap = root && useAtMost === toGb(maxAllocated) ? maxAllocated : toBytes(useAtMost);
-  const invalid =
-    kinds.length === 0 || Number.isNaN(reserve) || Number.isNaN(cap) || (!root && !path.trim());
+  const invalid = kinds.length === 0 || Number.isNaN(reserve) || (!root && !path.trim());
 
   function toggleKind(kind: LibraryKind, checked: boolean) {
     setKinds((current) =>
@@ -85,12 +80,11 @@ export function StorageLocationDialog({
         await updateStorageRoot(root, {
           kinds,
           reserveBytes: reserve ?? 0,
-          maxAllocatedBytes: cap,
           enabled: root.enabled,
         });
         return;
       }
-      await addStorageRoot(path.trim(), kinds, reserve ?? 0, cap);
+      await addStorageRoot(path.trim(), kinds, reserve ?? 0);
       toast.success(`Added ${path.trim()}`);
     });
     setSaving(false);
@@ -151,28 +145,16 @@ export function StorageLocationDialog({
               ) : null}
             </fieldset>
 
-            <div className="grid grid-cols-2 gap-4">
-              <FormField label="Keep free (GB)" htmlFor="storage-keep-free" hint="Leave empty for automatic.">
-                <Input
-                  id="storage-keep-free"
-                  inputMode="numeric"
-                  value={keepFree}
-                  onChange={(event) => setKeepFree(event.target.value)}
-                  placeholder="Automatic"
-                  aria-invalid={Number.isNaN(reserve)}
-                />
-              </FormField>
-              <FormField label="Use at most (GB)" htmlFor="storage-cap" hint="Leave empty for no limit.">
-                <Input
-                  id="storage-cap"
-                  inputMode="numeric"
-                  value={useAtMost}
-                  onChange={(event) => setUseAtMost(event.target.value)}
-                  placeholder="No limit"
-                  aria-invalid={Number.isNaN(cap)}
-                />
-              </FormField>
-            </div>
+            <FormField label="Keep free (GB)" htmlFor="storage-keep-free" hint="Leave empty for automatic.">
+              <Input
+                id="storage-keep-free"
+                inputMode="numeric"
+                value={keepFree}
+                onChange={(event) => setKeepFree(event.target.value)}
+                placeholder="Automatic"
+                aria-invalid={Number.isNaN(reserve)}
+              />
+            </FormField>
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={onClose}>

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { MaxActiveDownloadsControl, MIN_ACTIVE_DOWNLOADS, MAX_ACTIVE_DOWNLOADS } from "@/components/settings/max-active-downloads";
-import { DownloadRecovery } from "@/components/settings/download-recovery";
 import { SettingsDisclosure } from "@/components/settings/settings-disclosure";
 import { StorageLocations } from "@/components/settings/storage-locations";
 import type { SettingsPatch } from "./settings-types";
@@ -53,7 +52,6 @@ export function DownloadSettingsSection({
       onToggle={() => setOpen((value) => !value)}
     >
       <div className="space-y-5" data-settings-downloads>
-        <DownloadRecovery revision={settings.baseDownloadPath ?? undefined} />
         <StorageLocations />
         <FormField label="Downloads at once" htmlFor="max-active-downloads">
           <div className="flex flex-wrap items-center gap-3">

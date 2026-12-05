@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { CircleUser, Eye, LogOut, Search, Settings } from "lucide-react";
+import { CircleUser, LogOut, Search, Settings } from "lucide-react";
 import { NotificationBell } from "@/components/notifications/notification-feed";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { signOut } from "@/lib/sign-out";
 import { HEADER_SEARCH_HREF, navActive } from "@/lib/navigation";
-import { setPreviewAsRequester, useCapabilities } from "@/lib/capabilities";
 import { useContextPanels } from "./context-panels";
 import { openSearchOverlay } from "@/components/search/search-overlay";
 import { cn } from "@/lib/utils";
@@ -22,22 +21,17 @@ export function HeaderActions({
   email,
   isDesktop,
   showAccount,
-  showPreview,
-  showPreviewLabel,
   showSearchLabel,
   pathname,
 }: {
   email: string | null;
   isDesktop: boolean;
   showAccount: boolean;
-  showPreview: boolean;
-  showPreviewLabel: boolean;
   showSearchLabel: boolean;
   pathname: string;
 }) {
   const searchActive = navActive(pathname, HEADER_SEARCH_HREF);
   const panels = useContextPanels();
-  const capabilities = useCapabilities();
 
   function onSearchClick(e: React.MouseEvent<HTMLAnchorElement>) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -73,26 +67,12 @@ export function HeaderActions({
           ) : null}
         </Link>
       </Button>
-      {capabilities.canManage && <Button asChild variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground">
+      <Button asChild variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground">
         <Link to="/settings" aria-label="Settings" data-settings-trigger onClick={(event) => panels?.open("settings", event)}>
           <Settings className="size-5" aria-hidden />
         </Link>
-      </Button>}
+      </Button>
       <NotificationBell />
-      {showPreview && isDesktop ? (
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => setPreviewAsRequester(true)}
-          data-preview-toggle
-          aria-label="View as guest"
-          title="See the app the way people you share it with do"
-          className="hidden md:inline-flex h-9 min-w-9 pointer-coarse:h-11 pointer-coarse:min-w-11 shrink-0 px-2.5 text-[12px] text-subtle-foreground hover:text-muted-foreground"
-        >
-          <Eye className="size-3.5 shrink-0" aria-hidden />
-          {showPreviewLabel ? <span aria-hidden>View as guest</span> : null}
-        </Button>
-      ) : null}
       {showAccount && isDesktop ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

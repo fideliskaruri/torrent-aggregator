@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { CircleUser, Eye, LogOut, MoreHorizontal, Search } from "lucide-react";
+import { CircleUser, LogOut, MoreHorizontal, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,23 +18,18 @@ import {
   MOBILE_MORE_NAV,
   MOBILE_PRIMARY_NAV,
   navActiveHref,
-  navFor,
 } from "@/lib/navigation";
 import { NavPendingBadge } from "./nav-pending-badge";
-import { setPreviewAsRequester, useCapabilities } from "@/lib/capabilities";
 import { signOut } from "@/lib/sign-out";
 import { useHeaderStatus } from "./use-header-status";
 
 export function MobileNav() {
   const pathname = useLocation().pathname;
-  const caps = useCapabilities();
-  const { email, showAccount, requestsBadge } = useHeaderStatus(caps.canReviewRequests);
-  const PRIMARY_TABS = navFor(MOBILE_PRIMARY_NAV, caps);
-  const MORE_ITEMS = navFor(MOBILE_MORE_NAV, caps);
-  // The owner's preview switch lives in More, so More shows whenever it has either.
-  const showPreviewToggle = caps.canPreview;
+  const { email, showAccount, requestsBadge } = useHeaderStatus(false);
+  const PRIMARY_TABS = MOBILE_PRIMARY_NAV;
+  const MORE_ITEMS = MOBILE_MORE_NAV;
   // Only a Cloudflare Access session can be signed out of; on this computer nobody signs in.
-  const showMore = MORE_ITEMS.length > 0 || showPreviewToggle || showAccount;
+  const showMore = MORE_ITEMS.length > 0 || showAccount;
   const [moreOpen, setMoreOpen] = useState(false);
   const moreNavRef = useRef<HTMLElement>(null);
   const activePrimaryHref = navActiveHref(PRIMARY_TABS, pathname);
@@ -47,10 +42,7 @@ export function MobileNav() {
   }, [pathname]);
 
 
-  const moreRouteActive =
-    activeMoreHref !== null ||
-    (MORE_ITEMS.some((item) => item.href === "/settings") &&
-      (pathname === "/about" || pathname.startsWith("/about/")));
+  const moreRouteActive = activeMoreHref !== null;
   const moreTabActive = moreRouteActive || moreOpen;
 
   return (
@@ -113,27 +105,6 @@ export function MobileNav() {
           </ul>
         </nav>
 
-        {showPreviewToggle ? (
-          <>
-            <Separator />
-            <div className="px-2 pt-1 pb-2">
-              <Button
-                type="button"
-                variant="ghost"
-                data-preview-toggle
-                aria-label="View as guest"
-                onClick={() => {
-                  setPreviewAsRequester(true);
-                  setMoreOpen(false);
-                }}
-                className="h-auto min-h-[44px] w-full justify-start gap-3 px-3 py-2.5 text-[13px] text-muted-foreground"
-              >
-                <Eye className="size-4 shrink-0 text-subtle-foreground" strokeWidth={1.75} aria-hidden />
-                View as guest
-              </Button>
-            </div>
-          </>
-        ) : null}
         {showAccount ? (
           <>
             <Separator />

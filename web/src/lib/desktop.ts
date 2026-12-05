@@ -53,13 +53,6 @@ export function getRememberedDesktopLaunchUri(): string | null {
   catch { return null; }
 }
 
-export type LocalJellyfinStartStatus = { available: boolean; state: string; message: string };
-export async function localJellyfinStart(start = false, signal?: AbortSignal): Promise<LocalJellyfinStartStatus> {
-  const res = await sessionAwareFetch("/api/desktop/jellyfin/start", { method: start ? "POST" : "GET", signal });
-  if (!res.ok) throw new Error(await readError(res, "Could not start Jellyfin. Open it on this computer, then check the connection."));
-  return await res.json() as LocalJellyfinStartStatus;
-}
-
 /** A transfer in flight: the UI polls quickly until it settles. */
 export function isBusy(progress: DownloadProgress | null | undefined): boolean {
   return progress?.state === "downloading" || progress?.state === "installing";

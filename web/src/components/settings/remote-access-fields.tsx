@@ -66,19 +66,9 @@ export function RemoteAccessFields({
           placeholder="you@example.com" autoComplete="off" spellCheck={false}
           aria-describedby="remote-access-owners-help" className="min-w-0 scroll-mb-32" data-remote-access-owners />
         <p id="remote-access-owners-help" className="text-xs text-subtle-foreground">
-          One per line. Other signed-in people can browse only when guest access is enabled.
+          One per line. Only these signed-in emails can reach TorrentFlow through the tunnel.
         </p>
       </FormField>
-      <ToggleRow
-        id="remote-access-requesters"
-        label="Allow read-only guests"
-        description="Other signed-in emails can browse titles and available media. They cannot download or change settings."
-        checked={form.allowRequesters}
-        disabled={readOnly}
-        busy={false}
-        onChange={(checked) => onChange({ allowRequesters: checked })}
-        data-remote-access-requesters
-      />
       <div className="space-y-2 rounded-lg border border-border p-3" data-remote-access-steps>
         <h3 className="flex items-center gap-2 text-sm font-medium text-foreground">
           <Globe className="size-4 text-subtle-foreground" aria-hidden="true" />Set it up in Cloudflare Zero Trust

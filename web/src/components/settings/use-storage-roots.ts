@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listStorageRoots, type StorageRoot, type JellyfinOrphanPath } from "@/lib/api/storage";
-import { useApiQuery } from "@/hooks/use-api-query";
+import { listStorageRoots, type StorageRoot } from "@/lib/api/storage";
 import { toast } from "@/lib/toast";
 
 const POLL_MS = 10_000;
@@ -10,13 +9,8 @@ type LoadState =
   | { status: "error"; message: string }
   | { status: "ready" };
 
-export function useStorageRoots({ includeJellyfinPaths = false } = {}) {
+export function useStorageRoots() {
   const [roots, setRoots] = useState<StorageRoot[]>([]);
-  const orphanQuery = useApiQuery<{ paths: JellyfinOrphanPath[] }>(
-    includeJellyfinPaths && roots.length > 0 ? "/api/jellyfin/orphan-paths" : null,
-    { refreshMs: 60_000 },
-  );
-  const orphans = orphanQuery.error ? [] : orphanQuery.data?.paths ?? [];
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const pending = useRef(0);
   const inFlight = useRef<Promise<void> | null>(null);
@@ -79,13 +73,11 @@ export function useStorageRoots({ includeJellyfinPaths = false } = {}) {
           controller.current = null;
           inFlight.current = null;
           await refresh();
-          if (mounted.current) orphanQuery.refetch();
         }
       }
     },
-    [refresh, orphanQuery.refetch],
+    [refresh],
   );
 
-  return { roots, setRoots, orphans, load, refresh, run, pending };
+  return { roots, setRoots, load, refresh, run, pending };
 }
-

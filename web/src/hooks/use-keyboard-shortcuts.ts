@@ -7,8 +7,8 @@ import { hasActiveModal } from "@/components/layout/context-panels";
 /**
  * Global shortcuts:
  * /  — open the search overlay (command palette), from any page
- * g then h/s/w/c/a/r/t — navigate package flow
- *   h home (browse) · s search · w library · c client · a activity · r rules · t settings
+ * g then h/s/w/c/a/t — navigate package flow
+ *   h home (browse) · s search · w watchlist · c downloads · a notifications · t settings
  */
 export function useKeyboardShortcuts() {
   const navigate = useNavigate();
@@ -60,10 +60,9 @@ export function useKeyboardShortcuts() {
         pendingG = false;
         if (e.key === "h") void navigate("/");
         if (e.key === "s") void navigate(SEARCH_HREF);
-        if (e.key === "w") void navigate("/library");
+        if (e.key === "w") void navigate("/watchlist");
         if (e.key === "c") void navigate("/downloads");
         if (e.key === "a") void navigate("/notifications");
-        if (e.key === "r") void navigate("/rules");
         if (e.key === "t") void navigate("/settings");
       }
     }
