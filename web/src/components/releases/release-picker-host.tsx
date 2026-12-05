@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { ReleasePickerDialog } from "./release-picker-dialog";
 import { releasePickFromLink, subscribeReleasePicker, type ReleasePickTarget } from "./release-picker-store";
+
+const LazyReleasePickerDialog = lazy(() =>
+  import("./release-picker-dialog").then((m) => ({ default: m.ReleasePickerDialog })),
+);
 
 /**
  * Mounted once in the shell so any toast, row or notification can open the picker.
@@ -24,10 +27,12 @@ export function ReleasePickerHost() {
   }, [location.pathname, location.search, navigate]);
   if (!target) return null;
   return (
-    <ReleasePickerDialog
-      key={`${target.workKey}:${target.season ?? "-"}:${target.episode ?? "-"}:${target.replaceTransferId ?? "-"}:${target.replaceMediaFileId ?? "-"}`}
-      target={target}
-      onClose={() => setTarget(current => current === target ? null : current)}
-    />
+    <Suspense fallback={null}>
+      <LazyReleasePickerDialog
+        key={`${target.workKey}:${target.season ?? "-"}:${target.episode ?? "-"}:${target.replaceTransferId ?? "-"}:${target.replaceMediaFileId ?? "-"}`}
+        target={target}
+        onClose={() => setTarget(current => current === target ? null : current)}
+      />
+    </Suspense>
   );
 }

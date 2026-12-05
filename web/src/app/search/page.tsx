@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { openSearchOverlay } from "@/components/search/search-overlay";
+import { openSearchOverlay } from "@/components/search/search-overlay-event";
 import { searchUrlFor } from "@/components/search/search-overlay-state";
 import { parseWorkSearchScope } from "@/lib/search/work-search";
 

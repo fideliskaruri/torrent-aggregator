@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Spinner } from "@/components/ui/spinner";
+import { LoadingGlyph } from "@/components/ui/loading";
 import { wantedTooltip, type WantedGroup } from "./wanted-groups";
 
 export function SearchingBadge({ groups, label }: { groups: readonly WantedGroup[]; label?: string }) {
@@ -15,7 +15,7 @@ export function SearchingBadge({ groups, label }: { groups: readonly WantedGroup
       data-searching={searching || undefined}
       className="max-w-full"
     >
-      {searching ? <Spinner className="size-3" /> : <Search aria-hidden className="size-3" />}
+      {searching ? <LoadingGlyph className="size-3" /> : <Search aria-hidden className="size-3" />}
       <span className="truncate">{label ?? statusLabel}</span>
     </Badge>
   );

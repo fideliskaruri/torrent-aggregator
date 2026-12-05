@@ -122,7 +122,7 @@ function formatHomeDate(isoDate: string): string {
  *
  * The default is false, so this function never gates when data is absent.
  */
-export function theatricalWindowStatus(
+function theatricalWindowStatus(
   inTheatricalWindow: boolean,
   nextHomeReleaseAt: string | null | undefined,
 ): TheatricalStatus {

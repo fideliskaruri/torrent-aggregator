@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { motion, useReducedMotion } from "framer-motion";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import type { Rail as RailModel, RailItem } from "@/lib/browse";
 import type { ActionStatus, CatalogCardAction } from "@/lib/api/catalog-types";
 import { cn } from "@/lib/utils";
@@ -96,7 +96,7 @@ export function RailStrip({
     atEnd: true,
     scrollable: false,
   });
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
   const measure = useCallback(() => {
     const el = viewport();
@@ -173,17 +173,11 @@ export function RailStrip({
   const label = typeof title === "string" ? title : "titles";
 
   return (
-    <motion.section
+    <section
       aria-labelledby={`rail-${id}`}
       data-rail={id}
-      className={cn("group/rail relative py-4 sm:py-5", className)}
-      initial={false}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        duration: reduceMotion ? 0 : 0.18,
-        delay: reduceMotion ? 0 : Math.min(index, 4) * 0.04,
-        ease: "easeOut",
-      }}
+      className={cn("group/rail relative py-4 sm:py-5 animate-in fade-in duration-200", className)}
+      style={index > 0 ? { animationDelay: `${Math.min(index, 4) * 40}ms`, animationFillMode: "backwards" } : undefined}
     >
       <div className="mb-2.5 flex items-center justify-between gap-3">
         <h2 id={`rail-${id}`} className={RAIL_HEADING}>
@@ -240,7 +234,7 @@ export function RailStrip({
           </>
         ) : null}
       </div>
-    </motion.section>
+    </section>
   );
 }
 

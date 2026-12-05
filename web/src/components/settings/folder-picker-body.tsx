@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { get, send } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,12 +12,6 @@ import {
   Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
 export type FolderPickerEntry = {
   name: string;
   path: string;
@@ -40,6 +34,8 @@ export default function FolderPickerBody({
   const [currentPath, setCurrentPath] = useState(initialPath);
   const [parent, setParent] = useState<string | null>(null);
   const [entries, setEntries] = useState<FolderPickerEntry[]>([]);
+  const [filter, setFilter] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -162,11 +158,19 @@ export default function FolderPickerBody({
     }
   }
 
+  const filtered = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? entries.filter((entry) => entry.name.toLowerCase().includes(q)) : entries;
+  }, [entries, filter]);
+  const clampedActive = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : -1;
+
   function navigate(path: string) {
     if (createLock.current) return;
     setNewFolderOpen(false);
     setCreateError(null);
     setFolderName("");
+    setFilter("");
+    setActiveIndex(0);
     void load(path);
   }
 
@@ -239,40 +243,69 @@ export default function FolderPickerBody({
               <Button type="button" variant="outline" onClick={() => void load(requestedPath.current)}>Try again</Button>
             </div>
           ) : (
-            <Command
-              shouldFilter={false}
-              aria-label="Folders"
-              className="rounded-none! bg-transparent p-0"
-            >
-              <CommandList className="max-h-none py-1">
-                <CommandEmpty className="px-4 py-8 text-subtle-foreground">
-                  No subfolders here
-                </CommandEmpty>
-                {entries.map((entry) => {
-                  const isDrive =
-                    /^[a-zA-Z]:\\?$/.test(entry.path) ||
-                    /^[a-zA-Z]:$/.test(entry.name);
-                  return (
-                    <CommandItem
-                      key={entry.path}
-                      value={entry.path}
-                      disabled={creating}
-                      onSelect={() => navigate(entry.path)}
-                      className="min-h-[44px] cursor-pointer gap-2.5 rounded-none px-4 py-2.5 text-muted-foreground data-selected:bg-accent lg:min-h-0"
-                    >
-                      {isDrive ? (
-                        <HardDrive className="h-4 w-4 shrink-0 text-brand-foreground" />
-                      ) : (
-                        <Folder className="h-4 w-4 shrink-0 text-info" />
-                      )}
-                      <span className="truncate font-mono text-[13px]">
-                        {entry.name}
-                      </span>
-                    </CommandItem>
-                  );
-                })}
-              </CommandList>
-            </Command>
+            <div className="flex flex-col">
+              {entries.length > 0 ? (
+                <div className="border-b border-border px-3 py-2">
+                  <Input
+                    value={filter}
+                    onChange={(event) => {
+                      setFilter(event.target.value);
+                      setActiveIndex(0);
+                    }}
+                    onKeyDown={(event) => {
+                      if (filtered.length === 0) return;
+                      if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        setActiveIndex((i) => Math.min(i + 1, filtered.length - 1));
+                      } else if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        setActiveIndex((i) => Math.max(i - 1, 0));
+                      } else if (event.key === "Enter" && clampedActive >= 0 && !creating) {
+                        event.preventDefault();
+                        navigate(filtered[clampedActive].path);
+                      }
+                    }}
+                    placeholder="Filter folders…"
+                    aria-label="Filter folders"
+                    className="h-9 text-sm"
+                  />
+                </div>
+              ) : null}
+              {filtered.length === 0 ? (
+                <p className="px-4 py-8 text-center text-sm text-subtle-foreground">
+                  {entries.length === 0 ? "No subfolders here" : "No matching folders"}
+                </p>
+              ) : (
+                <ul role="listbox" aria-label="Folders" className="py-1">
+                  {filtered.map((entry, idx) => {
+                    const isDrive =
+                      /^[a-zA-Z]:\\?$/.test(entry.path) ||
+                      /^[a-zA-Z]:$/.test(entry.name);
+                    const selected = idx === clampedActive;
+                    return (
+                      <li key={entry.path} role="option" aria-selected={selected}>
+                        <button
+                          type="button"
+                          disabled={creating}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => navigate(entry.path)}
+                          className={`flex w-full min-h-[44px] items-center gap-2.5 px-4 py-2.5 text-left text-sm text-muted-foreground outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50 lg:min-h-0 ${selected ? "bg-accent" : ""}`}
+                        >
+                          {isDrive ? (
+                            <HardDrive className="h-4 w-4 shrink-0 text-brand-foreground" />
+                          ) : (
+                            <Folder className="h-4 w-4 shrink-0 text-info" />
+                          )}
+                          <span className="truncate font-mono text-[13px]">
+                            {entry.name}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           )}
         </div>
 

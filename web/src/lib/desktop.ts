@@ -71,11 +71,6 @@ export function progressPercent(progress: DownloadProgress): number | null {
   return Math.max(0, Math.min(100, Math.round((progress.receivedBytes / progress.totalBytes) * 100)));
 }
 
-export function formatMegabytes(bytes: number | null | undefined): string {
-  if (!bytes || bytes <= 0) return "";
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
-}
-
 /** The banner shows only when an update is offered, the owner is local, and they have not dismissed this version. */
 export function shouldShowUpdateBanner(status: DesktopStatus | null, dismissedVersion: string | null): boolean {
   if (!status?.supported || !status.editable) return false;

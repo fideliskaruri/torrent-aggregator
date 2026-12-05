@@ -1,5 +1,4 @@
 import { Link } from "react-router";
-import { motion, useReducedMotion } from "framer-motion";
 import type { RailItem } from "@/lib/browse";
 import type { ActionStatus, CatalogCardAction } from "@/lib/api/catalog-types";
 import { Button } from "@/components/ui/button";
@@ -41,7 +40,6 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
   const label = cardActionLabel(action, status, releaseGate);
   const pageOnly = !releaseGate.gated && action.kind === "local";
   const image = item.backdropUrl ?? item.posterUrl;
-  const reduceMotion = useReducedMotion();
 
   return (
     <section
@@ -80,12 +78,7 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
       />
 
       <div className="container-app relative z-10">
-        <motion.div
-          className={HERO_FRAME}
-          initial={false}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
-        >
+        <div className={cn(HERO_FRAME, "animate-in fade-in duration-200")}>
           <p className="text-[12px] font-medium uppercase tracking-wide text-subtle-foreground">
             {eyebrow}
           </p>
@@ -174,7 +167,7 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
               {action.reason}
             </p>
           ) : null}
-        </motion.div>
+        </div>
       </div>
     </section>
   );
