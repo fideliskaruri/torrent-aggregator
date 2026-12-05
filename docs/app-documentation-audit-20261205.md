@@ -44,6 +44,6 @@ Reference product: `v0.4.7`, `a2eba43d8a543f4731b981a6a1788009259d4bad`. Documen
 - [x] Current Windows release and installed preservation claims sourced to recorded actual execution, not a new documentation smoke test.
 - [x] Local Markdown links/source anchors and pinned tool/route facts checked by the documentation validator.
 - [x] Current docs mirrored to the main workspace without overwriting unrelated source changes; previous dirty documents preserved.
-- [ ] Scoped whitespace/diff review and documentation-only commit/push.
+- [x] Scoped whitespace/diff review and documentation-only commit/push (`99b56fd`); no product tag or installed build changed.
 
 No fresh full-app runtime, physical-phone, public provider, Cloudflare sign-in, Jellyfin-server, Docker-host or hardware acceptance is claimed. Existing detailed dated integration proofs remain dated and scoped. The app has known source/preview work and residual compatibility code; documentation does not mark every owner requirement implemented.
