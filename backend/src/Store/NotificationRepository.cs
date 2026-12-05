@@ -6,7 +6,12 @@ namespace TorrentFlow.Store;
 public sealed class NotificationRepository
 {
     private readonly TorrentFlowDbContext db;
-    internal NotificationRepository(TorrentFlowDbContext db) => this.db = db;
+    private readonly IAppEventPublisher? appEvents;
+    internal NotificationRepository(TorrentFlowDbContext db, IAppEventPublisher? appEvents = null)
+    {
+        this.db = db;
+        this.appEvents = appEvents;
+    }
 
     public async Task<T[]> AllAsync<T>(CancellationToken ct) where T : StoreRow
     {
@@ -60,11 +65,13 @@ public sealed class NotificationRepository
             db.Entry(existing).CurrentValues.SetValues(existing with { Title = row.Title, Body = row.Body });
             await db.SaveChangesAsync(ct);
             db.ChangeTracker.Clear();
+            appEvents?.Publish("notifications");
             return false;
         }
         db.Notifications.Add(row);
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
+        appEvents?.Publish("notifications");
         return true;
     }
 

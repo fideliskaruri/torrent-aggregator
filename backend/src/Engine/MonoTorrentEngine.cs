@@ -82,7 +82,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     private volatile Task? startupTask;
     public void AttachStartup(Task task) => startupTask = task;
-    private Task WaitForStartupAsync(CancellationToken ct) =>
+    public Task WaitForStartupAsync(CancellationToken ct) =>
         startupTask is { IsCompletedSuccessfully: false } t ? t.WaitAsync(ct) : Task.CompletedTask;
 
     public int ListenPort => settings.ListenPort;

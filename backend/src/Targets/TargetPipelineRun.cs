@@ -34,6 +34,7 @@ public sealed partial class TargetPipeline
 
     internal async Task RecoverAsync(CancellationToken ct)
     {
+        await engine.WaitForStartupAsync(ct);
         await rawDownloads.RecoverAsync(ct);
         if (!await CanRunAsync(ct)) return;
         var snapshot = await ReadTransfersAsync(ct);

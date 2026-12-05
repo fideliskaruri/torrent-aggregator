@@ -155,7 +155,7 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
             }).Where(r => !r.Works.IsEmpty).ToList();
         }
         var browseResult = new BrowseResult([.. result], rails.Any(r => r.Stale));
-        if (result.Count > 0)
+        if (result.Count > 0 && !browseResult.Stale)
         {
             if (browseCache.Count >= 64) browseCache.Clear();
             var ttl = query.UserId is not null ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(5);

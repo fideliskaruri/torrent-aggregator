@@ -83,4 +83,5 @@ public interface IEngine
     async Task<EngineSnapshot?> ReadDownloadAsync(string downloadId, CancellationToken cancellationToken)
         => (await ReadSnapshotAsync(cancellationToken)).SingleOrDefault(s => s.DownloadId == downloadId);
     Task RecoverAsync(ImmutableArray<DownloadRow> downloads, ImmutableArray<DownloadFileRow> files, CancellationToken cancellationToken);
+    Task WaitForStartupAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

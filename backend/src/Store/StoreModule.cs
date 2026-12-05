@@ -27,7 +27,8 @@ public static class StoreModule
         services.AddSingleton<TargetWakeup>();
         services.AddSingleton<TargetEvents>();
         services.AddSingleton<ITargetEvents, SignallingTargetEvents>();
-        services.AddScoped<NotificationRepository>(sp => new NotificationRepository(sp.GetRequiredService<TorrentFlowDbContext>()));
+        services.AddScoped<NotificationRepository>(sp => new NotificationRepository(
+            sp.GetRequiredService<TorrentFlowDbContext>(), sp.GetService<IAppEventPublisher>()));
         services.AddScoped<ILibraryRepository>(sp => new LibraryRepository(sp.GetRequiredService<TorrentFlowDbContext>()));
         services.AddScoped<ImportReviewRepository>(sp => new ImportReviewRepository(sp.GetRequiredService<TorrentFlowDbContext>()));
         return services;

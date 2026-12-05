@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
-using Microsoft.EntityFrameworkCore;
 using TorrentFlow.Domain;
-using TorrentFlow.Store;
 
 namespace TorrentFlow.Api.Events;
 
@@ -10,7 +8,6 @@ internal sealed class EventStreamHub(IEngine engine, ILogger<EventStreamHub> log
     : BackgroundService, IAppEventPublisher
 {
     private readonly ConcurrentDictionary<long, Channel<AppEvent>> subscribers = new();
-    private readonly ConcurrentDictionary<string, int> unreadCache = new(StringComparer.Ordinal);
     private readonly Channel<bool> wakeup = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     {
         SingleReader = true,
@@ -21,18 +18,9 @@ internal sealed class EventStreamHub(IEngine engine, ILogger<EventStreamHub> log
 
     public void Publish(string type, string? workKey = null)
     {
-        if (type == "notifications") unreadCache.Clear();
         Broadcast(new AppEvent(type, workKey));
         if (type == "downloads" && !subscribers.IsEmpty)
             wakeup.Writer.TryWrite(true);
-    }
-
-    internal async Task<int> GetUnreadCountAsync(string userId, StoreDatabase storeDb, CancellationToken ct)
-    {
-        if (unreadCache.TryGetValue(userId, out var cached)) return cached;
-        var count = await storeDb.CountUnreadNotificationsRawAsync(userId, ct);
-        unreadCache[userId] = count;
-        return count;
     }
 
     internal (long Id, ChannelReader<AppEvent> Reader) Subscribe()
@@ -77,6 +65,7 @@ internal sealed class EventStreamHub(IEngine engine, ILogger<EventStreamHub> log
 
                 try
                 {
+                    await engine.WaitForStartupAsync(stoppingToken);
                     var snapshots = await engine.ReadSnapshotAsync(stoppingToken);
                     var hasActive = false;
                     var hash = new HashCode();
