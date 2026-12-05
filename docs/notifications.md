@@ -1,35 +1,19 @@
 # Notifications
 
-The bell in both owner and requester headers opens `/notifications`. Read state
-is stored on the server, not in browser storage. Each signed-in requester sees
-only notifications for their user row (mapped from their verified email); all
-owner sessions share the local owner's feed.
+Current release: 0.4.7. The bell opens `/notifications`; read state belongs to the authenticated user in SQLite. Owner sessions share local-owner notifications, while admitted shared readers only access their own user-scoped entries.
 
-Owners receive new-request, download-completed and download-failed notifications.
-Requesters receive approval, decline and fulfillment updates, plus an update if
-an approved request cannot find a download. Notifications start when this version is installed;
-historical activity remains in the download log.
+`NotificationWorker` consumes committed target/download events. Current notices include a completed download and a target requiring an owner source pick; the saved-Watchlist sweep can publish its own availability updates. Dedupe keys prevent repeated copies of the same event. Approval/decline/request-fulfillment notifications are not a current Requests workflow; that feature was removed.
 
-Each season download (a Download season click or an approved request's season) is
-one run with a persisted id (`AcquisitionTarget.RunId`). After the wanted queue's
-first pass for that run the owner gets exactly one `download.summary` notification
-with counts only, built by `SeasonFailureSummary.Counts`: "Frieren: Beyond
-Journey's End S1: 36 started, 2 not found yet". Its link
-(`/title/{workKey}?s={season}&run={runId}`) is unique to the run, so later finds
-(queue retries, a season pack, a hand-picked release) change the numbers of that
-same notification in place, keeping its time and read state without adding a second
-feed entry.
-The reasons for what is still missing stay on the title page.
+Notification links resolve to a title or a download. Posters are hydrated from local work/download association, not fetched by assuming every hash is a title. The unread badge uses its dedicated count endpoint; the inbox page is capped at 100 items while total unread/read-all scope can include older entries.
 
 ## API
 
-All endpoints require the existing local-owner or verified remote session.
-No endpoint accepts a recipient supplied by the caller.
+- GET `/api/notifications?limit=100`: items plus unread count, with handler clamping.
+- GET `/api/notifications/unread-count`: lightweight count for the current user.
+- POST `/api/notifications/read/{id}`, `/read-all`, `/unread/{id}`: own read state; another user's ID is not writable as yours.
+- DELETE `/api/notifications`: clear the current user's inbox. This does not remove downloads or media.
+- GET `/api/me`: also includes own unread count; retired request count is not an inbox.
 
-* `GET /api/notifications?limit=100`: latest entries and total `unreadCount`.
-* `POST /api/notifications/read/{id}`: mark one own entry read; foreign IDs return 404.
-* `POST /api/notifications/read-all`: mark all own entries read.
-* `GET /api/me`: includes `unreadNotifications` (null if the count is unavailable).
+No endpoint accepts an arbitrary notification recipient from the caller. Owner preview changes rendering, not actual server identity. Legacy `/api/activity` and `/api/activity/unread` adapters and SPA history/log remnants remain; do not describe them as a newly supported Activity product. [Requests removal](requests.md).
 
-Responses are not cached. The feed is capped at 100 entries; its unread count and
-mark-all operation include older entries. The UI polls every 15 seconds.
+Source: [NotificationEndpoints](../backend/src/Api/Notifications/NotificationEndpoints.cs), [NotificationWorker](../backend/src/Requests/NotificationWorker.cs), [WatchLaterSweepWorker](../backend/src/Api/WatchLaterSweepWorker.cs). Shared counts/roles/poster cases have scoped test evidence; no fresh end-to-end push-delivery claim is made. Frontend polling follows its current hook/visibility policy rather than guaranteeing a universal fixed delay.

@@ -1,5 +1,7 @@
 # Opening finished downloads (server contract)
 
+Reviewed against 0.4.7 on 5 December 2026. Native opening is distinct from an external Play in Jellyfin link. The implemented built-in ID regex accepts 40- or 64-character hexadecimal hashes; older examples below showing 40 characters are examples, not the full accepted set. Current owners are [FolderEndpoints](../backend/src/Api/Desktop/FolderEndpoints.cs) and [Library.LocalFiles](../backend/src/Library/LocalFiles.cs); see [API guide](api.md). Old English-gate/staging wording is historical, not a new promotion step in the current lifecycle.
+
 TorrentFlow has no in-app player (docs/rules.md). A finished download opens in the owner's own player, or in the
 computer's file manager with the file selected. This page is the `/api` contract the web uses for that, plus the
 Downloads row fields that came with it.

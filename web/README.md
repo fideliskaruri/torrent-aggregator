@@ -1,25 +1,23 @@
-# TorrentFlow web (Vite + React SPA)
+# TorrentFlow web
 
-The UI ported from the Next.js app in `../src`. The ASP.NET Core host serves `web/dist` with SPA fallback;
-the SPA calls the same `/api/*` routes.
+React 19 + TypeScript + Vite SPA, served by the active ASP.NET Core host in `backend/src/Api`. `src/app/**/page.tsx` is a retained directory convention, not Next.js. Routes are declared in `src/router.tsx`; navigation/capabilities and server authorization are separate concerns.
+
+[Current app state](../docs/current-state.md) distinguishes installed 0.4.7 from uncommitted main-checkout UI work. In 0.4.7 Library and saved Watchlist remain separate, Requests is disabled and some legacy route declarations remain. Do not copy a proposed navigation map into documentation as if it shipped.
+
+From the repository root:
 
 ```powershell
-pnpm -C web install
-$env:VITE_API_PROXY = "http://127.0.0.1:5100"   # backend for /api (default)
-pnpm -C web dev                                  # http://127.0.0.1:5173
-pnpm -C web build                                # typecheck + web/dist
+corepack pnpm@12.4.2 --dir web install --frozen-lockfile
+corepack pnpm@12.4.2 --dir web run typecheck
+corepack pnpm@12.4.2 --dir web run build
+$env:VITE_API_PROXY = 'http://127.0.0.1:3988' # your assigned disposable backend
+corepack pnpm@12.4.2 --dir web run dev
 ```
 
-- `src/` mirrors the Next.js layout (`app/**/page.tsx`, `components/`, `hooks/`, client-safe `lib/`) so the
-  two trees diff cleanly. Routes are declared in `src/router.tsx`.
-- Navigation uses react-router 7 directly (`Link`, `useNavigate`, `useLocation`, `useSearchParams`); images
-  are plain `<img>` and the Geist faces are self-hosted via `@fontsource-variable/*` (imported in `app/layout.tsx`).
-- Page titles use `useDocumentTitle` instead of Next.js `metadata`.
-- `pnpm-workspace.yaml` keeps this a standalone pnpm project, separate from the repo root.
+Vite development binds loopback 5173, preview 4173; the default API proxy target is 5100. Set the actual assigned backend explicitly. Do not proxy a UI audit to the installed app or mount original media just because the browser is isolated.
 
-## Features and playback
+The build type-checks and writes `web/dist`; the host serves that build or published adjacent `wwwroot`. Source edits do not change an already published/installed SPA. Root `run.ps1` only builds web when its index is missing, so explicitly rebuild after changes.
 
-`FeaturesProvider` reads `GET /api/features` once for the app and refreshes every 30 seconds.
-There is no in-app playback or streaming. Finished files open in the owner's own player from
-Downloads (Open and Show in folder, `POST /api/downloads/{id}/open`), and old `/watch/*` URLs
-redirect home.
+Query/mutation hooks own page identity, pending/error/last-good state and polling. Rich title metadata, progress and optional Jellyfin state are separate reads. Search is a shared overlay with durable `/search` entry/return handling. An owner requester-preview changes rendered capabilities only; it never raises the server session's authority.
+
+UI work follows the workspace owner rules, existing design system and required flow/visual review. Browser verification uses a dedicated headless Playwright MCP session and real control-to-state assertions; preserve feedback tabs. A successful type-check or HTTP index response is not a rendered flow test. [Development and verification](../docs/development.md).

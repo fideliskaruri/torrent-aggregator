@@ -1,6 +1,8 @@
 # Docker server hosting
 
-**Docker is the recommended always-on host** for a Linux server, NAS or 64-bit Raspberry Pi.
+Current image/Compose source reviewed for 0.4.7 on 5 December 2026. See [operations](operations.md), [current app state](current-state.md) and [release evidence](release-0.4.7-verification.md). Windows installation verification is not a fresh Docker, ARM or NAS runtime test.
+
+Docker is an optional always-on server deployment for compatible Linux/container hosts.
 The Windows executable remains the desktop default; Docker is not required for desktop use.
 The image builds the Vite SPA and publishes the framework-dependent .NET 10 host. It supports
 `linux/amd64` and `linux/arm64` (not 32-bit Pi operating systems).
@@ -80,10 +82,13 @@ the container's application directory. Stop the old service and back up both vol
 `.torrentflow.key` **before** removing its container. Preserve a configured `ENCRYPTION_KEY` in
 `.env`; both new Compose examples forward it.
 
-Use the same Compose project name to retain `tf-data`. Before starting the new image, add
-`TorrentFlow__DatabasePath: /data/prod.db` to its environment to adopt the existing database
-instead of creating `torrentflow.db`. Copy the original generated key into the data volume as
-`.torrentflow.key` if you did not use `ENCRYPTION_KEY`.
+Use the same Compose project name when deliberately retaining named volumes. The active rebuild
+uses `TorrentFlow__DataDirectory=/data` and `torrentflow.db`; `TorrentFlow__DatabasePath` is not
+a supported recipe for automatically adopting the old `prod.db`. `HostPaths` can set an incompatible
+database/engine aside rather than migrate it. Back up first and use a reviewed migration/import
+procedure; do not rename an incompatible database and claim that schema compatibility follows.
+Preserve original encryption/key material with its original backup. A fresh rebuild store and
+explicit media import are different from carrying over every old transfer or setting.
 
 For existing media, add `tf-downloads:/downloads` to the service's volumes and declare
 `tf-downloads:` under top-level volumes. Keep this compatibility mount until all old transfers
@@ -213,7 +218,7 @@ The implementation host had no Docker CLI/daemon, so **the image was not built o
 and Compose config validation, Linux ownership, ARM64 runtime and healthcheck status require a
 Docker-enabled runner. YAML and shell syntax were checked locally. The real framework-dependent
 publish was built with `SkipWebBuild=true`; its SPA, health, container capabilities and path display
-were exercised on isolated host port `3923`. See [delivery plan](docker-plan.md) for test evidence.
+were exercised on isolated host port `3923` in the original Docker study. That historical result is not a fresh 0.4.7 container acceptance test; see [current verification limits](app-documentation-audit-20261205.md).
 The Docker workflow additionally loads an amd64 smoke image before publication and checks invalid
 IDs, non-root process identity, file ownership, media writes, health, UI and restart persistence.
 Those CI steps have been authored, not run from the Docker-less implementation host.

@@ -1,3 +1,5 @@
+> Current baseline (5 December 2026, 0.4.7): see [current state](current-state.md), [settings/operations](operations.md) and [architecture](architecture.md). Detailed provider examples below retain their original evidence date; they do not prove current public-source availability. Core enabled indexers are APiBay, Nyaa, EZTV, YTS, TorrentsCSV, Knaben and AnimeTosho. Optional/fallback providers are not all enabled by default.
+
 # Sources
 
 TorrentFlow works without a TMDB key. **Settings → Sources** controls metadata

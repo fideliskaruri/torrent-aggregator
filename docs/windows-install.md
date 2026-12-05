@@ -1,187 +1,37 @@
-# TorrentFlow on Windows: installer, tray, autostart and updates
+# Windows installation, tray and updates
 
-The published `TorrentFlow.exe` (see [dotnet-port.md](dotnet-port.md#single-exe-distribution))
-runs as a desktop app on Windows. Everything here applies only to that published exe on
-Windows. `dotnet run`, Docker and Linux builds keep their console and none of these features
-appear.
+Current shipped release: **0.4.7**, verified installed on 5 December 2026. The published self-contained `TorrentFlow.exe` adds desktop behavior; `dotnet run` and container/non-Windows hosts do not gain the tray/updater merely by serving the SPA.
 
-## Install from source (one command)
+## Install or update a release
 
-From the repository root, in PowerShell:
+Download the Windows installer from [GitHub Releases](https://github.com/fideliskaruri/torrent-aggregator/releases). For an existing installation use **Settings → App → Check now → Update**. Installation and updates change the machine; a documentation/build task is not permission to run them on an owner's installation.
 
-```powershell
-.\install.ps1
-```
+The per-user installer normally places files in `%LOCALAPPDATA%\Programs\TorrentFlow`, with adjacent `wwwroot`. Application data is normally `%LOCALAPPDATA%\TorrentFlow`, separate from installed files. It includes SQLite, engine state, protected secrets, logs and updater artifacts; media roots are separate. Explicit DataDirectory and portable mode can override defaults.
 
-You can also double-click `install.cmd`. From a terminal, type `.\install.cmd` with the `.\`: a bare
-`install.cmd` can run a different `install.cmd` found on `PATH`; nvm-windows ships one.
+The installer uses the per-user Inno Setup identity, can add shortcuts/autostart, and keeps application data on ordinary update/uninstall unless a separate explicit removal action is chosen. Updating clears/replaces installed web assets, not the configured media folders. One previous generation of hashed web chunks is retained for an existing tab to recover across updates.
 
-What it does, in order:
+## Tray and startup
 
-1. **Checks prerequisites.** It needs the .NET 10 SDK, Node.js and pnpm. If one is missing, it prints the
-   command that installs it and stops. If Inno Setup is missing, it installs it for your user without
-   prompting (`winget install JRSoftware.InnoSetup --scope user`). If that fails, it installs by copying
-   `TorrentFlow.exe` to `%LOCALAPPDATA%\Programs\TorrentFlow` and creating the same Start-menu shortcut
-   instead.
-2. **Builds** the web UI, the single-file exe and the installer (`scripts\publish-exe.ps1 -Installer`).
-   The version is `<latest v* tag, else 0.0.0>+<git short sha>`, with `.dirty` added for uncommitted
-   changes, so two builds are always distinguishable. A `0.0.0` build never offers GitHub updates.
-3. **Detects an existing install** from the installer's uninstall entry (or the install folder) and asks:
-   `TorrentFlow <old> is installed at <path>. Update to <new>? [Y/n]`, or `Install TorrentFlow <new>? [Y/n]`
-   if there is none. It asks even when the versions match, because rebuilds share a version.
-4. **Offers to move your `run.ps1` library.** `dotnet run` keeps its data in
-   `server\TorrentFlow.Api\data`; `<repo>\data` is checked too.
-   - If the installed app (`%LOCALAPPDATA%\TorrentFlow`) has no library yet, it asks
-     `Move your existing library from <repo data> into the installed app? [Y/n]`.
-   - It stops the `run.ps1` server first, then copies the whole folder: database with `-wal`/`-shm`,
-     engine resume state, settings and the default `downloads` folder.
-   - It checks every file by SHA-256 and opens the copied database read-only. It then rewrites the stored
-     absolute paths that pointed into the old folder, so downloads stay attached.
-   - Finally it renames the old folder to `data.migrated-<timestamp>`. Nothing is deleted.
-   - If **both** libraries exist, nothing is overwritten. It shows both and asks which to keep; the
-     default is the installed one. Keeping the `run.ps1` one first renames the installed library to
-     `TorrentFlow.replaced-<timestamp>`.
-   - Running it again offers nothing once the old folder has been renamed (unless you point `-LegacyDataDir` at a backup). It follows the same rules as
-     the app's own first-run migration: the same target folder, and never overwriting.
-5. **Stops a running TorrentFlow gracefully** (the same clean shutdown as *Quit* in the tray), runs the
-   installer silently over it and relaunches it in the tray. It ends with:
-   `TorrentFlow <version> installed. Open: http://127.0.0.1:3000 (tray icon running)`.
+The published app runs in the tray. `--background` avoids opening a browser; `--no-browser` suppresses browser launch. Start with Windows controls the current user's Run entry. A normal in-app update uses `/UPDATE=1` and does not overwrite a saved autostart choice. Stop gracefully so managers and persistence can drain; do not kill every process named TorrentFlow when several isolated instances exist.
 
-Options:
+## App settings and updater
 
-| Option | Effect |
-| --- | --- |
-| `-Yes` | Accept every default without prompting: install/update, move the library, keep the installed one if both exist, and stop a `run.ps1` server or other TorrentFlow that holds the port. |
-| `-Version` | Version to stamp. Defaults to `<latest v* tag or 0.0.0>+<git short sha>`. |
-| `-SkipBuild` | Reinstall the previous build in `artifacts\exe`. |
-| `-NoInnoSetup` | Install by copying files instead of running the installer. |
-| `-InstallDir`, `-DataDir`, `-LegacyDataDir` | Override the install folder, the installed app's data folder, or the library to move. |
+GET `/api/desktop` reports desktop support, exact release version, autostart, update availability and installation progress. PUT `/api/desktop/settings` changes `startWithWindows`/`checkForUpdates`; these preferences are stored in the SQLite `desktop` setting section, not the old `desktop.json` contract.
 
-`TorrentFlow__DataDirectory` and `ASPNETCORE_URLS` are honoured, and the relaunched app inherits them.
-Use them for a throwaway test install that leaves your real library and port 3000 alone. The installer has a single uninstall entry, so a test install with `-InstallDir` takes it over. Uninstall the test copy afterwards and run `.\install.ps1` again to put the entry back on your real install.
+Check now uses POST `/api/desktop/update/check`; Update uses POST `/api/desktop/update/install`. The actual UI controls call those endpoints. They are local-listener desktop operations, not remote-owner conveniences or harmless smoke-test requests.
 
-## Install a release
+The updater reads the trusted GitHub release, checks for a Windows installer and a usable SHA256/size, downloads it into the data directory's `updates` folder and verifies before execution. It starts the installer silently with `/UPDATE=1`, requests app shutdown and lets the installer relaunch in the background. A missing/invalid installer/checksum is not installed; failures are surfaced. The app does not auto-authorize an operator to retry an unrelated destructive operation.
 
-Download `TorrentFlow-Setup-<version>.exe` from the
-[latest release](https://github.com/fideliskaruri/torrent-aggregator/releases/latest) and run it.
-The installer:
+Before an authorized update, retain a consistent backup and record important download IDs/intent and user settings. Afterward verify exact build/readiness and actual UI, compare records/settings and check relevant startup logs. Installer exit alone is insufficient. [0.4.7 evidence](release-0.4.7-verification.md) includes all captured IDs/settings, exact installed executable/index hashes, resumed transfers and a 2,184 ms healthy startup.
 
-- runs **per user** and needs no admin rights. It installs to
-  `%LOCALAPPDATA%\Programs\TorrentFlow`.
-- adds a Start-menu shortcut, plus a desktop shortcut if you tick it.
-- can add **Start with Windows** (optional task). This writes the same value as the Settings toggle:
-  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\TorrentFlow` = `"<app>\TorrentFlow.exe" --background`.
-- appears in *Settings → Apps* with an uninstaller.
+## Build/install from source
 
-The exe and the installer are not code-signed, so Windows SmartScreen may warn on first run.
-Choose *More info → Run anyway*. The release's `SHA256SUMS.txt` lists the expected hashes.
+`scripts/publish-exe.ps1 -Version <version> -Installer` builds web, publishes `backend/src/Api` as the single-file Windows executable with `wwwroot`, and compiles the installer using Inno Setup. Node/.NET/pnpm are needed to build, not to run the packaged self-contained release.
 
-Silent install, for scripts: `TorrentFlow-Setup-<version>.exe /VERYSILENT /TASKS=autostart,desktopicon`.
-Add `/DIR=<folder>` to choose another folder.
+`install.ps1`/`install.cmd` builds, installs/updates and starts the app. It may offer data migration; it is not a read-only development command. Audit its arguments and data targets before using it. The Windows release workflow is the reproduced 0.4.7 packaging path. [Development](development.md) separates build/test from installation authority.
 
-The release also ships the bare `TorrentFlow.exe`. It runs from anywhere with no install and
-has the same tray behaviour. Put a `portable` file next to it to keep data beside the exe.
+## Networking and file opening
 
-## Running
+Default owner UI/API is loopback 3940. The Cloudflare listener defaults to separate loopback 3939; a phone/LAN forward is machine configuration, not a default. [Remote access](remote-access.md).
 
-- **No console window.** The exe is a GUI-subsystem app. Started from a terminal, it attaches to
-  that terminal for log output. Fatal startup errors appear in a message box, including the error
-  shown when port 3000 is taken by another app.
-- **Tray icon.** Left-click opens TorrentFlow in the browser. Right-click shows a menu:
-  - *Open TorrentFlow*
-  - *Pause all downloads* / *Resume all downloads*: normal downloads only. Streams and
-    pre-warm transfers are left alone. Resumed downloads join the queue, so only as many start
-    as the downloads-at-once setting allows.
-  - *Quit TorrentFlow*: shuts down cleanly and saves the engine state.
-
-  Windows may put new icons in the hidden-icons overflow at first. Drag it onto the taskbar to
-  keep it visible.
-- **Launching it again** while it already runs (Start menu, shortcut) just opens the browser.
-- `--background` starts without opening a browser (used by autostart and after updates).
-  `--no-browser` does the same for manual runs.
-- `taskkill /IM TorrentFlow.exe` without `/F` also triggers a clean shutdown (the installer uses this).
-
-## Settings → App
-
-This section is only shown on the Windows desktop app. It is only editable from the PC itself;
-requests through Remote access get `403`.
-
-| Setting | What it does |
-| --- | --- |
-| Start with Windows | Adds or removes the HKCU Run value above. If the value points to a different TorrentFlow copy, the toggle says so and turning it on repoints it here. |
-| Check for updates automatically | Checks GitHub Releases at most once a day (first check 30 s after start). Turn it off to never contact GitHub. *Check now* works either way. |
-
-API: `GET /api/desktop` (status), `PUT /api/desktop/settings` `{ startWithWindows?, checkForUpdates? }`,
-`POST /api/desktop/update/check`, `POST /api/desktop/update/install`.
-The preferences are stored in `desktop.json` in the data directory.
-
-## Updates
-
-1. The checker reads `https://api.github.com/repos/fideliskaruri/torrent-aggregator/releases/latest`
-   and compares its tag (`vMAJOR.MINOR.PATCH[-pre]`) with the running exe's version.
-   - Offline, rate-limited or other failed checks are recorded as "Could not reach GitHub."
-     The last known result is kept.
-   - A `404` (no releases yet) means "up to date".
-   - Dev builds (version `0.0.0`) never check.
-2. When a newer release has a `TorrentFlow-Setup-*.exe` asset, a banner appears under the header.
-   Settings shows the same notice. *Later* hides the banner for that version.
-3. *Update* downloads the installer into `<data>\updates\`. Only https URLs on github.com or
-   githubusercontent.com are accepted.
-   - The file is checked against the size and SHA-256 `digest` that GitHub publishes for release
-     assets. An asset without a digest is never run: the notice links to the release page instead.
-   - The installer then runs with `/SILENT /SP- /NOCANCEL /NORESTART /CLOSEAPPLICATIONS /UPDATE=1`,
-     and TorrentFlow quits.
-   - The installer replaces the exe, restarts it with `--background`, and leaves your
-     Start-with-Windows choice unchanged.
-
-## Checking finished downloads
-
-TorrentFlow checks every finished download itself, with no extra tools: no program files in the
-release, a real video file (its header matches the extension), not zero-filled, and a main video of
-at least 1 MiB. Releases whose file list has program files or no video are refused before they
-download. TorrentFlow does not use ffmpeg or ffprobe: `TorrentFlow:Media:FfmpegPath`,
-`TorrentFlow:Media:FfprobePath`, `TorrentFlow:Media:ManagedToolsDirectory`, `FFMPEG_PATH` and
-`FFPROBE_PATH` are ignored, and a `<data>\tools\ffmpeg` folder left by an older version can be deleted.
-
-## Data directory
-
-Data stays in `%LOCALAPPDATA%\TorrentFlow` (or `TorrentFlow__DataDirectory`, or `data\` next to a
-`portable` exe). This holds the database, engine state, `.torrentflow.key`, `desktop.json` and
-`updates\`.
-
-> **Behaviour change:** before this release, the engine and media modules of the published exe
-> wrote their state under `<working directory>\data` instead of the resolved data directory. An
-> autostart launch would have used `C:\Windows\System32\data`. All modules now use the same data
-> directory. If you ran an older exe, you may find a stray `data\engine` folder next to where
-> you started it. It can be deleted once the new version has re-added your torrents, or moved
-> into `%LOCALAPPDATA%\TorrentFlow` first to keep engine resume state.
-
-## Uninstall
-
-Use *Settings → Apps → TorrentFlow → Uninstall*, or run `unins000.exe` in the install folder. It:
-
-- closes the installed copy (cleanly, force-stopping it after 15 s),
-- removes the program, the shortcuts and the Run value (if it points at this install),
-- asks whether to **also remove your data** in `%LOCALAPPDATA%\TorrentFlow`. The default is
-  **No**. Silent uninstalls always keep your data.
-
-Downloads saved to a custom folder outside the data directory are never touched.
-
-## Building a release
-
-Tag and push: `git tag v1.2.3 && git push origin v1.2.3`.
-[`.github/workflows/release-windows.yml`](../.github/workflows/release-windows.yml) then runs on
-windows-latest. It:
-
-- builds `web/`,
-- runs the .NET tests,
-- publishes the single-file exe with `-p:Version=1.2.3`,
-- installs Inno Setup via Chocolatey and compiles `installer/windows/TorrentFlow.iss`,
-- smoke-tests the exe on port 3924,
-- attaches `TorrentFlow.exe`, `TorrentFlow-Setup-1.2.3.exe` and `SHA256SUMS.txt` to the release.
-
-Tags with a suffix (`v1.2.3-beta.1`) become pre-releases. The *latest* API ignores pre-releases,
-so they are never offered as updates.
-
-Local build: `.\scripts\publish-exe.ps1 -Version 1.2.3 -Installer`. This needs Inno Setup 6
-(`winget install JRSoftware.InnoSetup`). The output goes to `artifacts\exe\`.
+Open launches the default player on this computer; Show in folder launches its file manager after presence/path checks. Jellyfin can supply a separate external playback link when available. TorrentFlow has no built-in streaming/player or ffmpeg dependency. Public file associations, real USB/power loss and extended uptime were not covered by every generated test; see the release's stated evidence limits.

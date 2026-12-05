@@ -1,5 +1,7 @@
 # Targets public actions
 
+Current 0.4.7 overview: [API guide](api.md), [scheduling](scheduling.md), [download lifecycle](download-lifecycle-current.md). The dated proof below is scoped evidence; title Requests has been removed.
+
 Targets alone writes target state, policy, origin and release choice. HTTP adapters and
 automation call its public methods; request adapters only attach request items.
 
@@ -9,7 +11,7 @@ automation call its public methods; request adapters only attach request items.
   Their first discovery uses the background lane. Queue order is FIFO, with Download now
   as the only override. Upgrade watches remain notification-only, with no automatic
   replacement of owned files.
-- `AcceptRequestAsync` creates request-attributed targets through the same acceptance path.
+- `AcceptRequestAsync` is retained compatibility/internal code; it is not a supported request-approval HTTP workflow after 0.4.6.
 - `PickAsync(targetId, releaseHash, ct)` persists an exact indexed release choice.
   Find rehydrates and structurally validates that release through its public `SelectAsync`;
   Check and Plan still enforce ownership, safety, language, quality, blocks and seed policy.
@@ -25,10 +27,9 @@ The calendar can call **`PUT /api/title/{escapedWorkKey}/quality`**, with
 `{"resolution":1080}` (or `null` to clear the floor). This works in production, not only
 Development. `PUT /api/targets/{escapedTargetId}/quality` changes just one target.
 
-`POST /api/requests/{requestId}/pick` accepts
-`{"targetId":"target:…","releaseHash":"40-or-64-hex-hash"}`. The request must be approved
-and the selected target must be an unfinished item attached to that request. These
-routes are owner-only. `POST /api/rules/run` and the existing Hunter scheduler now accept
+`POST /api/requests/{requestId}/pick` is retired with the Requests feature and must not be used.
+Owner source choice now uses the title/source and Targets paths described in the current API guide.
+`POST /api/rules/run` and the existing Hunter scheduler accept
 targets rather than returning the former public-API boundary placeholder.
 
 The TargetPublicActions migration stores minimum listed seeders and the pinned release
