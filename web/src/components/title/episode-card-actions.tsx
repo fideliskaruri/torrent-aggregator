@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AudioLines,Check,Copy,FolderOpen,LoaderCircle,MoreHorizontal,RotateCw,Search,Settings,X } from "lucide-react";
+import { AudioLines,Check,FolderOpen,LoaderCircle,MoreHorizontal,RotateCw,Search,Settings,X } from "lucide-react";
 import { useContextPanels } from "@/components/layout/context-panels";
 import { useNavigate } from "react-router";
 import { ownedAvailability } from "./owned-state";
@@ -159,7 +159,7 @@ export function EpisodeCardActions({
   audio: AudioCheck;
   onFilesChanged?: () => void;
 }) {
-  const audioActions = useAudioCheckActions(audio, episode.label, onFilesChanged ?? (() => undefined), "toast");
+  const audioActions = useAudioCheckActions(audio, episode.label, onFilesChanged ?? (() => undefined));
   const panels = useContextPanels();
   const navigate = useNavigate();
   const availability = episode.owned ? ownedAvailability(episode.owned) : null;
@@ -190,10 +190,9 @@ export function EpisodeCardActions({
       dataAttribute: "data-episode-audio-find",
     });
   }
-  if (onFilesChanged && audioActions.canChoose) {
+  if (onFilesChanged && audioActions.canReplace) {
     menuItems.push(
-      { label: "Keep new copy", icon: <Check />, onSelect: audioActions.askKeepNew, dataAttribute: "data-episode-audio-keep-new" },
-      { label: "Keep both copies", icon: <Copy />, onSelect: audioActions.keepBoth, wait: true, dataAttribute: "data-episode-audio-keep-both" },
+      { label: "Replace file", icon: <Check />, onSelect: audioActions.askReplace, dataAttribute: "data-episode-audio-replace" },
     );
   }
   if (offerFindSource && sourceHash) {

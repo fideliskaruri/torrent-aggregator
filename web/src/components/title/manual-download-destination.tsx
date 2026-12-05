@@ -4,15 +4,11 @@ import { Button } from "@/components/ui/button";
 import { ButtonBody } from "./button-body";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NumberField } from "@/components/ui/number-field";
 import { FolderPicker } from "@/components/settings/folder-picker";
 import { listStorageRoots, type StorageRoot } from "@/lib/api/storage";
 import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { postAcquisition } from "./title-action-request";
-
-const GB = 1024 ** 3;
-const MAX_GB = Math.floor(Number.MAX_SAFE_INTEGER / GB);
 
 export interface ManualDownloadContext {
   workKey: string;
@@ -54,13 +50,6 @@ function validPath(path: string) {
   if (/^[a-z]:[\\/]*$/i.test(text) || /^[\\/]+$/.test(text)) return false;
   return !text.split(/[\\/]+/).some(segment => segment === "." || segment === "..");
 }
-function capBytes(value: string) {
-  const text = value.trim();
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
-  const gb = Number(text);
-  const bytes = Math.round(gb * GB);
-  return Number.isFinite(gb) && gb > 0 && gb <= MAX_GB && Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
-}
 
 /** One advanced acquisition draft. Default Download/setup never passes through here. */
 export function useManualDownloadDestination(context?: ManualDownloadContext) {
@@ -96,7 +85,6 @@ function ManualDownloadDestinationDialog({ draft, onClose, onAccepted, inFlight,
 }) {
   const id = useId();
   const [path, setPath] = useState("");
-  const [cap, setCap] = useState("");
   const [roots, setRoots] = useState<StorageRoot[]>([]);
   const [rootsState, setRootsState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -123,9 +111,8 @@ function ManualDownloadDestinationDialog({ draft, onClose, onAccepted, inFlight,
   }, [reload]);
   const root = rootsState === "ready" ? containingRoot(path, roots) : null;
   const rootUnavailable = root && (!root.enabled || !root.online || root.reviewRequired);
-  const bytes = capBytes(cap);
   const pathValid = validPath(path);
-  const valid = rootsState === "ready" && pathValid && !rootUnavailable && (root !== null || bytes !== null);
+  const valid = rootsState === "ready" && pathValid && !rootUnavailable;
   const identity = scopeLabel(draft);
   const key = scopeKey(draft);
   const busy = pending || scopePending;
@@ -143,7 +130,7 @@ function ManualDownloadDestinationDialog({ draft, onClose, onAccepted, inFlight,
         ...(context.sourceType ? { sourceType: context.sourceType } : {}),
         ...(context.format ? { format: context.format } : {}),
         ...(context.preferredResolution != null ? { preferredResolution: context.preferredResolution } : {}),
-        destinationDirectory: path.trim(), ...(root ? {} : { newLocationMaxBytes: bytes }),
+        destinationDirectory: path.trim(),
       });
       toast.success(result.message || `Looking for ${identity}.`);
       onAccepted();
@@ -182,20 +169,14 @@ function ManualDownloadDestinationDialog({ draft, onClose, onAccepted, inFlight,
               <Button type="button" variant="outline" className="h-11 shrink-0" onClick={() => setReload(value => value + 1)}>Try again</Button>
             </div> : root ? <div id={`${id}-hint`} className="space-y-1 text-xs text-subtle-foreground" data-manual-existing-root>
               <p className="break-all">Uses {root.path}</p>
-              <p>{root.maxAllocatedBytes == null ? "No configured allocation limit" : `${formatBytes(root.maxAllocatedBytes)} allocation limit`}
-                {root.freeBytes != null ? ` · ${formatBytes(root.freeBytes)} free on drive` : " · Drive space unavailable"}</p>
+              <p>{root.freeBytes != null ? `${formatBytes(root.freeBytes)} free on drive` : "Drive space unavailable"}</p>
               {rootUnavailable ? <p className="text-warning">{!root.enabled ? "This location is disabled." : root.reviewRequired ? "Check this location in Settings first." : "Reconnect this drive before downloading."}</p> : null}
-            </div> : <div className="space-y-2" id={`${id}-hint`}>
-              <label htmlFor={`${id}-cap`} className="block text-sm font-medium">Space limit for this folder</label>
-              <NumberField id={`${id}-cap`} label="Space limit for this folder" value={cap}
-                onValueChange={next => { setCap(next); setError(null); }} min={0.01} max={MAX_GB}
-                step={0.5} unit="GB" disabled={busy} invalid={cap !== "" && bytes === null} />
-              <p className="text-xs text-subtle-foreground">Drive space is checked before downloading.</p>
-            </div>}
+            </div> : <p id={`${id}-hint`} className="text-xs text-subtle-foreground">
+              Drive free space is checked before downloading.
+            </p>}
           <div className="min-h-8 text-xs leading-4" aria-live="polite" data-manual-download-message>
             {error ? <p role="alert" className="text-destructive">{error}</p> :
-              path && !pathValid ? <p className="text-destructive">Enter an absolute folder path, not a drive root or parent path.</p> :
-              rootsState === "ready" && !root && cap && bytes === null ? <p className="text-destructive">Enter a positive space limit up to {MAX_GB.toLocaleString()} GB.</p> : null}
+              path && !pathValid ? <p className="text-destructive">Enter an absolute folder path, not a drive root or parent path.</p> : null}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" className="min-h-11" onClick={onClose}>{busy ? "Close" : "Cancel"}</Button>

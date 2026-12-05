@@ -1,7 +1,6 @@
 import { useApiMutation } from "@/hooks/use-api-mutation";
 import { useEffect, useRef, useState } from "react";
 import { useSessionInfo } from "@/lib/session";
-import { useCapabilities } from "@/lib/capabilities";
 import { useApiQuery } from "@/hooks/use-api-query";
 import type { SettingsData, SettingsPatch } from "./settings-types";
 import { notifyDownloadLimitsChanged } from "@/lib/download-limits";
@@ -12,8 +11,7 @@ interface SettingsResponse {
 
 export function useSettings() {
   const session = useSessionInfo();
-  const capabilities = useCapabilities();
-  const actor = JSON.stringify([session.role, session.via, session.email, capabilities.role]);
+  const actor = JSON.stringify([session.via, session.email]);
   const lifetime = useRef({ actor, alive: true });
   if (lifetime.current.actor !== actor) lifetime.current = { actor, alive: true };
   useEffect(() => {

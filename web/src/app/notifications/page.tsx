@@ -42,12 +42,7 @@ export function NotificationsContent({ presentation = "page" }: { presentation?:
             <NotificationsList
               key={notifications.actorKey}
               items={data.items}
-              unreadCount={data.unreadCount}
-              busy={notifications.busy}
-              pending={notifications.pending}
-              onRead={(item) => notifications.markRead(item.id)}
-              onReadMany={(selected) => notifications.markManyRead(selected.map((item) => item.id))}
-              onReadAll={notifications.markAllRead}
+              clearing={notifications.clearing}
               onClearAll={notifications.clearAll}
             />
           )}

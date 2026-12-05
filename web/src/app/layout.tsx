@@ -1,4 +1,4 @@
-import { Link, Outlet, ScrollRestoration, type Location } from "react-router";
+import { Outlet, ScrollRestoration, type Location } from "react-router";
 import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { UpdateBanner } from "@/components/layout/update-banner";
@@ -11,7 +11,6 @@ import { ReleasePickerHost } from "@/components/releases/release-picker-host";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { FeaturesProvider } from "@/lib/features";
 import { SessionProvider } from "@/lib/session";
-import { PreviewBanner } from "@/components/layout/preview-banner";
 import { ContextPanelsProvider } from "@/components/layout/context-panels";
 import { ContextPanelHost } from "@/components/layout/context-panel-host";
 import { useRouteDocumentTitle } from "@/hooks/use-document-title";
@@ -44,7 +43,6 @@ export default function RootLayout() {
             <a href="#main-content" className="skip-link">
               Skip to main content
             </a>
-            <PreviewBanner />
             <Header />
             <MobileNav />
             <UpdateBanner />
@@ -62,18 +60,6 @@ export default function RootLayout() {
                   Self-hosted aggregator · respect local law & indexer terms
                 </p>
                 <div className="flex items-center gap-3 shrink-0">
-                  <Link
-                    to="/about"
-                    className="inline-flex min-h-[44px] items-center px-2 hover:text-muted-foreground lg:min-h-0 lg:px-0"
-                  >
-                    About
-                  </Link>
-                  <span
-                    aria-hidden="true"
-                    className="hidden sm:inline text-subtle-foreground"
-                  >
-                    ·
-                  </span>
                   <span className="hidden items-center gap-1.5 sm:inline-flex">
                     <Kbd className="font-mono">/</Kbd>
                     search

@@ -1,6 +1,5 @@
 import { HardDriveDownload } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DownloadRecovery } from "@/components/settings/download-recovery";
 import { TfEmptyState } from "@/components/tf/empty-state";
 import { DownloadGroupRow } from "./download-group-row";
 import { DownloadFilmRow } from "./download-film-row";
@@ -19,7 +18,6 @@ export function DownloadTransferList({ page }: { page: Model }) {
           <TfEmptyState icon={HardDriveDownload} title="No downloads yet"
             description="Find a title and choose Download to see it here."
             actionLabel="Open search" actionHref="/" />
-          <DownloadRecovery mode="empty" onImported={() => void page.load()} />
         </div>
       ) : (
         <>

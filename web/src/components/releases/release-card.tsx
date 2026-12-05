@@ -9,7 +9,6 @@ import { QualityChip } from "@/lib/torrents/quality-chip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonBody } from "@/components/title/button-body";
-import { RULE_SOURCE_OPTIONS } from "@/lib/rules/form";
 import { formatBytes, formatWhen } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ReleaseLanguages, type ReleaseLanguageInfo } from "./release-language";
@@ -40,8 +39,18 @@ export interface ReleaseCardData {
 /** The button on a blocked release. Picking it by hand overrides the block. */
 export const USE_BLOCKED_RELEASE_LABEL = "Use it anyway";
 
+const SOURCE_LABELS: Readonly<Record<string, string>> = {
+  nyaa: "Nyaa",
+  "1337x": "1337x",
+  apibay: "The Pirate Bay",
+  torrentscsv: "Torrents.csv",
+  yts: "YTS",
+  archive: "Internet Archive",
+  torznab: "Torznab (Jackett/Prowlarr)",
+};
+
 export function releaseSourceLabel(id: string, name?: string): string {
-  return RULE_SOURCE_OPTIONS.find((option) => option.value === id)?.label ?? (name?.trim() || id);
+  return SOURCE_LABELS[id] ?? (name?.trim() || id);
 }
 
 /** Quality, seeders, size and site on one wrapping line. Seeders are left out when not given. */

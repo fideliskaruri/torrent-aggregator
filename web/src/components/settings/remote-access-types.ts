@@ -5,7 +5,6 @@ export interface RemoteAccessSettings {
   teamDomain: string | null;
   audience: string | null;
   ownerEmails: string[];
-  allowRequesters: boolean;
   restartRequired: boolean;
   running: {
     enabled: boolean;
@@ -35,5 +34,4 @@ export interface RemoteAccessForm {
   teamDomain: string;
   audience: string;
   ownerEmails: string;
-  allowRequesters: boolean;
 }
