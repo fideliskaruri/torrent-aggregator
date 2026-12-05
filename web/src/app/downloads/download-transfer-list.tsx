@@ -28,16 +28,16 @@ export function DownloadTransferList({ page }: { page: Model }) {
               These downloads have not started yet. Give them a minute to find available copies; if they stay at 0%, try another version with more sources.
             </p>
           ) : null}
-          <div className="surface overflow-hidden" data-client-table>
-            <div className="hidden items-center gap-3 border-b border-border px-3 py-2 text-[12px] font-medium uppercase tracking-wide text-subtle-foreground sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+          <div className="border-t border-white/[0.07]" data-client-table>
+            <div className="hidden items-center gap-3 border-b border-white/[0.07] px-2.5 py-2.5 text-[12px] text-muted-foreground sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:px-3">
               {page.filtered.length > 0 ? (
                 <Checkbox checked={page.allVisibleSelected ? true : page.someVisibleSelected ? "indeterminate" : false} onCheckedChange={page.toggleSelectAll}
                   aria-label="Select all" data-select-all />
               ) : <span aria-hidden className="size-4" />}
-              <span>Name</span>
+              <span>Title</span>
               <span className="pr-1 text-right">Actions</span>
             </div>
-            <div className="divide-y divide-border">
+            <div className="divide-y divide-white/[0.07]">
               {page.sortedGroups.map((group) => group.kind === "series" ? (
                 <DownloadGroupRow key={group.key} group={group}
                   expanded={page.expandedGroups.has(group.key)}

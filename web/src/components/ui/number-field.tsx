@@ -84,7 +84,7 @@ export function NumberField(props: NumberFieldProps) {
   const known = Number.isFinite(parsed);
   const stepButton = (direction: number) => (
     <Button type="button" variant="ghost" size="icon" disabled={disabled}
-      className="size-11 rounded-none"
+      className="size-11 rounded-none text-muted-foreground hover:bg-accent hover:text-foreground md:size-9 pointer-coarse:size-11"
       aria-label={`${direction < 0 ? "Decrease" : "Increase"} ${label}`}
       {...(direction < 0 ? props.decrementAttrs : props.incrementAttrs)}
       aria-disabled={known && (direction < 0 ? parsed <= min : parsed >= max) || undefined}
@@ -109,7 +109,7 @@ export function NumberField(props: NumberFieldProps) {
   );
   return (
     <div role="group" aria-label={label} data-number-field
-      className={cn("inline-flex w-fit max-w-full items-center overflow-hidden rounded-lg border border-input bg-background dark:bg-input/30", className)}>
+      className={cn("inline-flex w-fit max-w-full items-center overflow-hidden rounded-[9px] border border-border bg-background", className)}>
       {stepButton(-1)}
       <input id={id} type="text" role="spinbutton" inputMode={step % 1 ? "decimal" : "numeric"}
         {...props.inputAttrs}
@@ -122,9 +122,9 @@ export function NumberField(props: NumberFieldProps) {
           if (event.key === "Home" || event.key === "End") onValueChange(String(event.key === "Home" ? min : max));
           else change(event.key === "ArrowUp" ? 1 : -1);
         }}
-        className={cn("h-11 w-20 min-w-0 border-x border-input bg-transparent px-1 text-center text-base tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 aria-invalid:text-destructive disabled:opacity-50 md:text-sm", props.inputClassName)} />
+        className={cn("h-11 w-16 min-w-0 border-x border-border bg-transparent px-1.5 text-center text-base tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 aria-invalid:text-destructive disabled:opacity-50 md:h-9 md:text-sm pointer-coarse:h-11", props.inputClassName)} />
       {stepButton(1)}
-      {unit ? <span className="pr-3 text-xs text-subtle-foreground">{unit}</span> : null}
+      {unit ? <span className="px-2.5 text-xs text-muted-foreground">{unit}</span> : null}
     </div>
   );
 }

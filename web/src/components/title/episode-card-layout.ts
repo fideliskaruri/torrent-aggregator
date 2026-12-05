@@ -3,11 +3,11 @@ import { cn } from "@/lib/utils";
 export const CARD_WIDTH = "w-full";
 
 export const CARD_ACTION_PILL = cn(
-  "h-11 gap-1 rounded-full border-foreground/14 dark:border-foreground/14",
-  "bg-background/86 text-foreground shadow-sm backdrop-blur-sm dark:bg-background/86",
-  "hover:border-input hover:bg-background dark:hover:bg-background",
-  "disabled:cursor-default disabled:opacity-100",
+  "h-11 md:h-9 pointer-coarse:h-11 gap-1.5 rounded-[9px] border-transparent",
+  "bg-transparent text-muted-foreground shadow-none",
+  "hover:bg-accent hover:text-foreground",
+  "disabled:cursor-default disabled:opacity-50",
 );
 
 export const CARD_ACTION_SLOT =
-  "absolute bottom-2 right-2 z-10 flex items-center gap-1.5 sm:bottom-auto sm:top-2";
+  "flex shrink-0 items-center justify-end gap-1";

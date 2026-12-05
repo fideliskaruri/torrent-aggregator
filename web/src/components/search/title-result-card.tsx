@@ -2,10 +2,9 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { TitleResult } from "./group-titles";
 import { cn } from "@/lib/utils";
-import { MediaPoster, MediaPosterSkeleton } from "@/components/browse/media-poster-card";
+import { PosterImage } from "@/components/browse/poster-image";
 import { ReleaseGateChip } from "@/components/browse/release-gate-chip";
 import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { browseReleaseGate } from "@/lib/browse/release-status";
 import { titleRouteState } from "@/components/title/title-preview";
@@ -16,19 +15,18 @@ interface TitleResultCardProps {
   title: TitleResult;
   /** Kept for call-site compatibility; ignored — torrents live on the title page. */
   searchCategory?: string;
-  /** The top-ranked work renders larger, as the answer to the query. */
+  /** The top-ranked work renders with a subtle best-match indicator. */
   featured?: boolean;
   /**
-   * Controls under the text (e.g. the requester's Request button). Only rendered
-   * on cards without an href: a button must never sit inside the card link.
+   * Controls under the text. Only rendered on cards without an href:
+   * a button must never sit inside the card link.
    */
   actions?: ReactNode;
 }
 
 /**
- * One clickable card per TMDB title.
- *
- * The title link and compact action are siblings so clicking Download never
+ * One flat, hairline-divided search result row aligned to craft/search-result-row.js.
+ * The title link and compact quick action are siblings so clicking Download never
  * navigates or nests a button inside a link.
  */
 export function TitleResultCard({
@@ -50,48 +48,35 @@ export function TitleResultCard({
   ]
     .filter(Boolean)
     .join(", ");
+  const metaParts = [typeLabel, title.year ? String(title.year) : null].filter(Boolean);
 
   const body = (
-    <div className="flex gap-3 sm:gap-4">
-      <MediaPoster variant="search" featured={featured} src={title.posterUrl} title={title.name} />
+    <div className="flex min-w-0 items-center gap-3.5">
+      <div className="relative h-[63px] w-[42px] shrink-0 overflow-hidden rounded-[5px] border border-white/[0.07] bg-muted">
+        <PosterImage
+          src={title.posterUrl}
+          title={title.name}
+          sizes="48px"
+        />
+      </div>
 
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div className="min-w-0 space-y-1">
-          {featured ? (
-            <Badge variant="accent">Best match</Badge>
-          ) : null}
-          <h2
-            className={cn(
-              "font-medium leading-snug text-foreground break-words",
-              featured
-                ? "text-base line-clamp-2 sm:text-lg"
-                : "text-sm line-clamp-2",
-            )}
-          >
-            <span>{title.name}</span>
-            {title.year ? (
-              <>
-                <span
-                  className="mx-1.5 text-subtle-foreground"
-                  aria-hidden
-                >
-                  ·
-                </span>
-                <span className="font-normal tabular-nums text-subtle-foreground">
-                  {title.year}
-                </span>
-              </>
-            ) : null}
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="truncate text-[14px] font-medium leading-snug text-foreground">
+            {title.name}
           </h2>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {typeLabel ? (
-              <Badge variant="outline" className="text-[12px] text-muted-foreground">{typeLabel}</Badge>
-            ) : null}
-            <ReleaseGateChip gate={gate} />
-          </div>
+          {featured ? (
+            <Badge variant="accent" className="shrink-0">Best match</Badge>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+          {metaParts.length > 0 ? (
+            <span className="tabular-nums">{metaParts.join(" · ")}</span>
+          ) : null}
+          <ReleaseGateChip gate={gate} />
         </div>
         {title.overview ? (
-          <p className="hidden text-[12px] leading-snug text-subtle-foreground sm:line-clamp-2">
+          <p className="hidden text-[12px] leading-snug text-subtle-foreground sm:line-clamp-1">
             {title.overview}
           </p>
         ) : null}
@@ -104,17 +89,15 @@ export function TitleResultCard({
     </div>
   );
 
-  const shellClass = cn(
-    "group relative block scroll-mt-24 rounded-xl outline-none",
-    "focus-visible:ring-2 focus-visible:ring-ring",
-    gate.gated && "opacity-60 saturate-[0.35]",
-  );
-  const card = (
-    <Card
+  return (
+    <article
+      aria-label={accessibleName}
+      data-title-card
+      data-featured-result={featured ? "true" : undefined}
+      data-unreleased={gate.gated ? "true" : undefined}
       className={cn(
-        "flex-row flex-wrap items-start gap-3 py-0 p-3 transition-shadow motion-reduce:transition-none sm:p-4",
-        featured && "ring-brand/60",
-        title.href && "group-hover:ring-foreground/25",
+        "group relative flex min-h-[82px] scroll-mt-24 items-center gap-2 px-2 py-2.5 transition-colors hover:bg-white/[0.035]",
+        gate.gated && "opacity-60 saturate-[0.35]",
       )}
     >
       {title.href ? (
@@ -132,41 +115,22 @@ export function TitleResultCard({
           {...titlePrefetchHandlers(title.href)}
           aria-label={accessibleName}
           data-card-target="title"
-          className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-w-0 flex-1 rounded-md py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {body}
         </Link>
-      ) : body}
-      {title.href ? <SearchTitleAction title={title} /> : null}
-    </Card>
-  );
-
-  if (!title.href) {
-    return (
-      <article
-        className={shellClass}
-        data-title-card
-        data-featured-result={featured ? "true" : undefined}
-        data-unreleased={gate.gated ? "true" : undefined}
-        aria-label={accessibleName}
-      >
-        {card}
-      </article>
-    );
-  }
-
-  return (
-    <article
-      aria-label={accessibleName}
-      data-title-card
-      data-featured-result={featured ? "true" : undefined}
-      data-unreleased={gate.gated ? "true" : undefined}
-      className={shellClass}
-    >
-      {card}
+      ) : (
+        <div className="min-w-0 flex-1">{body}</div>
+      )}
+      {title.href ? (
+        <div className="shrink-0">
+          <SearchTitleAction title={title} />
+        </div>
+      ) : null}
     </article>
   );
 }
+
 function mediaTypeLabel(
   mediaType: string | null | undefined,
   isSeries: boolean,
@@ -177,7 +141,7 @@ function mediaTypeLabel(
   if (t === "tv" || t === "series") return "Series";
   if (t === "anime") {
     if (format === "MUSIC") return "Music video";
-    if (format === "MOVIE" || !isSeries) return "Anime film";
+    if (format === "MOVIE" || !isSeries) return "Anime movie";
     return format === "ONA" || format === "OVA" ? format : "Anime series";
   }
   if (isSeries) return "Series";
@@ -185,8 +149,8 @@ function mediaTypeLabel(
 }
 
 /**
- * Placeholder matching real card geometry so results swapping in never shift
- * the page (no CLS).
+ * Placeholder matching flat search row geometry so results swapping in never
+ * shift the overlay or page (no CLS).
  */
 export function TitleResultCardSkeleton({
   featured = false,
@@ -194,19 +158,18 @@ export function TitleResultCardSkeleton({
   featured?: boolean;
 }) {
   return (
-    <Card
-      className={cn("gap-0 py-0 p-3 sm:p-4", featured && "ring-brand/30")}
+    <div
+      className="flex min-h-[82px] items-center gap-3.5 px-2 py-2.5"
       aria-hidden
       data-title-card-skeleton
+      data-featured-skeleton={featured ? "true" : undefined}
     >
-      <div className="flex gap-3 sm:gap-4">
-        <MediaPosterSkeleton variant="search" featured={featured} />
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <Skeleton className="h-4 w-3/5" />
-          <Skeleton className="h-3 w-1/4" />
-          <Skeleton className="h-3 w-4/5" />
-        </div>
+      <Skeleton className="h-[63px] w-[42px] shrink-0 rounded-[5px]" />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <Skeleton className={cn("h-4 rounded", featured ? "w-2/3" : "w-1/2")} />
+        <Skeleton className="h-3 w-1/4 rounded" />
       </div>
-    </Card>
+      <Skeleton className="size-9 shrink-0 rounded-lg" />
+    </div>
   );
 }

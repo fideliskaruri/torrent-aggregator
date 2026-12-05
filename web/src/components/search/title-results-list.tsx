@@ -29,12 +29,14 @@ export function TitleResultsList({
 }: TitleResultsListProps) {
   if (loading && titles.length === 0) {
     return (
-      <div className="space-y-3" aria-busy data-results-loading>
-        <p className="text-sm text-muted-foreground">Searching for “{query.trim()}”…</p>
-        <TitleResultCardSkeleton featured />
-        {Array.from({ length: Math.max(0, skeletonCount - 1) }).map((_, i) => (
-          <TitleResultCardSkeleton key={i} />
-        ))}
+      <div className="space-y-2" aria-busy data-results-loading>
+        <p className="text-xs text-muted-foreground">Searching for “{query.trim()}”…</p>
+        <div className="divide-y divide-white/[0.07] border-t border-white/[0.07]">
+          <TitleResultCardSkeleton featured />
+          {Array.from({ length: Math.max(0, skeletonCount - 1) }).map((_, i) => (
+            <TitleResultCardSkeleton key={i} />
+          ))}
+        </div>
       </div>
     );
   }
@@ -55,7 +57,7 @@ export function TitleResultsList({
 
   return (
     <div
-      className="space-y-3"
+      className="space-y-2"
       data-results-list
       aria-busy={loading || undefined}
       data-results-refining={loading ? "" : undefined}
@@ -70,7 +72,7 @@ export function TitleResultsList({
           <span>Searching for “{query.trim()}”…</span>
         </div>
       ) : null}
-      <div className={cn("space-y-3 transition-opacity duration-150", loading && "opacity-60")}>
+      <div className={cn("divide-y divide-white/[0.07] border-t border-white/[0.07] transition-opacity duration-150", loading && "opacity-60")}>
         {titles.map((title, i) => (
           <TitleResultCard
             key={title.key}

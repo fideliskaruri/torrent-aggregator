@@ -72,8 +72,8 @@ export function DownloadGroupRow({
     >
       <div
         className={cn(
-          "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 px-3 py-2.5 transition-colors max-md:pl-4 sm:items-center sm:gap-3",
-          allSelected ? "bg-brand-dim" : "hover:bg-muted/60",
+          "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5 px-2.5 py-3.5 transition-colors sm:items-center sm:gap-3.5 sm:px-3",
+          allSelected ? "bg-brand-dim/80" : "hover:bg-white/[0.035]",
         )}
         aria-busy={Boolean(pendingAction)}
       >

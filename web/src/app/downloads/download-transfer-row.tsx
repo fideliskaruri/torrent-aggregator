@@ -117,10 +117,10 @@ export function DownloadTransferRow({
       className={cn(
         "group transition-colors",
         card
-          ? "flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3"
-          : "grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] gap-2 sm:gap-3 items-center px-3 py-2.5 max-md:pl-4",
-        isSelected ? "bg-brand-dim" : card ? "bg-muted/40" : "hover:bg-muted/60",
-        highlighted && (card ? "ring-2 ring-brand" : "ring-2 ring-inset ring-brand"),
+          ? "flex min-w-0 flex-col gap-2 border-b border-white/[0.07] px-1.5 py-3"
+          : "grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] gap-2 sm:gap-3.5 items-center px-2.5 py-3.5 sm:px-3",
+        isSelected ? "bg-brand-dim/80" : "hover:bg-white/[0.035]",
+        highlighted && "ring-2 ring-inset ring-brand",
       )}
       {...(card ? { "data-episode-card": "" } : { "data-client-torrent": "" })}
       data-highlighted={highlighted || undefined}
@@ -148,7 +148,7 @@ export function DownloadTransferRow({
               <div className="flex min-w-0 items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   {card ? (
-                    <label htmlFor={selectionId} className="cursor-pointer text-[13px] font-semibold tabular-nums text-foreground">{title}</label>
+                    <label htmlFor={selectionId} className="cursor-pointer font-mono text-[13px] font-medium tabular-nums text-foreground">{title}</label>
                   ) : (
                     heading.text
                   )}
