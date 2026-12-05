@@ -17,6 +17,7 @@ public sealed partial class MonoTorrentEngine
             configuration.MetadataStallSeconds < 1 || configuration.ProgressStallSeconds < 1 ||
             configuration.ProgressStallBytes < 1)
             throw new ArgumentOutOfRangeException(nameof(configuration));
+        await WaitForStartupAsync(ct);
         await gate.WaitAsync(ct);
         try
         {

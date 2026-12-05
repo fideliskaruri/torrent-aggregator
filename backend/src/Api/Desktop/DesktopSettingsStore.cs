@@ -11,8 +11,13 @@ public sealed class DesktopSettingsStore(IDbContextFactory<TorrentFlowDbContext>
     private DesktopSettings current = new(false, true, null, null);
     public DesktopSettings Current { get { lock (gate) return current; } }
 
-    public async Task InitializeAsync(CancellationToken ct = default)
+    public async Task InitializeAsync(StoreDatabase? storeDb = null, CancellationToken ct = default)
     {
+        if (storeDb is not null && await storeDb.ReadSettingRawAsync<DesktopSettings>("desktop", ct) is { } parsed)
+        {
+            lock (gate) current = parsed;
+            return;
+        }
         await using var db = await contexts.CreateDbContextAsync(ct);
         var row = await db.Settings.AsNoTracking().SingleAsync(s => s.Id == "desktop", ct);
         lock (gate) current = SettingsCatalog.Read<DesktopSettings>(row);

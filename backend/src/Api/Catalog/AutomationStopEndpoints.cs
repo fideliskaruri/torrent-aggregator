@@ -45,7 +45,7 @@ internal static class AutomationStopEndpoints
         error = "Auto-download changed. Refresh its settings before trying again." }, 409);
 
     private static async Task<IResult> Stop(string workKey, HttpContext http, TorrentFlowDbContext db,
-        CancellationToken ct)
+        IAppEventPublisher events, CancellationToken ct)
     {
         if (http.Request.ContentLength > 4096) return Invalid();
         JsonElement body;
@@ -86,8 +86,13 @@ internal static class AutomationStopEndpoints
                     .SetProperty(row => row.Enabled, false)
                     .SetProperty(row => row.UpdatedAt, now)
                     .SetProperty(row => row.Version, row => row.Version + 1), ct);
-            if (count == 1) return Stopped(workId, follow with
+            if (count == 1)
+            {
+                events.Publish("watchlist");
+                events.Publish("title", workKey);
+                return Stopped(workId, follow with
                 { Enabled = false, UpdatedAt = now, Version = follow.Version + 1 }, true);
+            }
             var current = await db.Follows.AsNoTracking().SingleOrDefaultAsync(row => row.WorkId == workId, ct);
             return current is { Enabled: true } ? Changed() : Stopped(workId, current, false);
         }

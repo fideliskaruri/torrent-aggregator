@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,9 @@ namespace TorrentFlow.Metadata;
 internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs, TmdbClient tmdb,
     AniListClient anilist, CinemetaClient cinemeta)
 {
+    private readonly ConcurrentDictionary<string, (BrowseResult Result, DateTimeOffset ExpiresAt)> browseCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (BrowseRail Rail, DateTimeOffset FetchedAt, string Feed, string Provider)> railL1 = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> refreshingRails = new(StringComparer.Ordinal);
     private static readonly JsonSerializerOptions ListingJson = new(JsonSerializerOptions.Web)
     {
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
@@ -38,6 +42,9 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
         var type = query.Type is "films" or "series" or "anime" ? query.Type : "all";
         var configured = await ProviderHttp.SettingsAsync(dbs, cancellationToken);
         var hasTmdb = configured.EnabledProviders.Contains("tmdb") && await tmdb.EnabledAsync(cancellationToken);
+        var browseKey = $"{type}|{query.Genre ?? ""}|{query.UserId ?? ""}|{(hasTmdb ? "1" : "0")}";
+        if (browseCache.TryGetValue(browseKey, out var cachedBrowse) && cachedBrowse.ExpiresAt > DateTimeOffset.UtcNow)
+            return cachedBrowse.Result;
         var specs = Featured.Where(r => type == "all" || r.Type == type).ToArray();
         var genres = CatalogViews.Genres(type);
         if (type != "all")
@@ -49,13 +56,20 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
                 genres.FirstOrDefault(g => g.Id == genre) ?? new(genre, GenreName(genre))), type,
                 type == "films" ? "/discover/movie" : "/discover/tv",
                 GenreQuery(type, genre), "top", "POPULARITY_DESC")];
+        // Preload all persisted rail rows for this page in one SQLite round-trip.
+        var railCacheIds = specs.Select(s => ProviderHttp.Id("rail:" + s.Id)).Distinct(StringComparer.Ordinal).ToArray();
+        Dictionary<string, MetadataCacheRow> preloaded;
+        await using (var db = await dbs.CreateDbContextAsync(cancellationToken))
+            preloaded = (await db.MetadataCaches.AsNoTracking().Where(c => railCacheIds.Contains(c.Id))
+                .ToListAsync(cancellationToken)).ToDictionary(c => c.Id, StringComparer.Ordinal);
         var animeSpecs = specs.Where(s => s.Type == "anime").ToArray();
         var anime = animeSpecs.Length == 0 ? null : new Lazy<Dictionary<string, Task<ProviderAnswer[]>>>(() =>
             anilist.BrowseBatchAsync(animeSpecs.Select(s => (s.Id, s.AnimeSort,
                 (query.Genre ?? genres.FirstOrDefault(g => s.Id == type + "-" + g.Id)?.Id) is { } g
                     ? GenreName(g) : null, s.Seasonal)).ToArray(), cancellationToken, sizeForOverlap: true));
         var tasks = specs.Select(s => RailAsync(s, query.Genre ??
-            genres.FirstOrDefault(g => s.Id == type + "-" + g.Id)?.Id, cancellationToken, anime, configured, hasTmdb)).ToArray();
+            genres.FirstOrDefault(g => s.Id == type + "-" + g.Id)?.Id, cancellationToken, anime, configured, hasTmdb,
+            preloaded: preloaded)).ToArray();
         var rails = await ApplyCachedHomeReleasesAsync(await Task.WhenAll(tasks), cancellationToken);
         var poolSeen = new HashSet<string>();
         var holes = new List<int>();
@@ -140,7 +154,14 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
                     .Select(w => w with { Work = w.Work with { Id = canonical[w.Work.WorkKey].Work.Id } })],
             }).Where(r => !r.Works.IsEmpty).ToList();
         }
-        return new([.. result], rails.Any(r => r.Stale));
+        var browseResult = new BrowseResult([.. result], rails.Any(r => r.Stale));
+        if (result.Count > 0)
+        {
+            if (browseCache.Count >= 64) browseCache.Clear();
+            var ttl = query.UserId is not null ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(5);
+            browseCache[browseKey] = (browseResult, DateTimeOffset.UtcNow + ttl);
+        }
+        return browseResult;
     }
 
     private static ImmutableArray<WorkSnapshot> Visible(BrowseRail rail, HashSet<string> seen, int limit, DateTimeOffset now) =>

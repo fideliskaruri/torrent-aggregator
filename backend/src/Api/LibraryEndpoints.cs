@@ -109,11 +109,15 @@ internal static class LibraryEndpoints
     private sealed record KeepNewInput(bool DeleteAnyway = false);
 
     private static async Task<IResult> FindAnother(string mediaFileId, HttpContext http,
-        TargetPipeline targets, CancellationToken ct)
+        TargetPipeline targets, IAppEventPublisher events, CancellationToken ct)
     {
         var result = await targets.FindAnotherForLibraryFileAsync(mediaFileId,
             AccessIdentity.UserId(http), ct);
-        if (result.TargetId is not null) return Results.Ok(new { ok = true, targetId = result.TargetId });
+        if (result.TargetId is not null)
+        {
+            events.Publish("downloads");
+            return Results.Ok(new { ok = true, targetId = result.TargetId });
+        }
         return result.Error is null
             ? Results.NotFound(new { ok = false, error = "File not found." })
             : Results.Json(new { ok = false, error = result.Error, message = result.Error, reason = "busy" },
@@ -121,7 +125,7 @@ internal static class LibraryEndpoints
     }
 
     private static async Task<IResult> KeepNew(string mediaFileId, HttpContext http,
-        TargetPipeline targets, CancellationToken ct)
+        TargetPipeline targets, IAppEventPublisher events, CancellationToken ct)
     {
         KeepNewInput input;
         try
@@ -136,8 +140,14 @@ internal static class LibraryEndpoints
         }
         try
         {
-            return FinalizationReply(await targets.FinalizeReplacementAsync(mediaFileId, ct,
-                input.DeleteAnyway, DeletionIntent.OwnerExplicit));
+            var reply = await targets.FinalizeReplacementAsync(mediaFileId, ct,
+                input.DeleteAnyway, DeletionIntent.OwnerExplicit);
+            if (reply.Accepted)
+            {
+                events.Publish("downloads");
+                events.Publish("watchlist");
+            }
+            return FinalizationReply(reply);
         }
         catch (JellyfinDeleteRefusedException ex) { return DeleteRefusal(ex); }
     }
@@ -393,6 +403,10 @@ internal static class LibraryEndpoints
                 return Results.Json(result with { Ok = false, Failed = result.Failed.Add(new(title,
                     "The files were deleted, but this title could not be removed from your library. Reload and remove it again.")) },
                     statusCode: 409);
+            var events = http.RequestServices.GetRequiredService<IAppEventPublisher>();
+            events.Publish("downloads");
+            events.Publish("watchlist");
+            events.Publish("title", work.WorkKey);
         }
         return Results.Ok(result);
     }
@@ -424,6 +438,9 @@ internal static class LibraryEndpoints
             message = "title or watchListItemId required" });
         var result = await targets.AcquireAsync(new(work.WorkKey, work.Kind == WorkKind.Film ? null : season,
             work.Kind == WorkKind.Film ? null : episode, Integer(body, "quality")), AccessIdentity.UserId(http), ct);
+        var events = http.RequestServices.GetRequiredService<IAppEventPublisher>();
+        events.Publish("downloads");
+        events.Publish("title", work.WorkKey);
         return Results.Ok(AdmissionProjection.Title(result, work.WorkKey));
     }
 

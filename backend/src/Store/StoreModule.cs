@@ -20,7 +20,7 @@ public static class StoreModule
             .AddInterceptors(new SqlitePragmas()));
         services.AddSingleton<StoreReadiness>();
         services.AddScoped(sp => new StoreDatabase(sp.GetRequiredService<TorrentFlowDbContext>(),
-            sp.GetRequiredService<StoreReadiness>()));
+            sp.GetRequiredService<StoreReadiness>(), connection));
         services.AddScoped(sp => new TargetStore(sp.GetRequiredService<TorrentFlowDbContext>(),
             sp.GetRequiredService<ITargetEvents>()));
         services.AddSingleton<IJellyfinJobWakeup, JellyfinJobWakeup>();
@@ -60,13 +60,42 @@ public sealed class TargetWakeup
     }
 }
 
-internal sealed class SignallingTargetEvents(TargetEvents inner, TargetWakeup wakeup) : ITargetEvents
+internal sealed class SignallingTargetEvents(TargetEvents inner, TargetWakeup wakeup,
+    IAppEventPublisher? appEvents = null) : ITargetEvents
 {
     public void Publish(ImmutableArray<StoreRow> rows)
     {
         inner.Publish(rows);
-        if (rows.Any(r => r is TargetRow or DownloadRow or ScopeIntentRow or RawIntentRow or SettingRow))
-            wakeup.Signal();
+        var wakePipeline = false;
+        var notifyDownloads = false;
+        var notifyWatchlist = false;
+        var notifyNotifications = false;
+        foreach (var row in rows)
+        {
+            switch (row)
+            {
+                case TargetRow or DownloadRow or ScopeIntentRow or RawIntentRow:
+                    wakePipeline = true;
+                    notifyDownloads = true;
+                    break;
+                case DownloadFileRow or MediaFileRow:
+                    notifyDownloads = true;
+                    break;
+                case SettingRow:
+                    wakePipeline = true;
+                    break;
+                case WatchItemRow or FollowRow:
+                    notifyWatchlist = true;
+                    break;
+                case NotificationRow:
+                    notifyNotifications = true;
+                    break;
+            }
+        }
+        if (wakePipeline) wakeup.Signal();
+        if (notifyDownloads) appEvents?.Publish("downloads");
+        if (notifyWatchlist) appEvents?.Publish("watchlist");
+        if (notifyNotifications) appEvents?.Publish("notifications");
     }
 
     public IAsyncEnumerable<ImmutableArray<StoreRow>> ReadAllAsync(CancellationToken cancellationToken) =>
@@ -97,35 +126,117 @@ public sealed class StoreDatabase
 {
     private readonly TorrentFlowDbContext db;
     private readonly StoreReadiness? readiness;
-    internal StoreDatabase(TorrentFlowDbContext db, StoreReadiness? readiness = null)
+    private readonly string? connectionString;
+    internal StoreDatabase(TorrentFlowDbContext db, StoreReadiness? readiness = null, string? connectionString = null)
     {
         this.db = db;
         this.readiness = readiness;
+        this.connectionString = connectionString;
     }
+
+    public async Task<T?> ReadSettingRawAsync<T>(string section, CancellationToken ct = default) where T : class
+    {
+        if (connectionString is null) return null;
+        try
+        {
+            await using var conn = new SqliteConnection(connectionString);
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT valueJson FROM Setting WHERE section = $s LIMIT 1;";
+            cmd.Parameters.AddWithValue("$s", section);
+            return await cmd.ExecuteScalarAsync(ct) is string json ? StoreJson.Deserialize<T>(json) : null;
+        }
+        catch (Exception ex) when (ex is SqliteException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> UserExistsRawAsync(string id, CancellationToken ct = default)
+    {
+        if (connectionString is null) return false;
+        await using var conn = new SqliteConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM User WHERE id = $id LIMIT 1;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteScalarAsync(ct) is not null;
+    }
+
+    public async Task<int> CountUnreadNotificationsRawAsync(string userId, CancellationToken ct = default)
+    {
+        if (connectionString is null)
+            return await db.Notifications.CountAsync(n => n.UserId == userId && n.ReadAt == null, ct);
+        await using var conn = new SqliteConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM Notification WHERE userId = $u AND readAt IS NULL;";
+        cmd.Parameters.AddWithValue("$u", userId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));
+    }
+
+    private static readonly Lazy<(string? Latest, int Count)> ExpectedMigrations = new(() =>
+    {
+        var ids = typeof(TorrentFlowDbContext).Assembly.GetTypes()
+            .Select(t => (Microsoft.EntityFrameworkCore.Migrations.MigrationAttribute?)Attribute.GetCustomAttribute(
+                t, typeof(Microsoft.EntityFrameworkCore.Migrations.MigrationAttribute)))
+            .Where(a => a is not null)
+            .Select(a => a!.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToArray();
+        return (ids.LastOrDefault(), ids.Length);
+    });
 
     public async Task InitializeAsync(SecretReference? tmdb, bool schedulerDisabled, CancellationToken ct = default)
     {
+        // Ultra-fast raw SQLite startup path: skip EF Core model build & MigrateAsync when schema & defaults are already current.
+        if (connectionString is not null && tmdb is null && !schedulerDisabled)
+        {
+            await using var raw = new SqliteConnection(connectionString);
+            await raw.OpenAsync(ct);
+            await using (var wal = raw.CreateCommand())
+            {
+                wal.CommandText = "PRAGMA journal_mode=WAL;";
+                await wal.ExecuteNonQueryAsync(ct);
+            }
+            if (await IsSchemaUpToDateAsync(raw, ct))
+            {
+                var existingRaw = await ReadSettingIdsAsync(raw, ct);
+                var expectedDefaults = SettingsCatalog.Defaults(null, false);
+                if (expectedDefaults.All(row => existingRaw.Contains(row.Id)))
+                {
+                    if (readiness is not null) readiness.Validated = true;
+                    return;
+                }
+            }
+        }
+
         await db.Database.OpenConnectionAsync(ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
-        await db.Database.MigrateAsync(ct);
-        await db.Database.ExecuteSqlRawAsync("""
-            CREATE TABLE IF NOT EXISTS ImportReview(
-                id TEXT PRIMARY KEY, snapshot TEXT NOT NULL CHECK(json_valid(snapshot)));
-            CREATE TABLE IF NOT EXISTS ImportDecision(
-                reviewId TEXT NOT NULL REFERENCES ImportReview(id),
-                itemId TEXT NOT NULL, decision TEXT NOT NULL, decidedAt TEXT NOT NULL,
-                PRIMARY KEY(reviewId,itemId));
-            """, ct);
-        var settings = db.Settings;
-        foreach (var row in SettingsCatalog.Defaults(tmdb, schedulerDisabled))
+        var upToDate = await IsSchemaUpToDateAsync(db.Database.GetDbConnection(), ct);
+        if (!upToDate)
         {
-            if (!await settings.AnyAsync(s => s.Id == row.Id, ct))
-                settings.Add(row);
+            await db.Database.MigrateAsync(ct);
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS ImportReview(
+                    id TEXT PRIMARY KEY, snapshot TEXT NOT NULL CHECK(json_valid(snapshot)));
+                CREATE TABLE IF NOT EXISTS ImportDecision(
+                    reviewId TEXT NOT NULL REFERENCES ImportReview(id),
+                    itemId TEXT NOT NULL, decision TEXT NOT NULL, decidedAt TEXT NOT NULL,
+                    PRIMARY KEY(reviewId,itemId));
+                """, ct);
         }
-        await db.SaveChangesAsync(ct);
+        var defaults = SettingsCatalog.Defaults(tmdb, schedulerDisabled);
+        var existingIds = await ReadSettingIdsAsync(db.Database.GetDbConnection(), ct);
+        var missing = defaults.Where(row => !existingIds.Contains(row.Id)).ToArray();
+        if (missing.Length > 0)
+        {
+            db.Settings.AddRange(missing);
+            await db.SaveChangesAsync(ct);
+        }
         if (tmdb is not null)
         {
-            var row = await settings.SingleAsync(s => s.Id == "metadata", ct);
+            var row = await db.Settings.SingleAsync(s => s.Id == "metadata", ct);
             var value = SettingsCatalog.Read<MetadataSettings>(row);
             if (value.TmdbCredential != tmdb)
             {
@@ -137,7 +248,7 @@ public sealed class StoreDatabase
         }
         if (schedulerDisabled)
         {
-            var row = await settings.SingleAsync(s => s.Id == "scheduler", ct);
+            var row = await db.Settings.SingleAsync(s => s.Id == "scheduler", ct);
             var value = SettingsCatalog.Read<SchedulerSettings>(row);
             if (value.Enabled)
             {
@@ -152,12 +263,57 @@ public sealed class StoreDatabase
         if (readiness is not null) readiness.Validated = true;
     }
 
+    private static async Task<bool> IsSchemaUpToDateAsync(System.Data.Common.DbConnection connection, CancellationToken ct)
+    {
+        var (latest, count) = ExpectedMigrations.Value;
+        if (latest is null || count == 0) return false;
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT (SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId DESC LIMIT 1),
+                       (SELECT COUNT(*) FROM __EFMigrationsHistory),
+                       (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('ImportReview','ImportDecision'));
+                """;
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct) || reader.IsDBNull(0)) return false;
+            var appliedLatest = reader.GetString(0);
+            var appliedCount = reader.GetInt32(1);
+            var extraTables = reader.GetInt32(2);
+            return string.Equals(appliedLatest, latest, StringComparison.Ordinal) &&
+                appliedCount == count && extraTables == 2;
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<HashSet<string>> ReadSettingIdsAsync(System.Data.Common.DbConnection connection, CancellationToken ct)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT section FROM Setting;";
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            if (!reader.IsDBNull(0)) ids.Add(reader.GetString(0));
+        return ids;
+    }
+
     public async Task<bool> IsReadyAsync(CancellationToken ct = default)
     {
         try
         {
             if (readiness is { Validated: true })
             {
+                if (connectionString is not null)
+                {
+                    await using var conn = new SqliteConnection(connectionString);
+                    await conn.OpenAsync(ct);
+                    await using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT 1;";
+                    return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct)) == 1;
+                }
                 var ok = await db.Database.SqlQueryRaw<int>("SELECT 1 AS Value").SingleAsync(ct);
                 return ok == 1;
             }

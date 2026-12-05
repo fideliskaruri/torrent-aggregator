@@ -34,11 +34,23 @@ internal static class DownloadEndpoints
         TorrentSendEndpoints.Map(group);
         group.MapGet("/client/torrents", async (DownloadsApi api, CancellationToken ct) =>
             Reply(await api.ListAsync(ct)));
-        group.MapPost("/client/torrents", async (DownloadAction input, DownloadsApi api, ILoggerFactory logs, CancellationToken ct) =>
+        group.MapPost("/client/torrents", async (DownloadAction input, DownloadsApi api,
+            IAppEventPublisher events, ILoggerFactory logs, CancellationToken ct) =>
         {
-            if (!input.DeleteFiles) return Reply(await api.ActionAsync(input, ct));
+            if (!input.DeleteFiles)
+            {
+                var result = await api.ActionAsync(input, ct);
+                events.Publish("downloads");
+                return Reply(result);
+            }
             using var measurement = new DeletionMeasurement();
-            try { return Reply(await api.ActionAsync(input, ct)); }
+            try
+            {
+                var result = await api.ActionAsync(input, ct);
+                events.Publish("downloads");
+                events.Publish("watchlist");
+                return Reply(result);
+            }
             finally
             {
                 logs.CreateLogger("DownloadDeletion").LogInformation(
@@ -50,7 +62,8 @@ internal static class DownloadEndpoints
         group.MapPost("/downloads/{transferId}/keep", async (string transferId, DownloadsApi api, CancellationToken ct) =>
             await api.KeepAsync(transferId, ct));
         group.MapPost("/title/{workKey}", async (string workKey, TitleDownload input, HttpContext http,
-            TargetPipeline targets, IMetadata metadata, ILibraryPlacement library, CancellationToken ct) =>
+            TargetPipeline targets, IMetadata metadata, ILibraryPlacement library,
+            IAppEventPublisher events, CancellationToken ct) =>
         {
             if (input.Season is < 0 or > 999 || input.Episode is < 1 or > 99999 ||
                 input.PreferredResolution is < 1 or > 4320)
@@ -72,16 +85,28 @@ internal static class DownloadEndpoints
             var resolvedKey = work?.Work.WorkKey ?? workKey;
             var reply = await targets.AcquireAsync(new(resolvedKey, input.Season, input.Episode,
                 input.PreferredResolution, input.DestinationDirectory, input.NewLocationMaxBytes), AccessIdentity.Actor(http).UserId, ct);
+            events.Publish("downloads");
+            events.Publish("title", resolvedKey);
             return Results.Ok(AdmissionProjection.Title(reply, resolvedKey));
         });
         group.MapGet("/wanted", async (DownloadsApi api, CancellationToken ct) =>
             Reply(await api.WantedAsync(ct)));
         group.MapDelete("/wanted", async (string workKey, int? season, int? episode,
-            DownloadsApi api, CancellationToken ct) =>
-            Reply(await api.WantedActionAsync(workKey, season, episode, TargetAction.Remove, ct)));
+            DownloadsApi api, IAppEventPublisher events, CancellationToken ct) =>
+        {
+            var result = await api.WantedActionAsync(workKey, season, episode, TargetAction.Remove, ct);
+            events.Publish("downloads");
+            events.Publish("title", workKey);
+            return Reply(result);
+        });
         group.MapPost("/wanted/try", async (string workKey, int? season, int? episode,
-            DownloadsApi api, CancellationToken ct) =>
-            Reply(await api.WantedActionAsync(workKey, season, episode, TargetAction.TryNow, ct)));
+            DownloadsApi api, IAppEventPublisher events, CancellationToken ct) =>
+        {
+            var result = await api.WantedActionAsync(workKey, season, episode, TargetAction.TryNow, ct);
+            events.Publish("downloads");
+            events.Publish("title", workKey);
+            return Reply(result);
+        });
         group.MapGet("/settings/client", async (DownloadsApi api, LibraryPlacement library, CancellationToken ct) =>
             Reply(await api.SettingsAsync(null, library, ct)));
         group.MapPut("/settings/client", async (JsonElement input, DownloadsApi api, LibraryPlacement library,
@@ -290,9 +315,6 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
             throw new ArgumentException("Choose downloads to change.");
         if (input.DeleteFiles)
             return await DeleteFilesBatchAsync(hashes, transferIds, ct);
-        var snapshot = await targets.ReadTransfersAsync(ct);
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        var links = await db.DownloadTargets.AsNoTracking().OrderBy(l => l.Id).ToListAsync(ct);
         var work = new List<(string Hash, string? TargetId)>();
         work.AddRange(hashes.Select(hash => (hash, (string?)null)));
         foreach (var transferId in transferIds)
@@ -304,6 +326,13 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
             if (!match.Success) throw new ArgumentException("Choose a valid download.");
             work.Add((match.Groups[1].Value, match.Groups[2].Success ? match.Groups[2].Value : null));
         }
+        var snapshot = await targets.ReadTransfersAsync(ct);
+        var requestedHashes = work.Select(w => w.Hash).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var downloadIds = snapshot.Downloads.Where(d => requestedHashes.Contains(d.Hash))
+            .Select(d => d.Id).ToArray();
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var links = downloadIds.Length == 0 ? [] : await db.DownloadTargets.AsNoTracking()
+            .Where(l => downloadIds.Contains(l.DownloadId)).OrderBy(l => l.Id).ToListAsync(ct);
         foreach (var (hash, targetId) in work.Distinct())
         {
             var download = snapshot.Downloads.FirstOrDefault(d => d.Hash.Equals(hash, StringComparison.OrdinalIgnoreCase));

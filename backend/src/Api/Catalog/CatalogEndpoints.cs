@@ -450,7 +450,7 @@ internal static class CatalogEndpoints
 
     private static async Task<IResult> SaveWatch(HttpContext h, TorrentFlowDbContext db, IMetadata metadata,
         ILibraryRepository inventory, ILibraryPlacement library, Hunter hunter,
-        ILoggerFactory loggerFactory, CancellationToken ct)
+        IAppEventPublisher events, ILoggerFactory loggerFactory, CancellationToken ct)
     {
         JsonElement body;
         try { body = await JsonSerializer.DeserializeAsync<JsonElement>(h.Request.Body, cancellationToken: ct); }
@@ -462,12 +462,30 @@ internal static class CatalogEndpoints
         if (h.Request.Method == "PATCH")
         {
             var id = Text(body, "id");
-            // Saved-for-later rows are hidden from the library list but still editable by their own id.
-            prior = (await LibraryRead.ItemsAsync(actor,
-                [.. await LibraryEndpoints.VisibleIntentAsync(db, actor, ct)],
-                await db.Targets.AsNoTracking().ToListAsync(ct),
-                inventory, library, ct)).FirstOrDefault(i => i.Id == id) ??
-                await db.WatchItems.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id && i.UserId == actor, ct);
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                prior = await db.WatchItems.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id && i.UserId == actor, ct);
+                if (prior is null && id.StartsWith("library:", StringComparison.Ordinal))
+                {
+                    var syntheticWorkId = id["library:".Length..];
+                    var existingTarget = await db.Targets.AsNoTracking()
+                        .Where(t => t.WorkId == syntheticWorkId && t.Kind == TargetKind.Acquire &&
+                            t.State != TargetState.Removed && t.State != TargetState.Done)
+                        .OrderBy(t => t.CreatedAt).FirstOrDefaultAsync(ct);
+                    if (existingTarget is not null)
+                        prior = new WatchItemRow
+                        {
+                            Id = id, UserId = actor, WorkId = syntheticWorkId, Status = WatchStatus.Planned,
+                            UpgradeWatch = false, CreatedAt = existingTarget.CreatedAt, UpdatedAt = existingTarget.UpdatedAt, Version = 0,
+                        };
+                    else
+                    {
+                        var owned = await library.OwnedAsync(new(syntheticWorkId, [], false), ct);
+                        if (!owned.IsEmpty)
+                            prior = LibraryRead.OwnedItem(actor, syntheticWorkId, owned.SelectMany(i => i.Videos));
+                    }
+                }
+            }
             if (prior is null) return Json(new { error = "Not found" }, 404);
             w = (await metadata.GetWorkAsync(prior.WorkId, false, ct)).Work;
         }
@@ -590,6 +608,8 @@ internal static class CatalogEndpoints
                     catch (Exception ex) { logger.LogWarning(ex, "The follow check failed after saving a library item."); }
                 });
             }
+            events.Publish("watchlist");
+            events.Publish("title", w.Work.WorkKey);
             return Json(new { item = SavedCollectionEndpoints.Project(await WatchProjection(item, w, db, library, ct), item), existed = prior is not null });
         }
         return Json(new { error = "The item changed. Try saving again." }, 409);
@@ -618,34 +638,32 @@ internal static class CatalogEndpoints
             CatalogProjection.Replacements(targets, bindings, owned.SelectMany(entry => entry.Videos)));
     private static async Task<IResult> RemoveWatch(HttpContext h, TorrentFlowDbContext db,
         ILibraryRepository inventory, ILibraryPlacement library, TargetPipeline targets,
-        CancellationToken ct)
+        IAppEventPublisher events, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(Param(h, "id"))) return Json(new { error = "Provide the item's id." }, 400);
         var actor = ActorId(h);
         var id = Param(h, "id")!;
-        var visible = await LibraryRead.ItemsAsync(actor,
-            [.. await LibraryEndpoints.VisibleIntentAsync(db, actor, ct)],
-            await db.Targets.AsNoTracking().ToListAsync(ct),
-            inventory, library, ct);
-        // A saved-for-later row is not in the library list, but its work can still own files there,
-        // so it resolves to that work's library item and the file check below still applies.
-        var savedWorkId = await db.WatchItems.AsNoTracking().Where(i => i.Id == id && i.UserId == actor)
-            .Select(i => i.WorkId).SingleOrDefaultAsync(ct);
-        var item = visible.FirstOrDefault(i => i.Id == id) ??
-            (savedWorkId is null ? null : visible.FirstOrDefault(i => i.WorkId == savedWorkId));
+        var workId = await db.WatchItems.AsNoTracking().Where(i => i.Id == id && i.UserId == actor)
+            .Select(i => i.WorkId).SingleOrDefaultAsync(ct)
+            ?? (id.StartsWith("library:", StringComparison.Ordinal) ? id["library:".Length..] : null);
         var scopeActionNeeded = false;
-        if (item is not null && !(await inventory.MediaAsync(item.WorkId, ct)).IsEmpty)
+        if (workId is not null && !(await inventory.MediaAsync(workId, ct)).IsEmpty)
         {
             if (AccessIdentity.Actor(h).Role != UserRole.Owner)
                 return Json(new { error = "Only the owner can remove files from the library." }, 403);
             if (!bool.TryParse(Param(h, "confirm"), out var confirmed) || !confirmed)
                 return Json(new { error = "This title has files. Review and confirm their deletion before removing it.",
                     requiresFileDeletion = true }, 409);
-            var preview = LibraryRemoval.Preview(new("show", null, null), item.WorkId, [],
-                await db.Targets.AsNoTracking().Where(t => t.WorkId == item.WorkId).OrderBy(t => t.Id).ToListAsync(ct),
-                await db.DownloadTargets.AsNoTracking().OrderBy(l => l.Id).ToListAsync(ct),
-                await db.Downloads.AsNoTracking().OrderBy(d => d.Id).ToListAsync(ct),
-                await inventory.BindingsAsync(ct), await inventory.MediaAsync(item.WorkId, ct));
+            var workTargets = await db.Targets.AsNoTracking().Where(t => t.WorkId == workId).OrderBy(t => t.Id).ToListAsync(ct);
+            var workTargetIds = workTargets.Select(t => t.Id).ToArray();
+            var workLinks = workTargetIds.Length == 0 ? [] :
+                await db.DownloadTargets.AsNoTracking().Where(l => workTargetIds.Contains(l.TargetId)).OrderBy(l => l.Id).ToListAsync(ct);
+            var workDownloadIds = workLinks.Select(l => l.DownloadId).Distinct().ToArray();
+            var workDownloads = workDownloadIds.Length == 0 ? [] :
+                await db.Downloads.AsNoTracking().Where(d => workDownloadIds.Contains(d.Id)).OrderBy(d => d.Id).ToListAsync(ct);
+            var preview = LibraryRemoval.Preview(new("show", null, null), workId, [],
+                workTargets, workLinks, workDownloads,
+                await inventory.BindingsAsync(ct), await inventory.MediaAsync(workId, ct));
             LibraryDeleteResult deleted;
             try
             {
@@ -660,16 +678,23 @@ internal static class CatalogEndpoints
             scopeActionNeeded = true;
         }
         // Turn the follow off before removing downloads so a concurrent Hunter pass cannot queue new ones.
-        if (!await RemoveWatchAsync(db, actor, Param(h, "id")!, ct, item?.WorkId))
+        if (!await RemoveWatchAsync(db, actor, id, ct, workId))
             return Json(new { error = "The item changed. Try removing it again." }, 409);
-        if (item is not null && (scopeActionNeeded ||
-            await db.Targets.AsNoTracking().AnyAsync(t => t.WorkId == item.WorkId &&
-                t.State != TargetState.Removed && t.State != TargetState.Done, ct)))
+        string? resolvedWorkKey = null;
+        if (workId is not null)
         {
-            var workKey = await db.Works.AsNoTracking().Where(x => x.Id == item.WorkId)
-                .Select(x => x.WorkKey).SingleAsync(ct);
-            await targets.ScopeActionAsync(workKey, null, null, TargetAction.Remove, ct);
+            resolvedWorkKey = await db.Works.AsNoTracking().Where(x => x.Id == workId)
+                .Select(x => x.WorkKey).SingleOrDefaultAsync(ct);
+            if (resolvedWorkKey is not null && (scopeActionNeeded ||
+                await db.Targets.AsNoTracking().AnyAsync(t => t.WorkId == workId &&
+                    t.State != TargetState.Removed && t.State != TargetState.Done, ct)))
+            {
+                await targets.ScopeActionAsync(resolvedWorkKey, null, null, TargetAction.Remove, ct);
+            }
         }
+        events.Publish("watchlist");
+        if (resolvedWorkKey is not null) events.Publish("title", resolvedWorkKey);
+        if (scopeActionNeeded) events.Publish("downloads");
         return Json(new { ok = true });
     }
     internal static async Task<bool> RemoveWatchAsync(TorrentFlowDbContext db, string actor, string id,

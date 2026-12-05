@@ -9,18 +9,28 @@ internal sealed partial class Browse
 {
     private async Task<(BrowseRail? Rail, bool Stale, bool FromCache)> RailAsync(RailSpec spec, string? genre, CancellationToken ct,
         Lazy<Dictionary<string, Task<ProviderAnswer[]>>>? anime, MetadataSettings configured, bool hasTmdb,
-        bool replenish = false)
+        bool replenish = false, Dictionary<string, MetadataCacheRow>? preloaded = null, bool forceRefresh = false)
     {
         var cacheId = ProviderHttp.Id("rail:" + spec.Id);
         var feed = ProviderHttp.Id(spec.TmdbPath + "|" + spec.Query + "|" + spec.AnimeSort + "|" + spec.Seasonal + "|" + genre + "|legacy-listings-v6");
         MetadataCacheRow? previous;
-        await using (var db = await dbs.CreateDbContextAsync(ct))
+        if (preloaded is not null) preloaded.TryGetValue(cacheId, out previous);
+        else
+        {
+            await using var db = await dbs.CreateDbContextAsync(ct);
             previous = await db.MetadataCaches.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cacheId, ct);
+        }
         var preferred = spec.Type == "anime" ? "anilist" : hasTmdb ? "tmdb" : "cinemeta";
-        if (!replenish && previous is not null && previous.ExpiresAt > DateTimeOffset.UtcNow && previous.Payload.Text("feed") == feed &&
-            previous.Provider == preferred && previous.Complete && previous.Payload.Obj("entries") is { ValueKind: JsonValueKind.Array } entries &&
-            entries.GetArrayLength() > 0)
-            return (await ReadRailAsync(previous, spec.Title, ct), false, true);
+        var hasUsableCache = !replenish && !forceRefresh && previous is not null &&
+            previous.Payload.Text("feed") == feed && previous.Provider == preferred && previous.Complete &&
+            previous.Payload.Obj("entries") is { ValueKind: JsonValueKind.Array } entries &&
+            entries.GetArrayLength() > 0;
+        if (hasUsableCache)
+        {
+            var isFresh = previous!.ExpiresAt > DateTimeOffset.UtcNow;
+            if (!isFresh) ScheduleRailRefresh(spec, genre, configured, hasTmdb);
+            return (await ReadRailCachedAsync(cacheId, previous, spec.Title, feed, preferred, ct), !isFresh, true);
+        }
         if (spec.Type == "anime" && !configured.EnabledProviders.Contains("anilist") ||
             spec.Type != "anime" && !hasTmdb && (spec.CineCatalog.Length == 0 || !configured.EnabledProviders.Contains("cinemeta")))
             return (null, false, true);
@@ -74,7 +84,48 @@ internal sealed partial class Browse
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException ex) when (ProviderHttp.Conflict(ex)) { }
         }
-        return (new(spec.Id, spec.Title, [.. stored]), false, false);
+        var built = new BrowseRail(spec.Id, spec.Title, [.. stored]);
+        if (railL1.Count >= 64) railL1.Clear();
+        railL1[cacheId] = (built, now, feed, provider ?? preferred);
+        browseCache.Clear();
+        return (built, false, false);
+    }
+
+    private async Task<BrowseRail?> ReadRailCachedAsync(string cacheId, MetadataCacheRow row, string title,
+        string feed, string provider, CancellationToken ct)
+    {
+        if (railL1.TryGetValue(cacheId, out var entry) && entry.FetchedAt == row.FetchedAt &&
+            entry.Feed == feed && entry.Provider == provider)
+            return entry.Rail with { Title = title };
+        var rail = await ReadRailAsync(row, title, ct);
+        if (rail is not null)
+        {
+            if (railL1.Count >= 64) railL1.Clear();
+            railL1[cacheId] = (rail, row.FetchedAt, feed, provider);
+        }
+        return rail;
+    }
+
+    private void ScheduleRailRefresh(RailSpec spec, string? genre, MetadataSettings configured, bool hasTmdb)
+    {
+        var key = spec.Id + "|" + (genre ?? "");
+        if (!refreshingRails.TryAdd(key, 0)) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var ct = timeout.Token;
+                Lazy<Dictionary<string, Task<ProviderAnswer[]>>>? anime = spec.Type != "anime" ? null :
+                    new(() => anilist.BrowseBatchAsync([(spec.Id, spec.AnimeSort,
+                        genre is { Length: > 0 } g ? GenreName(g) : null, spec.Seasonal)], ct, sizeForOverlap: true));
+                var (rail, _, _) = await RailAsync(spec, genre, ct, anime, configured, hasTmdb, forceRefresh: true);
+                if (rail is not null && !rail.Works.IsEmpty)
+                    await Catalog.PersistListingsAsync(dbs, rail.Works, ct);
+            }
+            catch { /* Background SWR refresh is best-effort; cached rail already served. */ }
+            finally { refreshingRails.TryRemove(key, out _); }
+        });
     }
 
     private async Task<RailCandidates> AnimeRailAsync(RailSpec spec,

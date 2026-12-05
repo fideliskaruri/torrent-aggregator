@@ -1,4 +1,4 @@
-using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using TorrentFlow.Api.Access;
 using TorrentFlow.Api.Catalog;
 using TorrentFlow.Domain;
@@ -31,19 +31,31 @@ public static class NotificationEndpoints
                 n.Link, n.CreatedAt, n.ReadAt, posters.GetValueOrDefault(Key(n) ?? "hash:" + Hash(n)))),
                 unreadCount = await db.CountUnreadAsync(user, ct) }, CatalogProjection.Json);
         });
-        group.MapPost("/read/{id}", async (HttpContext h, NotificationRepository db, string id, CancellationToken ct) =>
-            await db.ReadAsync(AccessIdentity.UserId(h), id, ct) > 0 ? Results.NoContent() : Results.NotFound());
-        group.MapPost("/read-all", async (HttpContext h, NotificationRepository db, CancellationToken ct) =>
+        group.MapPost("/read/{id}", async (HttpContext h, NotificationRepository db, IAppEventPublisher events, string id, CancellationToken ct) =>
         {
-            await db.ReadAsync(AccessIdentity.UserId(h), null, ct);
+            var changed = await db.ReadAsync(AccessIdentity.UserId(h), id, ct);
+            if (changed <= 0) return Results.NotFound();
+            events.Publish("notifications");
             return Results.NoContent();
         });
-        group.MapPost("/unread/{id}", async (HttpContext h, NotificationRepository db, string id, CancellationToken ct) =>
-            await db.UnreadAsync(AccessIdentity.UserId(h), id, ct) > 0 ? Results.NoContent() : Results.NotFound());
-        group.MapDelete("", async (HttpContext h, NotificationRepository db, CancellationToken ct) =>
+        group.MapPost("/read-all", async (HttpContext h, NotificationRepository db, IAppEventPublisher events, CancellationToken ct) =>
         {
-            foreach (var row in (await db.AllAsync<NotificationRow>(ct)).Where(n => n.UserId == AccessIdentity.UserId(h)))
-                await db.DeleteAsync(row, ct);
+            var changed = await db.ReadAsync(AccessIdentity.UserId(h), null, ct);
+            if (changed > 0) events.Publish("notifications");
+            return Results.NoContent();
+        });
+        group.MapPost("/unread/{id}", async (HttpContext h, NotificationRepository db, IAppEventPublisher events, string id, CancellationToken ct) =>
+        {
+            var changed = await db.UnreadAsync(AccessIdentity.UserId(h), id, ct);
+            if (changed <= 0) return Results.NotFound();
+            events.Publish("notifications");
+            return Results.NoContent();
+        });
+        group.MapDelete("", async (HttpContext h, TorrentFlowDbContext db, IAppEventPublisher events, CancellationToken ct) =>
+        {
+            var userId = AccessIdentity.UserId(h);
+            var deleted = await db.Notifications.Where(n => n.UserId == userId).ExecuteDeleteAsync(ct);
+            if (deleted > 0) events.Publish("notifications");
             return Results.NoContent();
         });
     }

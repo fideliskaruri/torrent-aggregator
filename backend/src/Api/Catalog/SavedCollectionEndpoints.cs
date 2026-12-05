@@ -66,7 +66,7 @@ internal static class SavedCollectionEndpoints
     }
 
     private static async Task<IResult> Remove(string id, HttpContext http, TorrentFlowDbContext db,
-        CancellationToken ct)
+        IAppEventPublisher events, CancellationToken ct)
     {
         var revision = http.Request.Query["savedRevision"].ToString();
         if (revision.Length != 64 || revision.Any(value => !char.IsAsciiHexDigit(value)))
@@ -80,7 +80,14 @@ internal static class SavedCollectionEndpoints
         var removed = await db.WatchItems.Where(row => row.Id == id && row.UserId == actor &&
             row.WorkId == item.WorkId && row.Version == item.Version &&
             row.CreatedAt == item.CreatedAt && row.UpdatedAt == item.UpdatedAt).ExecuteDeleteAsync(ct);
-        if (removed == 1) return Reply(new { ok = true, removed = true, id });
+        if (removed == 1)
+        {
+            var workKey = await db.Works.AsNoTracking().Where(w => w.Id == item.WorkId)
+                .Select(w => w.WorkKey).SingleOrDefaultAsync(ct);
+            events.Publish("watchlist");
+            if (workKey is not null) events.Publish("title", workKey);
+            return Reply(new { ok = true, removed = true, id });
+        }
         return await db.WatchItems.AsNoTracking().AnyAsync(row => row.Id == id && row.UserId == actor, ct)
             ? Changed() : Reply(new { ok = true, removed = false, id });
     }

@@ -17,7 +17,8 @@ internal static class SettingsEndpoints
     {
         var service = new SettingsApi(app.Services.GetRequiredService<IDbContextFactory<TorrentFlowDbContext>>(),
             HostPaths.DataDirectory(app.Configuration));
-        await service.InitializeAsync(CancellationToken.None);
+        await using (var scope = app.Services.CreateAsyncScope())
+            await service.InitializeAsync(scope.ServiceProvider.GetRequiredService<StoreDatabase>(), CancellationToken.None);
         var group = app.MapGroup("/api/settings").AddEndpointFilter(async (context, next) =>
         {
             if (AccessIdentity.Actor(context.HttpContext).Role != UserRole.Owner ||
@@ -63,8 +64,14 @@ internal sealed class SettingsApi(IDbContextFactory<TorrentFlowDbContext> contex
     private static readonly JsonSerializerOptions Json = SharedJson.WebEnums;
     private static bool Accepts(string? key) => TmdbCredentialSettings.Accepts(key);
     private static string Hint(string? key) => key is { Length: >= 4 } ? "••••" + key[^4..] : "";
-    internal async Task InitializeAsync(CancellationToken ct)
+    internal async Task InitializeAsync(StoreDatabase? storeDb, CancellationToken ct)
     {
+        if (storeDb is not null && await storeDb.ReadSettingRawAsync<MetadataSettings>("metadata", ct) is { } parsed)
+        {
+            var fastMissing = SourceSettingsContract.MetadataDefaults(parsed.EnabledProviders)
+                .Where(s => !parsed.Sources.Any(existing => existing.Id == s.Id)).ToArray();
+            if (fastMissing.Length == 0) return;
+        }
         await using var db = await contexts.CreateDbContextAsync(ct);
         var row = await db.Settings.SingleAsync(s => s.Id == "metadata", ct);
         var metadata = SettingsCatalog.Read<MetadataSettings>(row);

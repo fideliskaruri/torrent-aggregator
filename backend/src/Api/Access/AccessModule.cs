@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using TorrentFlow.Api.Events;
 using TorrentFlow.Domain;
 using TorrentFlow.Store;
 
@@ -19,13 +20,14 @@ public static class AccessModule
     {
         await app.Services.GetRequiredService<AccessState>().InitializeAsync(app);
         app.UseMiddleware<AccessMiddleware>();
-        app.MapGet("/api/me", async (HttpContext http, TorrentFlowDbContext db, IConfiguration configuration, CancellationToken ct) =>
+        app.MapGet("/api/me", async (HttpContext http, StoreDatabase storeDb, IConfiguration configuration,
+            EventStreamHub events, CancellationToken ct) =>
         {
             var userId = AccessIdentity.UserId(http);
             int? unread = null;
             try
             {
-                unread = await db.Notifications.CountAsync(n => n.UserId == userId && n.ReadAt == null, ct);
+                unread = await events.GetUnreadCountAsync(userId, storeDb, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {

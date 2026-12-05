@@ -80,6 +80,11 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
         this.probeSlots = Math.Clamp(probeSlots, 1, 10);
     }
 
+    private volatile Task? startupTask;
+    public void AttachStartup(Task task) => startupTask = task;
+    private Task WaitForStartupAsync(CancellationToken ct) =>
+        startupTask is { IsCompletedSuccessfully: false } t ? t.WaitAsync(ct) : Task.CompletedTask;
+
     public int ListenPort => settings.ListenPort;
     public string CacheDirectory => directory;
     public object PhysicalStatus => new
@@ -291,6 +296,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     private async Task<ProbeAttachment> AttachAsync(Candidate candidate, DateTimeOffset expiry, CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         var link = Link(candidate.Release.Magnet ?? candidate.Release.Id);
         var hash = link.InfoHashes.V1OrV2.ToHex().ToLowerInvariant();
         using var ownership = await hashMutex.LockAsync(hash, ct);
@@ -412,6 +418,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     public async Task<EngineResult> ClaimAdmissionAsync(EngineAdmissionClaim claim, CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         using var ownership = await hashMutex.LockAsync(claim.Hash, ct);
         await gate.WaitAsync(ct);
         try
@@ -445,6 +452,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     public async Task<EngineResult> AdmitFromProbeAsync(ProbeHandle handle, EngineAdmission admission, CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         using var ownership = await hashMutex.LockAsync(handle.Hash, ct);
         await gate.WaitAsync(ct);
         try
@@ -517,6 +525,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     private async Task<EngineResult> StartAsync(EngineAdmission admission, bool recovery, CancellationToken ct, bool forceCheck = false)
     {
+        await WaitForStartupAsync(ct);
         using var ownership = await hashMutex.LockAsync(admission.Download.Hash, ct);
         await gate.WaitAsync(ct);
         try
@@ -671,6 +680,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     public async Task<EngineResult> SetIntentAsync(string downloadId, bool run, CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         await gate.WaitAsync(ct);
         try
         {
@@ -687,6 +697,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     public async Task<EngineResult> SelectAsync(string downloadId, ImmutableArray<FileBinding> files, CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         await gate.WaitAsync(ct);
         try
         {
@@ -775,6 +786,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     public async Task<ImmutableArray<EngineSnapshot>> SnapshotAsync(CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         await gate.WaitAsync(ct);
         try
         {
@@ -838,6 +850,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     public async Task ApplyQueueAsync(EngineQueuePolicy policy, CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         await gate.WaitAsync(ct);
         try
         {
@@ -859,6 +872,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IAsyncDisposable
 
     public async Task RecoverAsync(ImmutableArray<DownloadRow> downloads, ImmutableArray<DownloadFileRow> files, CancellationToken ct)
     {
+        await WaitForStartupAsync(ct);
         DeletionMeasurement.Add("recoverCalls");
         using var observed = DeletionMeasurement.Time("recover");
         var recovered = fileState is null ? ImmutableArray<EngineRecoveryFiles>.Empty : await fileState.ReadAsync(ct);

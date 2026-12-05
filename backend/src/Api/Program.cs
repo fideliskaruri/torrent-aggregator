@@ -11,6 +11,7 @@ using TorrentFlow.Api;
 using TorrentFlow.Api.Access;
 using TorrentFlow.Api.Catalog;
 using TorrentFlow.Api.Desktop;
+using TorrentFlow.Api.Events;
 using TorrentFlow.Api.Notifications;
 using TorrentFlow.Api.Automation;
 using TorrentFlow.Find;
@@ -70,6 +71,7 @@ builder.Services.AddResponseCompression(options =>
 builder.Services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
 builder.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
 builder.Services.AddStore(Path.Combine(dataDirectory, "torrentflow.db"));
+builder.Services.AddEventStream();
 builder.Services.AddSingleton(_ => JellyfinClient.Create(dataDirectory));
 builder.Services.AddSingleton<JellyfinWatchState>();
 builder.Services.AddSingleton<IJellyfinOwnedStateReader>(sp => new JellyfinOwnedStateReader(
@@ -98,13 +100,17 @@ var app = builder.Build();
 try
 {
     await using (var scope = app.Services.CreateAsyncScope())
-        await scope.ServiceProvider.GetRequiredService<StoreDatabase>().InitializeAsync(null,
+    {
+        var storeDb = scope.ServiceProvider.GetRequiredService<StoreDatabase>();
+        await storeDb.InitializeAsync(null,
             builder.Configuration.GetValue<bool>("TorrentFlow:Scheduler:Disabled"));
+        await app.Services.GetRequiredService<DesktopSettingsStore>().InitializeAsync(storeDb);
+    }
     app.Logger.LogInformation("TorrentFlow rebuild data directory: {DataDirectory}", dataDirectory);
     app.UseResponseCompression();
     await app.UseAccessAsync();
     app.MapNotifications();
-    await app.Services.GetRequiredService<DesktopSettingsStore>().InitializeAsync();
+    app.MapEventStream();
     app.MapDesktopEndpoints();
     app.MapLocalFiles();
     await app.MapSettingsAsync();
@@ -160,6 +166,17 @@ try
         using var process = Process.GetCurrentProcess();
         app.Logger.LogInformation("Ready in {StartupMs} ms; working set {WorkingSetBytes} bytes",
             clock.ElapsedMilliseconds, process.WorkingSet64);
+        // Warm EF Core model in background so the first API query after boot is instant.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await using var db = await app.Services.GetRequiredService<IDbContextFactory<TorrentFlowDbContext>>()
+                    .CreateDbContextAsync();
+                _ = db.Model;
+            }
+            catch { }
+        });
         if (browserRequested && !background && !noBrowser)
         {
             try { Process.Start(new ProcessStartInfo(app.Urls.First()) { UseShellExecute = true }); }

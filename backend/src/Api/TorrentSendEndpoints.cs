@@ -70,6 +70,12 @@ internal static class TorrentSendEndpoints
                 var now = input.TryGetProperty("forced", out var forced) && forced.ValueKind == JsonValueKind.True;
                 var result = await downloads.SendAsync(magnet, url, Text("name"),
                     AccessIdentity.Actor(http).UserId, now, ct, workKey, plain);
+                if (result.Accepted)
+                {
+                    var events = http.RequestServices.GetRequiredService<IAppEventPublisher>();
+                    events.Publish("downloads");
+                    if (result.WorkKey is { Length: > 0 } key) events.Publish("title", key);
+                }
                 return Results.Json(new { ok = result.Accepted,
                     message = result.NeedsTitle ? "Choose a title before downloading." :
                         result.Accepted ? "Added to downloads." : result.Failure?.Message,
@@ -77,7 +83,7 @@ internal static class TorrentSendEndpoints
                     retentionState = "kept", needsTitle = result.NeedsTitle, choices = result.Choices,
                     identified = result.Identified, hash = result.Hash ?? result.Snapshot?.Hash,
                     workKey = result.WorkKey },
-                    new JsonSerializerOptions(JsonSerializerDefaults.Web),
+                    SharedJson.Web,
                     statusCode: result.NeedsTitle || result.Accepted ? 200
                         : result.Failure?.NeedsOwner == true ? 422 : 502);
             }

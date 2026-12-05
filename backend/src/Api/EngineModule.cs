@@ -74,8 +74,19 @@ internal static class EngineModule
     private sealed class EngineHost(MonoTorrentEngine engine, IDbContextFactory<TorrentFlowDbContext> contexts,
         IHostEnvironment environment, ILogger<EngineHost> logger) : BackgroundService
     {
-        private bool initialized;
-        public override async Task StartAsync(CancellationToken ct)
+        private readonly CancellationTokenSource initCts = new();
+        private Task? initTask;
+        private volatile bool initialized;
+
+        public override Task StartAsync(CancellationToken ct)
+        {
+            // Never block Kestrel HTTP binding on MonoTorrent / DHT / recovery initialization.
+            initTask = Task.Run(() => InitializeEngineAsync(initCts.Token), CancellationToken.None);
+            engine.AttachStartup(initTask);
+            return base.StartAsync(ct);
+        }
+
+        private async Task InitializeEngineAsync(CancellationToken ct)
         {
             EngineSettings settings;
             await using (var db = await contexts.CreateDbContextAsync(ct))
@@ -97,11 +108,20 @@ internal static class EngineModule
                 throw new InvalidOperationException("Engine listen port settings changed repeatedly. Restart to retry.");
             }, environment.IsDevelopment(), ct);
             initialized = true;
-            await base.StartAsync(ct);
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            if (initTask is not null)
+            {
+                try { await initTask.WaitAsync(stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Background engine initialization failed.");
+                    return;
+                }
+            }
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
             var ticks = 0;
             try
@@ -119,9 +139,16 @@ internal static class EngineModule
 
         public override async Task StopAsync(CancellationToken ct)
         {
+            await initCts.CancelAsync();
             await base.StopAsync(ct);
+            if (initTask is not null)
+            {
+                try { await initTask.WaitAsync(TimeSpan.FromSeconds(5), ct); }
+                catch { /* Stopping host; dispose engine cleanly below. */ }
+            }
             if (initialized && environment.IsDevelopment()) await engine.SaveDevStateAsync(CancellationToken.None);
             await engine.DisposeAsync();
+            initCts.Dispose();
         }
     }
 }

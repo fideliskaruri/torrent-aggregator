@@ -16,6 +16,7 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
     private readonly ConcurrentDictionary<string, Lazy<Task<MetadataResult>>> resolutions = new();
     private readonly ConcurrentDictionary<string, (MetadataResult Result, DateTimeOffset Until)> partialAnswers = new();
     private readonly ConcurrentDictionary<string, (string WorkId, DateTimeOffset Until)> resolvedQueries = new();
+    private readonly ConcurrentDictionary<string, byte> backgroundRefreshes = new(StringComparer.Ordinal);
 
     public Task<BrowseResult> BrowseAsync(BrowseQuery query, CancellationToken cancellationToken) => browse.BrowseAsync(query, cancellationToken);
     public Task<MetadataExtras?> ExtrasAsync(MetadataQuery query, int? season, CancellationToken cancellationToken) => browse.ExtrasAsync(query, season, cancellationToken, ResolveAsync);
@@ -99,8 +100,19 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
                     refresh, cancellationToken);
             return Missing("not_found", "This title is not in the catalog. Search for it again.", true);
         }
-        if (!refresh && !HasProviderConflict(cached) && CurrentPresentation(cached) && cached.Work.RefreshedAt > DateTimeOffset.UtcNow.AddHours(-1) && !cached.Seasons.Any(s =>
-            s.MappingStatus != MappingStatus.Confirmed)) return new(await WithPremiereAsync(cached, cancellationToken), null, true, false);
+        if (!refresh && IsUsableCache(cached))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var fresh = IsFresh(cached, now);
+            if (!fresh)
+            {
+                var stalePrimary = cached.Links.FirstOrDefault(l => l.IsPrimary && l.Status == LinkStatus.Verified);
+                if (stalePrimary is not null)
+                    ScheduleBackgroundRefresh(new(stalePrimary.Provider, stalePrimary.ExternalId,
+                        stalePrimary.ProviderKind ?? JsonFacts.Kind(cached.Work.Kind)));
+            }
+            return new(await WithPremiereAsync(cached, cancellationToken), null, true, !fresh);
+        }
         var primary = cached.Links.FirstOrDefault(l => l.IsPrimary && l.Status == LinkStatus.Verified);
         if (primary is null) return new(cached, null, false, true);
         var resolved = await ResolveIdentityAsync(new(primary.Provider, primary.ExternalId,
@@ -172,6 +184,52 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
         link.ExternalId == id.ExternalId && (id.ProviderKind is null || link.Provider is "imdb" or "tvmaze"
             || link.ProviderKind == id.ProviderKind
             || id.ProviderKind == "series" && link.ProviderKind == "tv");
+
+    private static bool IsUsableCache(WorkSnapshot work) =>
+        !HasProviderConflict(work) && CurrentPresentation(work) && work.Work.RefreshedAt is not null &&
+        (work.Work.Kind == WorkKind.Film || !work.Seasons.IsEmpty) &&
+        work.Seasons.All(s => s.MappingStatus == MappingStatus.Confirmed);
+
+    private static bool IsFresh(WorkSnapshot snapshot, DateTimeOffset now) =>
+        snapshot.Work.RefreshedAt is { } refreshed && refreshed + FreshTtl(snapshot, now) > now;
+
+    private static TimeSpan FreshTtl(WorkSnapshot snapshot, DateTimeOffset now)
+    {
+        var work = snapshot.Work;
+        if (work.Kind == WorkKind.Film)
+        {
+            if (ReleaseAvailability.InTheatricalWindow(snapshot, now)) return TimeSpan.FromHours(2);
+            var release = ReleaseAvailability.ReleaseDate(snapshot);
+            if (release is null || release > now) return TimeSpan.FromHours(4);
+            var age = now - release.Value;
+            if (age > TimeSpan.FromDays(365)) return TimeSpan.FromDays(30);
+            if (age > TimeSpan.FromDays(30)) return TimeSpan.FromDays(14);
+            return TimeSpan.FromDays(1);
+        }
+        var status = work.ProviderStatus?.Trim().ToUpperInvariant();
+        if (status is "ENDED" or "FINISHED" or "CANCELED" or "CANCELLED")
+            return TimeSpan.FromDays(14);
+        var hasActiveOrUpcoming = snapshot.Episodes.Any(e => e.AirAt is { } air && air > now.AddDays(-14));
+        return hasActiveOrUpcoming ? TimeSpan.FromHours(2) : TimeSpan.FromHours(6);
+    }
+
+    private void ScheduleBackgroundRefresh(ProviderId identity)
+    {
+        identity = identity with { Provider = identity.Provider.ToLowerInvariant() };
+        if (!ValidIdentity(identity)) return;
+        var key = identity.Provider + ":" + identity.ProviderKind + ":" + identity.ExternalId;
+        if (!backgroundRefreshes.TryAdd(key, 0)) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                await ResolveIdentityAsync(identity, refresh: true, timeout.Token);
+            }
+            catch { /* Background SWR refresh is best-effort; cached snapshot already served. */ }
+            finally { backgroundRefreshes.TryRemove(key, out _); }
+        });
+    }
 
     private static bool HasProviderConflict(WorkSnapshot work) =>
         work.Links.Any(l => l.Status == LinkStatus.Suggested && l.Source == "provider");

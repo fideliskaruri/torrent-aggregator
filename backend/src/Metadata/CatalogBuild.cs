@@ -18,10 +18,12 @@ internal sealed partial class Catalog
             var knownWork = await SnapshotAsync(known.WorkId, ct);
             if (knownWork is not null && (identity.ProviderKind is null ||
                 knownWork.Work.Kind == (identity.ProviderKind is "tv" or "series" ? WorkKind.Series : WorkKind.Film))
-                && !HasProviderConflict(knownWork) && CurrentPresentation(knownWork) && knownWork.Work.RefreshedAt > DateTimeOffset.UtcNow.AddHours(-1)
-                && (knownWork.Work.Kind == WorkKind.Film || !knownWork.Seasons.IsEmpty)
-                && knownWork.Seasons.All(s => s.MappingStatus == MappingStatus.Confirmed))
-                return new(await WithPremiereAsync(knownWork, ct), null, true, false);
+                && IsUsableCache(knownWork))
+            {
+                var fresh = IsFresh(knownWork, DateTimeOffset.UtcNow);
+                if (!fresh) ScheduleBackgroundRefresh(identity);
+                return new(await WithPremiereAsync(knownWork, ct), null, true, !fresh);
+            }
         }
         List<WorkLinkRow> knownLinks = [];
         if (known is not null)

@@ -25,9 +25,17 @@ public sealed partial class AccessState(IConfiguration configuration, IDbContext
 
     public async Task InitializeAsync(WebApplication app, CancellationToken ct = default)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        current = SettingsCatalog.Read<RemoteAccessSettings>(
-            await db.Settings.AsNoTracking().SingleAsync(s => s.Id == "remoteAccess", ct));
+        await using var scope = app.Services.CreateAsyncScope();
+        var storeDb = scope.ServiceProvider.GetRequiredService<StoreDatabase>();
+        var raw = await storeDb.ReadSettingRawAsync<RemoteAccessSettings>("remoteAccess", ct);
+        if (raw is not null)
+            current = raw;
+        else
+        {
+            await using var db = await contexts.CreateDbContextAsync(ct);
+            current = SettingsCatalog.Read<RemoteAccessSettings>(
+                await db.Settings.AsNoTracking().SingleAsync(s => s.Id == "remoteAccess", ct));
+        }
         var section = configuration.GetSection("TorrentFlow:RemoteAccess");
         // Explicit host configuration is a startup overlay, never a caller-controlled identity.
         if (section.Exists())
@@ -63,7 +71,11 @@ public sealed partial class AccessState(IConfiguration configuration, IDbContext
         }
         app.Lifetime.ApplicationStarted.Register(() => Listening = Startup.Enabled &&
             app.Urls.Any(x => Uri.TryCreate(x, UriKind.Absolute, out var uri) && uri.Port == Startup.TunnelPort));
-        await EnsureUserAsync(db, "local", null, UserRole.Owner, ct);
+        if (!await storeDb.UserExistsRawAsync("local", ct))
+        {
+            await using var db = await contexts.CreateDbContextAsync(ct);
+            await EnsureUserAsync(db, "local", null, UserRole.Owner, ct);
+        }
     }
 
     public async Task<bool> SaveAsync(RemoteAccessSettings next, CancellationToken ct)
