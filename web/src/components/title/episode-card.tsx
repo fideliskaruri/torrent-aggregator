@@ -164,7 +164,7 @@ function EpisodeCardImpl({
       data-episode={episode.episode}
       data-availability={ownedState?.state ?? episode.availability ?? "unresolved"}
       className={cn(
-        "group relative border-b border-white/[0.07] py-3.5 px-1 transition-colors hover:bg-white/[0.025]",
+        "cv-episode-row group relative border-b border-white/[0.07] py-3.5 px-1 transition-colors hover:bg-white/[0.025]",
         CARD_WIDTH,
       )}
     >

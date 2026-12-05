@@ -49,7 +49,10 @@ export function HeroBanner({ pick, status = "idle", onAction }: HeroBannerProps)
     backdropUrl: item.backdropUrl,
     mediaType: item.mediaType,
   });
-  const titlePrefetch = titlePrefetchHandlers(titleHref);
+  const titlePrefetch = titlePrefetchHandlers(titleHref, {
+    posterUrl: item.posterUrl,
+    backdropUrl: item.backdropUrl,
+  });
 
   return (
     <section

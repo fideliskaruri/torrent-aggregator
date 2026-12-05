@@ -112,7 +112,7 @@ export function TitleResultCard({
             isSeries: title.isSeries,
             overview: title.overview,
           })}
-          {...titlePrefetchHandlers(title.href)}
+          {...titlePrefetchHandlers(title.href, { posterUrl: title.posterUrl })}
           aria-label={accessibleName}
           data-card-target="title"
           className="min-w-0 flex-1 rounded-md py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"

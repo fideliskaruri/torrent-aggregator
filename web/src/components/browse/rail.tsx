@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { navPrefetchHandlers } from "@/lib/prefetch";
 import type { Rail as RailModel, RailItem } from "@/lib/browse";
 import type { ActionStatus, CatalogCardAction } from "@/lib/api/catalog-types";
 import { cn } from "@/lib/utils";
@@ -37,7 +38,7 @@ export interface RailProps {
  * inside the row — the standard behaviour for a carousel, and the only way to
  * reach card 14 without 13 Tab presses.
  */
-export function Rail({ rail, index = 0, statuses, onAction, seeAllHref }: RailProps) {
+export const Rail = memo(function Rail({ rail, index = 0, statuses, onAction, seeAllHref }: RailProps) {
   return (
     <RailStrip
       id={rail.id}
@@ -57,7 +58,7 @@ export function Rail({ rail, index = 0, statuses, onAction, seeAllHref }: RailPr
       ))}
     </RailStrip>
   );
-}
+});
 
 /**
  * The scrolling strip under every rail: heading, See all, the scroller, edge
@@ -176,7 +177,11 @@ export function RailStrip({
     <section
       aria-labelledby={`rail-${id}`}
       data-rail={id}
-      className={cn("group/rail relative py-4 sm:py-5 animate-in fade-in duration-200", className)}
+      className={cn(
+        "group/rail relative py-4 sm:py-5 animate-in fade-in duration-200",
+        index > 0 && "cv-rail",
+        className,
+      )}
       style={index > 0 ? { animationDelay: `${Math.min(index, 4) * 40}ms`, animationFillMode: "backwards" } : undefined}
     >
       <div className="mb-2.5 flex items-center justify-between gap-3">
@@ -186,6 +191,7 @@ export function RailStrip({
         {seeAllHref ? (
           <Link
             to={seeAllHref}
+            {...navPrefetchHandlers(seeAllHref)}
             aria-label={`See all ${label.toLowerCase()}`}
             data-rail-see-all
             // 44 px tall on touch without pushing the row apart: the negative

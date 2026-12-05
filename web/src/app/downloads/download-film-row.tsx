@@ -1,11 +1,12 @@
-import { DownloadTransferRow,type DownloadTransferRowProps } from "./download-transfer-row";
-import { releaseDisplayFacts,titleWithYear } from "./release-display";
+import { memo } from "react";
+import { DownloadTransferRow, type DownloadTransferRowProps } from "./download-transfer-row";
+import { releaseDisplayFacts, titleWithYear } from "./release-display";
 import { downloadTitleHref } from "./download-links";
 import type { useDownloads } from "./use-downloads";
 
 type WantedState = ReturnType<typeof useDownloads>["wanted"];
 
-export function DownloadFilmRow({
+export const DownloadFilmRow = memo(function DownloadFilmRow({
   torrent,
   ...rest
 }: Omit<DownloadTransferRowProps, "kind" | "title" | "titleHref" | "posterUrl" | "showThumb"> & {
@@ -24,4 +25,4 @@ export function DownloadFilmRow({
       {...rest}
     />
   );
-}
+});

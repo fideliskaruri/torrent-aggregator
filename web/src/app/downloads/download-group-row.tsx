@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { memo, useId } from "react";
 import { ChevronRight } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
@@ -17,26 +17,7 @@ import type { useDownloads } from "./use-downloads";
 
 type WantedState = ReturnType<typeof useDownloads>["wanted"];
 
-export function DownloadGroupRow({
-  group,
-  expanded,
-  pendingActions,
-  selected,
-  highlightedTransferId = null,
-  openingHash,
-  onToggleExpand,
-  onToggleGroupSelect,
-  onToggleSelect,
-  onAction,
-  onActionMany,
-  onOpenFolder,
-  onOpenFile,
-  onCopyPath,
-  onCopyMagnet,
-  onDeleteRequest,
-  wantedGroups = [],
-  wantedState,
-}: {
+export interface DownloadGroupRowProps {
   group: SeriesGroup<ClientTorrent>;
   expanded: boolean;
   pendingActions: Record<string, string>;
@@ -55,7 +36,60 @@ export function DownloadGroupRow({
   onDeleteRequest: (torrents: ClientTorrent[]) => void;
   wantedGroups: readonly WantedGroup[];
   wantedState: WantedState;
-}) {
+}
+
+function sameGroupRowProps(prev: DownloadGroupRowProps, next: DownloadGroupRowProps): boolean {
+  if (
+    prev.expanded !== next.expanded ||
+    prev.openingHash !== next.openingHash ||
+    prev.wantedGroups !== next.wantedGroups ||
+    prev.wantedState !== next.wantedState ||
+    prev.onToggleExpand !== next.onToggleExpand ||
+    prev.onToggleGroupSelect !== next.onToggleGroupSelect ||
+    prev.onToggleSelect !== next.onToggleSelect ||
+    prev.onAction !== next.onAction ||
+    prev.onActionMany !== next.onActionMany ||
+    prev.onOpenFolder !== next.onOpenFolder ||
+    prev.onOpenFile !== next.onOpenFile ||
+    prev.onCopyPath !== next.onCopyPath ||
+    prev.onCopyMagnet !== next.onCopyMagnet ||
+    prev.onDeleteRequest !== next.onDeleteRequest
+  ) {
+    return false;
+  }
+  const a = prev.group.torrents;
+  const b = next.group.torrents;
+  if (prev.group.key !== next.group.key || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+    const id = a[i].transferId;
+    if (prev.selected.has(id) !== next.selected.has(id)) return false;
+    if (prev.pendingActions[id] !== next.pendingActions[id]) return false;
+    if ((prev.highlightedTransferId === id) !== (next.highlightedTransferId === id)) return false;
+  }
+  return true;
+}
+
+export const DownloadGroupRow = memo(function DownloadGroupRow({
+  group,
+  expanded,
+  pendingActions,
+  selected,
+  highlightedTransferId = null,
+  openingHash,
+  onToggleExpand,
+  onToggleGroupSelect,
+  onToggleSelect,
+  onAction,
+  onActionMany,
+  onOpenFolder,
+  onOpenFile,
+  onCopyPath,
+  onCopyMagnet,
+  onDeleteRequest,
+  wantedGroups = [],
+  wantedState,
+}: DownloadGroupRowProps) {
   const panelId = useId();
   const head = group.torrents[0];
   const titleHref = downloadTitleHref(head);
@@ -69,6 +103,7 @@ export function DownloadGroupRow({
       data-download-group
       data-group-key={group.key}
       data-group-error={group.status === "error" || chip.failing ? "true" : undefined}
+      className={!expanded ? "cv-download-row" : undefined}
     >
       <div
         className={cn(
@@ -141,4 +176,4 @@ export function DownloadGroupRow({
       ) : null}
     </div>
   );
-}
+}, sameGroupRowProps);

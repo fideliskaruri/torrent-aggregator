@@ -7,6 +7,7 @@
 import { get, send } from "@/lib/api";
 import { readJsonBody } from "@/lib/api-json";
 import { invalidateDownloadPrefs } from "@/hooks/use-download-prefs";
+import { readSwrCache, writeSwrCache } from "@/lib/swr-cache";
 
 export type MaxActiveSource = "setting";
 export const DOWNLOAD_LIMITS_CHANGED = "torrentflow:download-limits-changed";
@@ -51,11 +52,19 @@ function limitsFrom(body: SettingsBody | null): DownloadLimits | null {
   };
 }
 
+export function readCachedDownloadLimits(): DownloadLimits | null {
+  const entry = readSwrCache("/api/settings/client");
+  if (!entry) return null;
+  return limitsFrom(entry.data as SettingsBody | null);
+}
+
 export async function readDownloadLimits(signal?: AbortSignal): Promise<DownloadLimits | null> {
   try {
     const res = await get("/api/settings/client", { cache: "no-store", signal });
     if (!res.ok) return null;
-    return limitsFrom(await readJsonBody<SettingsBody>(res));
+    const body = await readJsonBody<SettingsBody>(res);
+    if (body) writeSwrCache("/api/settings/client", body);
+    return limitsFrom(body);
   } catch {
     return null;
   }

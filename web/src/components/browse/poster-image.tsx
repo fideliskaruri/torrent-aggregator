@@ -1,5 +1,6 @@
 import { useCallback, useState, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
+import { isImageDecoded, markImageDecoded } from "@/lib/prefetch";
 import { isOptimizableImageUrl, posterInitial, posterTint } from "./poster";
 
 const FILL: CSSProperties = {
@@ -49,14 +50,19 @@ export function PosterImage({
   className?: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
+    src && isImageDecoded(src) ? src : null,
+  );
   const usable = src && failedSrc !== src ? src : null;
-  const loaded = usable != null && loadedSrc === usable;
+  const loaded = usable != null && (loadedSrc === usable || isImageDecoded(usable));
 
   // A cached image can finish before React attaches onLoad; check on mount.
   const imgRef = useCallback(
     (img: HTMLImageElement | null) => {
-      if (img && usable && img.complete && img.naturalWidth > 0) setLoadedSrc(usable);
+      if (img && usable && img.complete && img.naturalWidth > 0) {
+        markImageDecoded(usable);
+        setLoadedSrc(usable);
+      }
     },
     [usable],
   );
@@ -86,7 +92,10 @@ export function PosterImage({
         // self-hosted install points at gets a plain tag.
         sizes={optimizable ? sizes : undefined}
         style={FILL}
-        onLoad={() => setLoadedSrc(usable)}
+        onLoad={() => {
+          markImageDecoded(usable);
+          setLoadedSrc(usable);
+        }}
         onError={() => setFailedSrc(usable)}
         className={cn(
           "object-cover transition-opacity duration-300 ease-out motion-reduce:transition-none",

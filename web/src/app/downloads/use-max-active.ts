@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/lib/toast";
-import { DOWNLOAD_LIMITS_CHANGED, readDownloadLimits, setMaxActiveDownloads, type DownloadLimits } from "@/lib/download-limits";
+import {
+  DOWNLOAD_LIMITS_CHANGED,
+  readCachedDownloadLimits,
+  readDownloadLimits,
+  setMaxActiveDownloads,
+  type DownloadLimits,
+} from "@/lib/download-limits";
 import { MIN_ACTIVE_DOWNLOADS, MAX_ACTIVE_DOWNLOADS } from "@/components/settings/max-active-downloads";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { useSseConnected } from "@/lib/live-events";
@@ -15,8 +21,12 @@ const valid = (value: number) => Number.isInteger(value) &&
 export function useMaxActiveDownloads({ enabled, onSaved }: {
   enabled: boolean; onSaved: () => void;
 }) {
-  const [limits, setLimits] = useState<DownloadLimits | null>(null);
-  const [settled, setSettled] = useState(false);
+  const cachedInitial = useRef<DownloadLimits | null | undefined>(undefined);
+  if (cachedInitial.current === undefined) {
+    cachedInitial.current = readCachedDownloadLimits();
+  }
+  const [limits, setLimits] = useState<DownloadLimits | null>(() => cachedInitial.current ?? null);
+  const [settled, setSettled] = useState(() => cachedInitial.current != null);
   const [draft, setDraft] = useState<number | null>(null);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const sseConnected = useSseConnected();
