@@ -3,13 +3,13 @@ import { useRef } from "react";
 import { browseReleaseGate } from "@/lib/browse/release-status";
 import { extrasRequestPending } from "./episode-list-state";
 import { libraryHint } from "./library-hint";
-import { mergeEpisodes,mergeSeasons } from "./merge-extras";
+import { isUnaired, mergeEpisodes, mergeSeasons } from "./merge-extras";
 import { ownedLabel } from "./owned-state";
 import { useWantedRows } from "@/components/wanted/wanted-actions";
 import { formatReleaseDate,releaseYear } from "./title-hero-meta";
 import { DOWNLOAD_KEY,needsEpisodeDiscovery,shouldRunTitleAction,type TitleAction } from "./title-actions";
 import { canFindAnotherSource } from "@/components/releases/find-another-source";
-import { titleDownloadPresentation,titlePlayableMediaFileId } from "./title-download-state";
+import { isTitleOnDisk, titleDownloadPresentation, titlePlayableMediaFileId } from "./title-download-state";
 
 import { useTitleContentState } from "./use-title-content-state";
 
@@ -49,14 +49,6 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
     truncated: onKnownSeason && payload.episodesTruncated,
   });
 
-  const discoverEpisodes = needsEpisodeDiscovery({
-    ...payload,
-    seasons,
-    season: activeSeason,
-    episodes: rows,
-  });
-  const discoveryPending = extrasLoading || extrasRefreshing;
-
   const seasonCount = extras?.seasonCount ?? null;
   const similar = extras?.moreLikeThis ?? [];
   const extrasPending = extrasRequestPending({
@@ -67,6 +59,31 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
     extrasRefreshing,
     extrasSettled,
   });
+  // Only offer "Find episodes" when the series genuinely has no known seasons/episodes
+  // after initial settlement — never during a season switch when rows temporarily clear.
+  const discoverEpisodes =
+    seasons.length === 0 &&
+    !extrasPending &&
+    !refreshing &&
+    needsEpisodeDiscovery({
+      ...payload,
+      seasons,
+      season: activeSeason,
+      episodes: rows,
+    });
+  const discoveryPending = discoverEpisodes && (extrasLoading || extrasRefreshing);
+  const hasUpcomingEpisode =
+    payload.isSeries && rows.some((ep) => isUnaired(ep.meta?.airDate ?? null));
+  const activeSeasonFullyOwned =
+    payload.isSeries &&
+    rows.length > 0 &&
+    rows.every((ep) =>
+      isTitleOnDisk({
+        available: ep.available,
+        owned: ep.owned,
+        transfer: ep.transfer,
+      }),
+    );
   const episodeListLoading =
     payload.isSeries &&
     rows.length === 0 &&
@@ -102,7 +119,8 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
   const metaListPresent = Boolean(
     extras?.originalLanguage ||
       formatReleaseDate(releaseDate) ||
-      extras?.certification,
+      extras?.certification ||
+      (!payload.isSeries && (extras?.directors?.length || extras?.cast?.length)),
   );
   const showDownload = !payload.isSeries && !gated && !heroExtrasPending;
   const titleTransfer = progress?.transfer ?? payload.transfer;
@@ -180,12 +198,11 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
   };
 
   const hint = libraryHint({ known: payload.known, gated, caps });
-  const similarLoading = extrasFetching;
+  // Recommendations are per-title, not per-season: only show loading skeleton before the
+  // first extras payload arrives, never when switching seasons.
+  const similarLoading = extras == null && extrasFetching && !extrasError;
   const similarError = extrasError ?? extras?.moreLikeThisError?.message ?? null;
-  const similarNeedsRecovery = Boolean(similarError) || extras?.moreLikeThisStale === true ||
-    extras?.moreLikeThisSupported === true && extras.moreLikeThisComplete === false;
-  const nothingBelowHero =
-    !payload.isSeries && hint == null && similar.length === 0 && !similarLoading && !similarNeedsRecovery;
+  const nothingBelowHero = false;
 
 
   return {
@@ -204,6 +221,8 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
     truncated,
     discoverEpisodes,
     discoveryPending,
+    hasUpcomingEpisode,
+    activeSeasonFullyOwned,
     activeSeasonGrabStatus,
     metaScore,
     releaseDate,
@@ -242,6 +261,8 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
     seasonStatusFor,
     onSeasonChange: state.onSeasonChange,
     requestSeasonGrab: state.requestSeasonGrab,
+    requestAllSeasonsGrab: state.requestAllSeasonsGrab,
+    allSeasonsGrabbing: state.allSeasonsGrabbing,
     handleEpisodeListAction: state.handleEpisodeListAction,
     onAction: state.handleDownloadAction,
     handleDownloadAction: state.handleDownloadAction,

@@ -187,6 +187,63 @@ export function languageName(code: string | null | undefined): string | null {
 }
 
 /**
+ * Normalize a show's airing status (from TMDB/TVmaze) into a concise badge.
+ * Returns null when unknown; never fabricates "Ended" without a server status.
+ */
+export function normalizeAiringStatus(
+  status: string | null | undefined,
+  hasUpcomingEpisode: boolean,
+): { label: string; active: boolean } | null {
+  const raw = status?.trim();
+  if (raw) {
+    const lower = raw.toLowerCase();
+    if (lower === "ended") return { label: "Ended", active: false };
+    if (lower === "canceled" || lower === "cancelled") {
+      return { label: "Canceled", active: false };
+    }
+    if (
+      lower === "returning series" ||
+      lower === "returning" ||
+      lower === "running" ||
+      lower === "airing" ||
+      lower === "in production"
+    ) {
+      return {
+        label: lower === "returning series" || lower === "returning" ? "Returning" : "Airing",
+        active: true,
+      };
+    }
+    return { label: raw, active: false };
+  }
+  if (hasUpcomingEpisode) return { label: "Airing", active: true };
+  return null;
+}
+
+export function AiringStatusBadge({
+  status,
+  hasUpcomingEpisode,
+}: {
+  status: string | null | undefined;
+  hasUpcomingEpisode: boolean;
+}) {
+  const badge = normalizeAiringStatus(status, hasUpcomingEpisode);
+  if (!badge) return null;
+  return (
+    <Badge
+      variant="outline"
+      data-title-airing-status={badge.active ? "active" : "ended"}
+      className={
+        badge.active
+          ? "h-7 rounded-full border-brand/35 bg-brand/10 px-2.5 font-medium text-brand"
+          : "h-7 rounded-full bg-background/60 px-2.5 font-normal text-muted-foreground"
+      }
+    >
+      {badge.label}
+    </Badge>
+  );
+}
+
+/**
  * The compact metadata list in the hero's right column. One row per known
  * field; the whole block is omitted when none are present.
  */
@@ -194,10 +251,14 @@ export function HeroMetaList({
   originalLanguage,
   releaseDate,
   certification,
+  directors,
+  cast,
 }: {
   originalLanguage: string | null | undefined;
   releaseDate: string | null | undefined;
   certification: string | null | undefined;
+  directors?: string[] | null;
+  cast?: string[] | null;
 }) {
   const rows: { label: string; value: string }[] = [];
   const language = languageName(originalLanguage);
@@ -210,6 +271,17 @@ export function HeroMetaList({
   }
   if (certification) {
     rows.push({ label: "Age rating", value: certification });
+  }
+  const directorNames = (directors ?? []).map((n) => n.trim()).filter(Boolean);
+  if (directorNames.length > 0) {
+    rows.push({
+      label: directorNames.length === 1 ? "Director" : "Directors",
+      value: directorNames.join(", "),
+    });
+  }
+  const castNames = (cast ?? []).map((n) => n.trim()).filter(Boolean);
+  if (castNames.length > 0) {
+    rows.push({ label: "Cast", value: castNames.slice(0, 6).join(", ") });
   }
   if (rows.length === 0) return null;
   return (

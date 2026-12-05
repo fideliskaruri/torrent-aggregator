@@ -10,7 +10,7 @@ export type BrowseView = "all" | BrowseType;
 
 export const BROWSE_VIEWS: readonly { id: BrowseView; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "films", label: "Films" },
+  { id: "films", label: "Movies" },
   { id: "series", label: "Series" },
   { id: "anime", label: "Anime" },
 ];

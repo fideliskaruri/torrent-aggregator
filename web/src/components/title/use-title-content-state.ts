@@ -33,6 +33,8 @@ export function useTitleContentState({
   seasonStatusFor,
   onSeasonChange,
   onSeasonGrab,
+  onAllSeasonsGrab,
+  allSeasonsGrabbing = false,
   onAction,
   onLibraryChanged,
   onFindAnother,
@@ -55,6 +57,8 @@ export function useTitleContentState({
   seasonStatusFor: (season: number) => SeasonGrabStatus;
   onSeasonChange: (season: number) => void;
   onSeasonGrab: (season: number, resolution?: number) => void;
+  onAllSeasonsGrab?: (seasons: number[], resolution?: number) => void;
+  allSeasonsGrabbing?: boolean;
   onAction: (
     action: TitleAction,
     key: string,
@@ -77,6 +81,7 @@ export function useTitleContentState({
   const [pendingDownload, setPendingDownload] = useState<
     | { kind: "action"; action: TitleAction; key: string; label: string }
     | { kind: "season"; season: number }
+    | { kind: "all-seasons"; seasons: number[] }
     | null
   >(null);
   const [openingFile, setOpeningFile] = useState<OpenDownloadMode | "play" | null>(null);
@@ -117,10 +122,26 @@ export function useTitleContentState({
     },
     [alwaysPreferred, onSeasonGrab, preferredResolution],
   );
+  const requestAllSeasonsGrab = useCallback(
+    (targetSeasons: number[], resolution?: number) => {
+      if (!onAllSeasonsGrab || targetSeasons.length === 0) return;
+      if (resolution != null) {
+        onAllSeasonsGrab(targetSeasons, resolution);
+      } else if (shouldAskForQuality(alwaysPreferred)) {
+        setPendingDownload({ kind: "all-seasons", seasons: targetSeasons });
+        setQualityPickerOpen(true);
+      } else {
+        onAllSeasonsGrab(targetSeasons, preferredResolution);
+      }
+    },
+    [alwaysPreferred, onAllSeasonsGrab, preferredResolution],
+  );
   const confirmDownloadQuality = useCallback(
     (resolution: number) => {
       if (pendingDownload?.kind === "season") {
         onSeasonGrab(pendingDownload.season, resolution);
+      } else if (pendingDownload?.kind === "all-seasons") {
+        onAllSeasonsGrab?.(pendingDownload.seasons, resolution);
       } else if (pendingDownload?.kind === "action") {
         onAction(
           pendingDownload.action,
@@ -132,7 +153,7 @@ export function useTitleContentState({
       setPendingDownload(null);
       setQualityPickerOpen(false);
     },
-    [onAction, onSeasonGrab, pendingDownload],
+    [onAction, onAllSeasonsGrab, onSeasonGrab, pendingDownload],
   );
   const closeDownloadQuality = useCallback((open: boolean) => {
     setQualityPickerOpen(open);
@@ -205,6 +226,7 @@ export function useTitleContentState({
     routeTitle, caps, openFolder, preferredResolution, alwaysPreferred, setAlwaysPreferred,
     qualityPickerOpen, closeDownloadQuality, confirmDownloadQuality,
     openingFile, setOpeningFile, handleDownloadAction, handleEpisodeListAction, requestSeasonGrab,
+    requestAllSeasonsGrab, allSeasonsGrabbing,
     titlePending, title, handleFindEpisodeSource, workKey, handlePickEpisodeRelease,
     removingEpisode, setRemovingEpisode, removingBusy, episodeName, handleWantedAction, confirmRemoveEpisode,
   };

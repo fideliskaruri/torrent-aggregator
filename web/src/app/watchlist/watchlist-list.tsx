@@ -31,7 +31,7 @@ import type { SavedRemovalResult, WatchlistPatch, WatchlistUpdateOptions } from 
 const KEY = (item: WatchlistItem) => item.id;
 const TYPE_OPTIONS = [
   { value: "all", label: "All" },
-  { value: "movie", label: "Films" },
+  { value: "movie", label: "Movies" },
   { value: "tv", label: "Series" },
   { value: "anime", label: "Anime" },
 ] as const;
