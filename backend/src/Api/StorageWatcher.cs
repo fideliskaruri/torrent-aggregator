@@ -9,7 +9,7 @@ using TorrentFlow.Targets;
 namespace TorrentFlow.Api;
 
 internal sealed class StorageWatcher(IServiceScopeFactory scopes, IStorageStatus status,
-    TargetPipeline targets, JellyfinLibrarySync jellyfinSync, ILogger<StorageWatcher> logger) : BackgroundService
+    TargetPipeline targets, ILogger<StorageWatcher> logger) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan ProbeDeadline = TimeSpan.FromSeconds(3);
@@ -64,7 +64,6 @@ internal sealed class StorageWatcher(IServiceScopeFactory scopes, IStorageStatus
                 {
                     status.Update(root, true, null);
                     await targets.StorageRootOnlineAsync(ct);
-                    jellyfinSync.RequestSync();
                 }
             }
             if (!root.Enabled)

@@ -1,8 +1,6 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using TorrentFlow.Api.Access;
 using TorrentFlow.Domain;
 using TorrentFlow.Library;
 using TorrentFlow.Library.Jellyfin;
@@ -34,7 +32,7 @@ internal static class JellyfinEndpoints
     }
 
     internal static void MapJellyfin(this RouteGroupBuilder group, string directory,
-        JellyfinClient client, JellyfinWatchState adapter, JellyfinLibrarySync sync)
+        JellyfinClient client, JellyfinWatchState adapter)
     {
         Client = client;
         Adapter = adapter;
@@ -62,7 +60,7 @@ internal static class JellyfinEndpoints
                 if (user?.Id != userId) user = await Client.GetUser(server, key, userId, deadline.Token);
                 if (user is null || user.Id != userId || user.IsDisabled)
                     return Results.Json(new { message = "Jellyfin did not allow this user. Check the API key and user ID." }, statusCode: 401);
-                return await CommitConnection(db, baseline, server, key, user.Id, null, directory, sync, ct);
+                return await CommitConnection(db, baseline, server, key, user.Id, null, directory, ct);
             }
             catch (JellyfinException ex) { return ConnectionFailure(ex); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -74,7 +72,7 @@ internal static class JellyfinEndpoints
             try
             {
                 var row = await db.Settings.SingleAsync(setting => setting.Id == "jellyfin", ct);
-                await Save(db, row, new JellyfinSettings(null, null, null), sync, ct);
+                await Save(db, row, new JellyfinSettings(null, null, null), ct);
             }
             catch (JellyfinSettingsConflictException) { return SettingsConflict(); }
             finally { Gate.Release(); }
@@ -96,7 +94,7 @@ internal static class JellyfinEndpoints
                 if (authentication.User.IsDisabled)
                     return Results.Json(new { message = "This Jellyfin account is disabled. Choose an enabled account." }, statusCode: 401);
                 return await CommitConnection(db, baseline, server, authentication.AccessToken,
-                    authentication.User.Id, authentication.ServerId, directory, sync, ct);
+                    authentication.User.Id, authentication.ServerId, directory, ct);
             }
             catch (JellyfinException ex) { return ConnectionFailure(ex); }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
@@ -131,18 +129,10 @@ internal static class JellyfinEndpoints
                     PathMappings = body.TryGetProperty("pathMappings", out _) ? ReadMappings(body) : existing.PathMappings,
                     WatchUserIds = body.TryGetProperty("watchUserIds", out _) ? ReadStringArray(body, "watchUserIds") : existing.WatchUserIds,
                     UserMappings = body.TryGetProperty("userMappings", out _) ? ReadUserMappings(body) : existing.UserMappings,
-                    LibraryOverrides = body.TryGetProperty("libraryOverrides", out _) ? ReadLibraryOverrides(body) : existing.LibraryOverrides,
-                    SyncLibraries = body.TryGetProperty("syncLibraries", out _) ? RequiredBoolean(body, "syncLibraries") : existing.SyncLibraries,
-                    SuggestNextEpisodes = body.TryGetProperty("suggestNextEpisodes", out _)
-                        ? RequiredInteger(body, "suggestNextEpisodes") : existing.SuggestNextEpisodes,
-                    SubtitleLanguages = body.TryGetProperty("subtitleLanguages", out _)
-                        ? ReadStringArray(body, "subtitleLanguages")
-                            .Select(language => language.Trim().ToLowerInvariant()).ToImmutableArray()
-                        : existing.SubtitleLanguages,
                 };
                 var validation = row with { Value = JsonSerializer.SerializeToElement(settings) };
                 SettingsCatalog.Validate(validation);
-                await Save(db, row, settings, sync, ct);
+                await Save(db, row, settings, ct);
             }
             catch (JellyfinSettingsConflictException) { return SettingsConflict(); }
             catch (Exception ex) when (ex is ArgumentException or JsonException or InvalidOperationException or KeyNotFoundException)
@@ -152,80 +142,23 @@ internal static class JellyfinEndpoints
             finally { Gate.Release(); }
             return await Status(db, directory, ct);
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16384));
-        group.MapGet("/jellyfin/mappings/suggest", async (TorrentFlowDbContext db, CancellationToken ct) =>
+        group.MapPost("/jellyfin/scan", async (TorrentFlowDbContext db, CancellationToken ct) =>
         {
             var settings = await Settings(db, ct);
             var token = SecretFiles.Read(directory, settings.Credential);
             if (settings.ServerUrl is null || token is null)
-                return Results.Json(new { message = "Connect to Jellyfin before suggesting folder paths." }, statusCode: 400);
+                return Results.Json(new { ok = false, message = "Connect to Jellyfin before scanning your library." }, statusCode: 400);
             try
             {
-                if (!await IsAdmin(settings, token, ct))
-                    return Results.Json(new { message = "Sign in with a Jellyfin admin account to find your folders in Jellyfin." }, statusCode: 403);
-                var folders = await Client.GetVirtualFolders(settings.ServerUrl, token, ct);
-                var locations = folders.SelectMany(folder => folder.Locations).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                var roots = await db.StorageRoots.AsNoTracking().OrderBy(root => root.Priority).ToArrayAsync(ct);
-                var mapper = new JellyfinPathMapper(settings.PathMappings);
-                var result = new List<object>();
-                foreach (var root in roots)
-                {
-                    var mappedPath = mapper.ToJellyfin(root.Path);
-                    var exact = locations.FirstOrDefault(location => SamePath(location, mappedPath ?? root.Path));
-                    if (exact is not null)
-                    {
-                        result.Add(new { rootId = root.Id, localPath = root.Path, suggestedJellyfinPath = exact, verified = true });
-                        continue;
-                    }
-                    if (mappedPath is not null && await DirectoryReadable(Client, settings.ServerUrl, token, mappedPath, ct))
-                    {
-                        result.Add(new { rootId = root.Id, localPath = root.Path, suggestedJellyfinPath = mappedPath, verified = true });
-                        continue;
-                    }
-                    var candidate = locations.Select(location => (Location: location, Score: TrailingFolderMatches(root.Path, location)))
-                        .Where(match => match.Score > 0).OrderByDescending(match => match.Score)
-                        .Select(match => match.Location).FirstOrDefault();
-                    var verified = false;
-                    if (candidate is not null)
-                    {
-                        try { verified = await DirectoryReadable(Client, settings.ServerUrl, token, candidate, ct); }
-                        catch (JellyfinException) { }
-                    }
-                    result.Add(new { rootId = root.Id, localPath = root.Path, suggestedJellyfinPath = candidate, verified });
-                }
-                return Results.Json(result);
-            }
-            catch (JellyfinException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Kind == JellyfinErrorKind.Unauthorized ? 403 : 503); }
-        });
-        group.MapPost("/jellyfin/mappings/verify", async (TorrentFlowDbContext db, JsonElement body, CancellationToken ct) =>
-        {
-            var localPath = OptionalString(body, "localPath");
-            var jellyfinPath = OptionalString(body, "jellyfinPath");
-            if (string.IsNullOrWhiteSpace(localPath) || string.IsNullOrWhiteSpace(jellyfinPath))
-                return Results.BadRequest(new { ok = false, message = "Enter both folder paths." });
-            var settings = await Settings(db, ct);
-            var token = SecretFiles.Read(directory, settings.Credential);
-            if (settings.ServerUrl is null || token is null)
-                return Results.Json(new { ok = false, message = "Connect to Jellyfin before checking a folder." }, statusCode: 400);
-            try
-            {
-                if (!await IsAdmin(settings, token, ct))
-                    return Results.Json(new { ok = false, message = "Sign in with a Jellyfin admin account to check folder paths." }, statusCode: 403);
-                var mapper = new JellyfinPathMapper([new JellyfinPathMapping(localPath, jellyfinPath)]);
-                var mapped = mapper.ToJellyfin(localPath);
-                var exists = mapped is not null && await DirectoryReadable(Client, settings.ServerUrl, token, mapped, ct);
-                return Results.Json(new
-                {
-                    ok = exists,
-                    message = exists ? "Jellyfin can see this folder." : "Jellyfin could not find this folder. Check the path and try again.",
-                });
+                await Client.RefreshLibrary(settings.ServerUrl, token, ct);
+                return Results.Json(new { ok = true, message = "Started a Jellyfin library scan." });
             }
             catch (JellyfinException ex)
             {
-                if (ex.Kind == JellyfinErrorKind.NotFound)
-                    return Results.Json(new { ok = false, message = "Jellyfin could not find this folder. Check the path and try again." });
-                return Results.Json(new { ok = false, message = ex.Message }, statusCode: ex.Kind == JellyfinErrorKind.Unauthorized ? 403 : 503);
+                return Results.Json(new { ok = false, message = ex.Message },
+                    statusCode: ex.Kind == JellyfinErrorKind.Unauthorized ? 403 : 503);
             }
-        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
+        });
         group.MapPost("/jellyfin/test", async (TorrentFlowDbContext db, JsonElement body, CancellationToken ct) =>
         {
             var saved = await Settings(db, ct);
@@ -239,18 +172,6 @@ internal static class JellyfinEndpoints
             return Results.Json(new { ok, status = ok ? "ok" : "unavailable", message = ok ?
                 "Connected to Jellyfin." : "Could not connect to Jellyfin. Check the server URL, API key and user." });
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
-    }
-
-    internal static void MapJellyfinSuggestions(this WebApplication app, string directory, JellyfinClient client)
-    {
-        var suggestions = new JellyfinSuggestionService(client, directory);
-        app.MapGet("/api/jellyfin/suggestions", async (HttpContext http, TorrentFlowDbContext db, CancellationToken ct) =>
-            Results.Json(await suggestions.ReadAsync(db, AccessIdentity.UserId(http),
-                AccessIdentity.Role(http) == "owner", ct)));
-        app.MapPost("/api/jellyfin/suggestions/dismiss", async (HttpContext http, TorrentFlowDbContext db,
-            JsonElement body, CancellationToken ct) =>
-            await suggestions.DismissAsync(db, AccessIdentity.UserId(http), body, ct))
-            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
     }
 
     internal static async Task<JellyfinTitleRead> ReadTitle(HttpContext h, TorrentFlowDbContext db, WorkSnapshot work,
@@ -362,11 +283,6 @@ internal static class JellyfinEndpoints
             pathMappings = settings.PathMappings,
             watchUserIds = settings.WatchUserIds,
             userMappings = settings.UserMappings,
-            syncLibraries = settings.SyncLibraries,
-            suggestNextEpisodes = settings.SuggestNextEpisodes,
-            subtitleLanguages = settings.SubtitleLanguages,
-            subtitleProviderMissing = settings.SubtitleProviderMissing,
-            libraryOverrides = settings.LibraryOverrides,
             connection = connection.State,
             message = connection.State switch
             {
@@ -427,30 +343,6 @@ internal static class JellyfinEndpoints
         return user ?? (settings.UserId is null ? null : await Client.GetUser(settings.ServerUrl, token, settings.UserId, ct));
     }
 
-    private static async Task<bool> DirectoryReadable(JellyfinClient client, string server, string token,
-        string path, CancellationToken ct)
-    {
-        await client.GetDirectoryContents(server, token, path, ct);
-        return true;
-    }
-
-    private static async Task<bool> IsAdmin(JellyfinSettings settings, string token, CancellationToken ct) =>
-        (await CurrentUser(settings, token, ct))?.IsAdmin == true;
-
-    private static bool SamePath(string first, string second) => JellyfinPathMapper.PathsEqual(first, second);
-
-    private static string Leaf(string path) => path.TrimEnd('\\', '/').Split(['\\', '/']).LastOrDefault() ?? "";
-
-    private static int TrailingFolderMatches(string first, string second)
-    {
-        var left = first.TrimEnd('\\', '/').Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        var right = second.TrimEnd('\\', '/').Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        var count = 0;
-        while (count < left.Length && count < right.Length &&
-            string.Equals(left[^(count + 1)], right[^(count + 1)], StringComparison.OrdinalIgnoreCase)) count++;
-        return count;
-    }
-
     private static string? OptionalString(JsonElement body, string name) =>
         body.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null ? value.GetString()?.Trim() : null;
 
@@ -481,29 +373,6 @@ internal static class JellyfinEndpoints
             mapping.GetProperty("jellyfinUserId").GetString()?.Trim() ?? ""))];
     }
 
-    private static ImmutableDictionary<string, string> ReadLibraryOverrides(JsonElement body)
-    {
-        if (!body.TryGetProperty("libraryOverrides", out var overrides) ||
-            overrides.ValueKind != JsonValueKind.Object)
-            throw new ArgumentException("Send a library name map for Jellyfin folder types.");
-        var result = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var property in overrides.EnumerateObject())
-        {
-            if (property.Value.ValueKind != JsonValueKind.String)
-                throw new ArgumentException("Every Jellyfin library name must be text.");
-            result[property.Name] = property.Value.GetString()?.Trim() ?? "";
-        }
-        return result.ToImmutable();
-    }
-
-    private static bool RequiredBoolean(JsonElement body, string name) =>
-        body.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? value.GetBoolean() : throw new ArgumentException($"Choose whether {name} is on or off.");
-
-    private static int RequiredInteger(JsonElement body, string name) =>
-        body.TryGetProperty(name, out var value) && value.TryGetInt32(out var result)
-            ? result : throw new ArgumentException($"Choose a whole number for {name}.");
-
     private static async Task<JellyfinSettings> Settings(TorrentFlowDbContext db, CancellationToken ct) =>
         SettingsCatalog.Read<JellyfinSettings>(await db.Settings.AsNoTracking().SingleAsync(setting => setting.Id == "jellyfin", ct));
 
@@ -526,7 +395,7 @@ internal static class JellyfinEndpoints
 
     private static async Task<IResult> CommitConnection(TorrentFlowDbContext db, SettingRow baseline,
         string server, string token, string userId, string? serverId, string directory,
-        JellyfinLibrarySync sync, CancellationToken ct)
+        CancellationToken ct)
     {
         // Authentication runs outside this gate. A newer accepted option/account/disconnect
         // invalidates this draft through the persisted revision, without another status store.
@@ -548,13 +417,11 @@ internal static class JellyfinEndpoints
                 UserMappings = [.. mappings.Where(mapping => mapping.TorrentFlowUserId != owner.Id), new(owner.Id, userId)],
                 WatchUserIds = changedServer ? [] : old.WatchUserIds,
                 PathMappings = changedServer ? [] : old.PathMappings,
-                LibraryOverrides = changedServer ? ImmutableDictionary<string, string>.Empty : old.LibraryOverrides,
                 PublicUrl = changedServer ? null : old.PublicUrl,
-                SubtitleProviderMissing = !changedServer && old.SubtitleProviderMissing,
             };
             // Do not create a secret for bad credentials, disabled users or superseded drafts.
             settings = settings with { Credential = SecretFiles.Save(directory, token) };
-            await Save(db, row, settings, sync, ct);
+            await Save(db, row, settings, ct);
         }
         catch (JellyfinSettingsConflictException) { return SettingsConflict(); }
         finally { Gate.Release(); }
@@ -563,7 +430,7 @@ internal static class JellyfinEndpoints
     }
 
     private static async Task Save(TorrentFlowDbContext db, SettingRow row, JellyfinSettings settings,
-        JellyfinLibrarySync sync, CancellationToken ct)
+        CancellationToken ct)
     {
         var next = row with { Value = JsonSerializer.SerializeToElement(settings),
             Revision = row.Revision + 1, UpdatedAt = DateTimeOffset.UtcNow };
@@ -573,7 +440,6 @@ internal static class JellyfinEndpoints
         catch (DbUpdateConcurrencyException) { throw new JellyfinSettingsConflictException(); }
         Adapter.Invalidate();
         statusCache = null;
-        sync.RequestSync();
     }
 
     private sealed record ConnectionStatus(string State, JellyfinUser? User, string? ServerName);
