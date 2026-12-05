@@ -1,21 +1,16 @@
 /**
  * How the /downloads page is allowed to react to a torrent-list snapshot.
  *
- * Three rules the page depends on, kept pure here so they can be tested
+ * Two rules the page depends on, kept pure here so they can be tested
  * without a browser and so the page cannot quietly regress them:
  *
  *  - **A failed read is not evidence of an empty client.** The 5s poll runs
  *    against a laptop that sleeps, a Wi-Fi drop, a dev server restarting.
  *    Blanking the list on any of those tells the user their downloads are
- *    gone, force-closes an open series dialog and announces a deletion that
- *    never happened. A failure surfaces an error and *keeps the last good
+ *    gone. A failure surfaces an error and *keeps the last good
  *    data*; only a successful read replaces it — including replacing it with
  *    nothing, since failure bodies carry an empty `torrents: []` that must
  *    not be mistaken for proof the client is empty.
- *  - **Only an authoritative snapshot may auto-close the series dialog.** The
- *    dialog closes itself when its series really disappears (deleted). A
- *    quiet network failure must never trigger that path, so the close is
- *    gated on the last applied snapshot having actually succeeded.
  *  - **Older responses never overwrite newer ones.** Loads, polls and
  *    post-action refreshes race; a slow poll that started before a delete can
  *    land after the refresh that followed it and resurrect the deleted rows.
@@ -69,24 +64,7 @@ export function shouldApplySnapshot(seq: number, latestApplied: number): boolean
 }
 
 /**
- * Whether the open series dialog should close because its group is gone.
- * Requires proof: an open key, no group in the current derivation, and a last
- * snapshot that actually succeeded.
- */
-export function shouldCloseMissingGroup(input: {
-  openKey: string | null;
-  groupFound: boolean;
-  authoritative: boolean;
-}): boolean {
-  return Boolean(input.openKey) && !input.groupFound && input.authoritative;
-}
-
-/**
- * Select-all reflects the rows the user can actually see. Set-size equality
- * is wrong here because the series dialog writes into the *same* selection
- * set from rows the page's filters hide — three episodes checked inside a
- * dialog can equal the count of two visible rows and light up "all selected"
- * for a page where nothing is checked.
+ * Select-all reflects the rows the user can actually see.
  */
 export function areAllVisibleSelected(
   visibleHashes: readonly string[],
