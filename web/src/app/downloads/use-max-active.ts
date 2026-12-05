@@ -3,6 +3,7 @@ import { toast } from "@/lib/toast";
 import { DOWNLOAD_LIMITS_CHANGED, readDownloadLimits, setMaxActiveDownloads, type DownloadLimits } from "@/lib/download-limits";
 import { MIN_ACTIVE_DOWNLOADS, MAX_ACTIVE_DOWNLOADS } from "@/components/settings/max-active-downloads";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
+import { useSseConnected } from "@/lib/live-events";
 
 const SAVE_DELAY_MS = 400;
 const REFRESH_MS = 60_000;
@@ -18,6 +19,7 @@ export function useMaxActiveDownloads({ enabled, onSaved }: {
   const [settled, setSettled] = useState(false);
   const [draft, setDraft] = useState<number | null>(null);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const sseConnected = useSseConnected();
   const alive = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pending = useRef<Edit | null>(null);
@@ -133,7 +135,7 @@ export function useMaxActiveDownloads({ enabled, onSaved }: {
       window.removeEventListener(DOWNLOAD_LIMITS_CHANGED, changed);
     };
   }, [enabled, refresh]);
-  useVisiblePoll(() => refresh(), { intervalMs: REFRESH_MS, enabled });
+  useVisiblePoll(() => refresh(), { intervalMs: REFRESH_MS, enabled: enabled && !sseConnected });
 
   return { limits, settled, value: draft ?? limits?.saved ?? null, status, change };
 }
