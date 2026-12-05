@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TorrentFlow.Api.Access;
+using TorrentFlow.Api.Events;
 using TorrentFlow.Domain;
 using TorrentFlow.Library;
 using TorrentFlow.Library.Jellyfin;
@@ -106,7 +108,10 @@ internal static class CatalogEndpoints
         }), query = q, canonicalQuery = q.ToLowerInvariant(), result.Partial, result.FailedProviders });
     }
 
-    private static async Task<IResult> Browse(HttpContext h, TorrentFlowDbContext db, IMetadata metadata, CancellationToken ct)
+    private static readonly ConcurrentDictionary<string, (byte[] Json, DateTimeOffset ExpiresAt)> BrowseResponseCache = new(StringComparer.Ordinal);
+
+    private static async Task<IResult> Browse(HttpContext h, TorrentFlowDbContext db, IMetadata metadata,
+        EventStreamHub events, CancellationToken ct)
     {
         var type = Param(h, "type") ?? "all";
         var genre = Param(h, "genre");
@@ -114,8 +119,14 @@ internal static class CatalogEndpoints
         if (type is not ("all" or "films" or "series" or "anime") ||
             genre is { Length: > 0 } && !genres.Any(g => g.Id == genre))
             return Json(new { error = "Home does not have that category. Pick one from the list above." }, 400);
-        var result = await metadata.BrowseAsync(new(type, genre, ActorId(h)), ct);
-        var actions = await CardAction.ResolveAsync(db, result.Rails.SelectMany(r => r.Works), ActorId(h), CanDownload(h), ct);
+        var actor = ActorId(h);
+        var canDownload = CanDownload(h);
+        var cacheKey = $"{type}|{genre ?? ""}|{actor}|{(canDownload ? "1" : "0")}|{events.MutationVersion}";
+        var now = DateTimeOffset.UtcNow;
+        if (BrowseResponseCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > now)
+            return Results.Bytes(cached.Json, "application/json; charset=utf-8");
+        var result = await metadata.BrowseAsync(new(type, genre, actor), ct);
+        var actions = await CardAction.ResolveAsync(db, result.Rails.SelectMany(r => r.Works), actor, canDownload, ct);
         var rails = result.Rails.Select(r => new
         {
             r.Id, r.Title, items = r.Works.Select(w => CatalogProjection.Card(w, actions[w.Work.Id], r.Id == "films-cinemas")),
@@ -124,8 +135,14 @@ internal static class CatalogEndpoints
                     r.Id.StartsWith("anime-", StringComparison.Ordinal) ? "anime" : null,
             genre = genres.FirstOrDefault(g => r.Id == type + "-" + g.Id).Id,
         });
-        return Json(new { rails, generatedAt = DateTimeOffset.UtcNow, view = type, genre,
-            genres = genres.Select(g => new { id = g.Id, label = g.Label }) });
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new { rails, generatedAt = now, view = type, genre,
+            genres = genres.Select(g => new { id = g.Id, label = g.Label }) }, CatalogProjection.Json);
+        if (!result.Stale && result.Rails.Length > 0)
+        {
+            if (BrowseResponseCache.Count >= 32) BrowseResponseCache.Clear();
+            BrowseResponseCache[cacheKey] = (payload, now.AddSeconds(15));
+        }
+        return Results.Bytes(payload, "application/json; charset=utf-8");
     }
 
     private static (string Id, string Label)[] Genres(string type) =>
@@ -208,17 +225,22 @@ internal static class CatalogEndpoints
         var follow = await db.Follows.AsNoTracking().SingleOrDefaultAsync(f => f.WorkId == w.Work.Id, ct);
         var preference = await db.WorkPreferences.AsNoTracking().SingleOrDefaultAsync(p => p.WorkId == w.Work.Id, ct);
         var coordinate = CatalogProjection.Coordinate(w, follow);
-        var transfers = await TitleTransfers.ReadAsync(w.Work.Id, pipeline, db, ct);
-        var ownedItems = await library.OwnedAsync(new(w.Work.Id, [], false), ct);
-        var legacyOwned = ownedItems.SelectMany(i => i.Videos).ToImmutableArray();
         // Availability/recovery must also describe retained confirmed-missing records.
-        // OwnedAsync intentionally filters those for acquisition; do not change that policy
-        // or derive legacy Library membership/automation from this richer presentation read.
+        // Derive legacyOwned using the same presence rule as OwnedAsync without a duplicate DB round-trip.
         var owned = (await db.MediaFiles.AsNoTracking().Where(file =>
             file.WorkId == w.Work.Id && file.Role == FileRole.Video).ToListAsync(ct)).ToImmutableArray();
         var roots = (await library.RootsAsync(ct)).ToDictionary(root => root.Id, StringComparer.Ordinal);
+        var legacyOwned = owned.Where(m =>
+            m.Status == FilePresence.Present ||
+            m.Status == FilePresence.Offline && (m.RootId is null || roots.TryGetValue(m.RootId, out var r) && !r.Online) ||
+            m.Status == FilePresence.Missing && m.MissingConfirmedAt is null)
+            .GroupBy(m => m.EpisodeId)
+            .SelectMany(g => g.OrderByDescending(m => m.Resolution ?? 0).ThenBy(m => m.Id))
+            .ToImmutableArray();
         var workTargets = await db.Targets.AsNoTracking().Where(target =>
             target.WorkId == w.Work.Id).ToListAsync(ct);
+        var transfers = await TitleTransfers.ReadAsync(w.Work.Id, pipeline, db, ct,
+            preloadedTargets: workTargets, preloadedMedia: owned, preloadedWork: w);
         var replacementTargetIds = workTargets.Where(target => target.Kind == TargetKind.Replace)
             .Select(target => target.Id).ToArray();
         var replacementBindings = replacementTargetIds.Length == 0 ? [] :

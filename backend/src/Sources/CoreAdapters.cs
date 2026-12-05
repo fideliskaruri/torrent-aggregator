@@ -71,7 +71,7 @@ internal static class CoreAdapters
                     Int(row, "seeders"), Int(row, "leechers"), Text(row, "id"), null, null, Unix(row, "created_unix")),
                 "knaben" => Raw(id, Text(row, "title"), Text(row, "hash"), Long(row, "bytes"),
                     Int(row, "seeders"), Int(row, "peers"), Text(row, "id"), Text(row, "magnetUrl"),
-                    Text(row, "link"), Date(Text(row, "date"))),
+                    TorrentDownloadLink(Text(row, "link")), Date(Text(row, "date"))),
                 "animetosho" => Raw(id, Text(row, "title"), Text(row, "info_hash"), Long(row, "total_size"),
                     Int(row, "seeders"), Int(row, "leechers"), Text(row, "id"), Text(row, "magnet_uri"),
                     Text(row, "torrent_url"), Unix(row, "timestamp")),
@@ -137,6 +137,23 @@ internal static class CoreAdapters
         return new(results, items.Length >= 75);
     }
 
+    private static readonly string DefaultTrackersSuffix = string.Concat(
+        new[]
+        {
+            "udp://tracker.opentrackr.org:1337/announce",
+            "udp://open.stealth.si:80/announce",
+            "udp://tracker.torrent.eu.org:451/announce",
+            "udp://open.demonii.com:1337/announce",
+            "udp://exodus.desync.com:6969/announce",
+            "https://tracker.gbitt.info/announce",
+        }.Select(t => "&tr=" + Uri.EscapeDataString(t)));
+
+    private static string? TorrentDownloadLink(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        (value.Contains(".torrent", StringComparison.OrdinalIgnoreCase) ||
+         value.Contains("/download", StringComparison.OrdinalIgnoreCase))
+            ? value : null;
+
     internal static RawRelease? Raw(string source, string name, string hash, long? bytes, int? seeds,
         int? leeches, string? itemId, string? magnet, string? torrent, DateTimeOffset? published,
         bool allowHashless = false)
@@ -148,7 +165,9 @@ internal static class CoreAdapters
             !(allowHashless && Uri.TryCreate(torrent, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")) return null;
         magnet = Nonempty(magnet);
         if ((magnet is null || !magnet.StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase)) && hash.Length == 40)
-            magnet = $"magnet:?xt=urn:btih:{hash}&dn={Uri.EscapeDataString(name)}";
+            magnet = $"magnet:?xt=urn:btih:{hash}&dn={Uri.EscapeDataString(name)}{DefaultTrackersSuffix}";
+        else if (magnet is not null && !magnet.Contains("&tr=", StringComparison.OrdinalIgnoreCase))
+            magnet += DefaultTrackersSuffix;
         return new(name, hash, bytes is >= 0 ? bytes : null, seeds, leeches, source,
             Nonempty(itemId), magnet, Nonempty(torrent), published, ImmutableArray<string>.Empty);
     }

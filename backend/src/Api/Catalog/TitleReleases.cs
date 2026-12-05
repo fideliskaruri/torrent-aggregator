@@ -96,6 +96,7 @@ internal static class TitleReleases
                   string.Equals(cached.SourceItemId, item, StringComparison.Ordinal)) &&
                 candidate.AudioEvidence is null && !candidate.AudioDetailUnavailable;
 
+            var hedgeSent = false;
             try
             {
                 await foreach (var batch in find.SearchAsync(request, feedback.Reader.ReadAllAsync(ct), ct))
@@ -104,6 +105,7 @@ internal static class TitleReleases
                     query = batch.Queries.FirstOrDefault()?.Query ?? query;
                     if (!batch.Complete && (batch.TierComplete || (englishAudioFirst && batch.WaveComplete)))
                     {
+                        hedgeSent = false;
                         if (!englishAudioFirst)
                         {
                             var seededCount = batch.Candidates.Count(c => c.TrustedSeeders is >= 1);
@@ -151,6 +153,40 @@ internal static class TitleReleases
                                 HasHealthyRelease = seededCount > 0,
                                 ConfirmedEnglishAudio = enough && confirmedEnglish > 0,
                             });
+                        }
+                    }
+                    else if (!batch.Complete && !hedgeSent && batch.Tier == SourceTier.Core && !pool.IsEmpty)
+                    {
+                        if (!englishAudioFirst)
+                        {
+                            var seededCount = pool.Count(c => c.TrustedSeeders is >= 1);
+                            if (seededCount >= 5)
+                            {
+                                hedgeSent = true;
+                                feedback.Writer.TryWrite(new(batch.PoolRevision,
+                                    scope.EpisodeIds, scope.Film, Stop: false, NeedFallbackTier: false)
+                                {
+                                    HasHealthyRelease = true,
+                                    HedgeReady = true,
+                                });
+                            }
+                        }
+                        else
+                        {
+                            var seededCount = pool.Count(c => c.TrustedSeeders is >= 1);
+                            var confirmedEnglish = pool.Count(c => c.TrustedSeeders is >= 1 &&
+                                AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English && !NeedsNyaaInspection(c));
+                            if (confirmedEnglish >= 2 && seededCount >= 4)
+                            {
+                                hedgeSent = true;
+                                feedback.Writer.TryWrite(new(batch.PoolRevision,
+                                    scope.EpisodeIds, scope.Film, Stop: false, NeedFallbackTier: false)
+                                {
+                                    HasHealthyRelease = true,
+                                    ConfirmedEnglishAudio = true,
+                                    HedgeReady = true,
+                                });
+                            }
                         }
                     }
                 }

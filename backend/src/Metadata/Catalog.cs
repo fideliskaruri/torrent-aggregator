@@ -8,13 +8,17 @@ namespace TorrentFlow.Metadata;
 
 internal sealed partial class Catalog
 {
-    private static readonly TimeSpan SuggestSoftDeadline = TimeSpan.FromMilliseconds(1350);
+    private static readonly TimeSpan SuggestSoftDeadline = TimeSpan.FromMilliseconds(900);
+    private static readonly TimeSpan SearchSoftDeadline = TimeSpan.FromMilliseconds(1800);
 
     public async Task<CatalogResult> SearchAsync(CatalogQuery query, CancellationToken cancellationToken)
     {
         var term = SearchText.Canonical(query.Query);
         if (term.Length is < 1 or > 200 || JsonFacts.Fold(term).Length == 0) return new([], false, false, []);
         var suggest = query.Category == "suggest";
+        var cacheKey = $"{query.Category}|{query.Limit}|{JsonFacts.Fold(term)}";
+        if (searchCache.TryGetValue(cacheKey, out var cachedSearch) && cachedSearch.Until > DateTimeOffset.UtcNow)
+            return cachedSearch.Result;
         var settings = await ProviderHttp.SettingsAsync(dbs, cancellationToken);
         var signals = new ConcurrentDictionary<string, SearchCandidate>();
         var tasks = new List<(string Provider, Task<(string Provider, ProviderAnswer Answer, WorkSnapshot[] Works)> Task)>();
@@ -25,8 +29,8 @@ internal sealed partial class Catalog
             "anime" => [],
             _ => [WorkKind.Film, WorkKind.Series],
         };
-        using var softCts = suggest ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
-        var searchCt = softCts?.Token ?? cancellationToken;
+        using var softCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var searchCt = softCts.Token;
         if (settings.EnabledProviders.Contains("tmdb") && await tmdb.EnabledAsync(cancellationToken))
             foreach (var kind in kinds) tasks.Add(("tmdb", SearchTmdb(kind, searchCt)));
         if (settings.EnabledProviders.Contains("cinemeta"))
@@ -42,14 +46,15 @@ internal sealed partial class Catalog
         if (settings.EnabledProviders.Contains("itunes") && kinds.Contains(WorkKind.Film))
             tasks.Add(("itunes", SearchItunes(searchCt)));
         (string Provider, ProviderAnswer Answer, WorkSnapshot[] Works)[] answered;
-        if (suggest && tasks.Count > 0)
+        if (tasks.Count > 0)
         {
+            var softDeadline = suggest ? SuggestSoftDeadline : SearchSoftDeadline;
             var all = Task.WhenAll(tasks.Select(t => t.Task));
-            var winner = await Task.WhenAny(all, Task.Delay(SuggestSoftDeadline, cancellationToken));
+            var winner = await Task.WhenAny(all, Task.Delay(softDeadline, cancellationToken));
             if (winner != all)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                softCts!.Cancel();
+                softCts.Cancel();
                 _ = all.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default);
@@ -59,7 +64,7 @@ internal sealed partial class Catalog
             }
             else answered = await all;
         }
-        else answered = await Task.WhenAll(tasks.Select(t => t.Task));
+        else answered = [];
         var anyFresh = answered.Any(a => a.Answer.Complete && !a.Answer.Stale);
         var partial = answered.Any(a => !a.Answer.Complete);
         var failed = answered.Where(a => !a.Answer.Complete).Select(a => a.Provider).Distinct().ToImmutableArray();
@@ -152,8 +157,20 @@ internal sealed partial class Catalog
                 : r.Work.Work.Kind == WorkKind.Series && r.Provider != "anilist").ToArray()).ToArray();
         var merged = SearchText.Interleave(groups, term);
         var ranked = SearchRanking.Rank(merged, term, ranks, DateTimeOffset.UtcNow);
-        return new([.. ranked.Take(Math.Clamp(query.Limit, 1, 100)).Select(r => r.Work)], partial,
+        var searchResult = new CatalogResult([.. ranked.Take(Math.Clamp(query.Limit, 1, 100)).Select(r => r.Work)], partial,
             answered.Any(a => a.Answer.Stale) && rows.Length > 0, failed);
+        if (!searchResult.Works.IsEmpty && !partial)
+        {
+            if (searchCache.Count >= 128)
+            {
+                var now = DateTimeOffset.UtcNow;
+                foreach (var entry in searchCache)
+                    if (entry.Value.Until <= now) searchCache.TryRemove(entry.Key, out _);
+                if (searchCache.Count >= 128) searchCache.Clear();
+            }
+            searchCache[cacheKey] = (searchResult, DateTimeOffset.UtcNow.AddSeconds(60));
+        }
+        return searchResult;
 
         WorkSnapshot Candidate(WorkBuilder builder, double popularity, bool animated = false,
             string? format = null, DateTimeOffset? released = null)

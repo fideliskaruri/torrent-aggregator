@@ -15,9 +15,13 @@ internal sealed class EventStreamHub(IEngine engine, ILogger<EventStreamHub> log
         FullMode = BoundedChannelFullMode.DropWrite,
     });
     private long nextId;
+    private long mutationVersion;
+
+    internal long MutationVersion => Volatile.Read(ref mutationVersion);
 
     public void Publish(string type, string? workKey = null)
     {
+        Interlocked.Increment(ref mutationVersion);
         Broadcast(new AppEvent(type, workKey));
         if (type == "downloads" && !subscribers.IsEmpty)
             wakeup.Writer.TryWrite(true);

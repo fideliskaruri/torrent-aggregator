@@ -130,28 +130,45 @@ internal sealed partial class AnimeSeasons(AniListClient anilist, FribbMap map)
                 group.All(x => x.Entry.Int("episodes") is > 0) ? group.Sum(x => x.Count) : null,
                 group.First().Entry.Text("id"),
                 group.All(x => x.Confirmed) && !partial ? MappingStatus.Confirmed : MappingStatus.Provisional);
-        foreach (var item in layout)
+        using var airingsGate = new SemaphoreSlim(3, 3);
+        var airingsByIndex = await Task.WhenAll(layout.Select(async item =>
         {
+            var id = item.Entry.Text("id")!;
+            var airings = new Dictionary<int, DateTimeOffset>();
+            var stale = false;
+            var itemPartial = false;
+            await airingsGate.WaitAsync(ct);
+            try
+            {
+                for (var page = 1; page <= 100; page++)
+                {
+                    ProviderAnswer answer;
+                    try { answer = await anilist.AiringsAsync(id, page, ct, force); }
+                    catch (OperationCanceledException) { itemPartial = true; break; }
+                    if (answer.Json?.Obj("data").Obj("Page") is not { ValueKind: JsonValueKind.Object } schedules)
+                    { itemPartial = true; break; }
+                    stale |= answer.Stale;
+                    foreach (var row in schedules.Obj("airingSchedules").Items())
+                        if (row.Int("episode") is { } n && row.Int("airingAt") is { } stamp)
+                            airings[n] = DateTimeOffset.FromUnixTimeSeconds(stamp);
+                    if (schedules.Obj("pageInfo").Obj("hasNextPage").ValueKind != JsonValueKind.True) break;
+                }
+            }
+            finally { airingsGate.Release(); }
+            return (Airings: airings, Stale: stale, Partial: itemPartial);
+        }));
+        for (var idx = 0; idx < layout.Count; idx++)
+        {
+            var item = layout[idx];
             var id = item.Entry.Text("id")!;
             var linkId = b.Link("anilist", id);
             var link = b.Links.Single(l => l.Id == linkId);
             b.Links[b.Links.IndexOf(link)] = link with { SeasonId = b.SeasonId(Coordinate(item.AbsoluteStart).Season),
                 MappingVersion = map.Version };
             Catalog.ApplyMap(b, map.Find(new("anilist", id, null)), map);
-            var airings = new Dictionary<int, DateTimeOffset>();
-            for (var page = 1; page <= 100; page++)
-            {
-                ProviderAnswer answer;
-                try { answer = await anilist.AiringsAsync(id, page, ct, force); }
-                catch (OperationCanceledException) { partial = true; break; }
-                if (answer.Json?.Obj("data").Obj("Page") is not { ValueKind: JsonValueKind.Object } schedules)
-                { partial = true; break; }
-                b.Stale |= answer.Stale;
-                foreach (var row in schedules.Obj("airingSchedules").Items())
-                    if (row.Int("episode") is { } n && row.Int("airingAt") is { } stamp)
-                        airings[n] = DateTimeOffset.FromUnixTimeSeconds(stamp);
-                if (schedules.Obj("pageInfo").Obj("hasNextPage").ValueKind != JsonValueKind.True) break;
-            }
+            var airings = airingsByIndex[idx].Airings;
+            b.Stale |= airingsByIndex[idx].Stale;
+            partial |= airingsByIndex[idx].Partial;
             for (var n = 1; n <= item.Count; n++)
             {
                 var abs = item.AbsoluteStart + n - 1;

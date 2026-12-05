@@ -136,38 +136,80 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
     internal async Task<object> ListAsync(CancellationToken ct)
     {
         var snapshot = await targets.ReadTransfersAsync(ct);
+        if (snapshot.Downloads.IsEmpty) return new { torrents = Array.Empty<object>() };
         await using var db = await contexts.CreateDbContextAsync(ct);
-        var links = await db.DownloadTargets.AsNoTracking().ToListAsync(ct);
-        var works = await db.Works.AsNoTracking().ToListAsync(ct);
-        var names = await db.WorkNames.AsNoTracking().OrderBy(n => n.Id).ToListAsync(ct);
-        var episodes = await db.Episodes.AsNoTracking().ToListAsync(ct);
-        var seasons = await db.Seasons.AsNoTracking().ToListAsync(ct);
-        var releaseHashes = snapshot.Downloads.Select(d => d.Hash).ToArray();
-        var releases = await db.Releases.AsNoTracking().Where(r => releaseHashes.Contains(r.Id)).ToListAsync(ct);
-        var raw = await db.RawIntents.AsNoTracking().ToListAsync(ct);
-        var files = await db.DownloadFiles.AsNoTracking().OrderBy(f => f.Id).ToListAsync(ct);
-        var media = await db.MediaFiles.AsNoTracking().OrderBy(m => m.Id).ToListAsync(ct);
+        var downloadIds = snapshot.Downloads.Select(d => d.Id).ToArray();
+        var links = await db.DownloadTargets.AsNoTracking()
+            .Where(l => downloadIds.Contains(l.DownloadId)).ToListAsync(ct);
+        var linksByDownload = links.ToLookup(l => l.DownloadId, StringComparer.Ordinal);
+        var files = await db.DownloadFiles.AsNoTracking()
+            .Where(f => downloadIds.Contains(f.DownloadId)).OrderBy(f => f.Id).ToListAsync(ct);
+        var filesByDownload = files.ToLookup(f => f.DownloadId, StringComparer.Ordinal);
+        var media = await db.MediaFiles.AsNoTracking()
+            .Where(m => m.DownloadId != null && downloadIds.Contains(m.DownloadId)).OrderBy(m => m.Id).ToListAsync(ct);
+        var mediaByDownload = media.ToLookup(m => m.DownloadId!, StringComparer.Ordinal);
+        var mediaById = media.ToDictionary(m => m.Id, StringComparer.Ordinal);
+
+        var targetsById = snapshot.Targets.ToDictionary(t => t.Id, StringComparer.Ordinal);
+        var downloadsById = snapshot.Downloads.ToDictionary(d => d.Id, StringComparer.Ordinal);
+        var liveByDownload = snapshot.Live.ToDictionary(l => l.DownloadId, StringComparer.Ordinal);
+        var rawById = snapshot.RawIntents.ToDictionary(r => r.Id, StringComparer.Ordinal);
+
+        var referencedWorkIds = snapshot.Targets.Select(t => t.WorkId)
+            .Concat(media.Select(m => m.WorkId))
+            .Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToArray();
+        var referencedEpisodeIds = snapshot.Targets.Select(t => t.EpisodeId)
+            .Concat(media.Select(m => m.EpisodeId))
+            .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+
+        var worksById = referencedWorkIds.Length == 0
+            ? new Dictionary<string, WorkRow>(StringComparer.Ordinal)
+            : (await db.Works.AsNoTracking().Where(w => referencedWorkIds.Contains(w.Id)).ToListAsync(ct))
+                .ToDictionary(w => w.Id, StringComparer.Ordinal);
+        var namesByWork = referencedWorkIds.Length == 0
+            ? Enumerable.Empty<WorkNameRow>().ToLookup(n => n.WorkId, StringComparer.Ordinal)
+            : (await db.WorkNames.AsNoTracking().Where(n => referencedWorkIds.Contains(n.WorkId))
+                .OrderBy(n => n.Id).ToListAsync(ct)).ToLookup(n => n.WorkId, StringComparer.Ordinal);
+        var episodesById = referencedEpisodeIds.Length == 0
+            ? new Dictionary<string, EpisodeRow>(StringComparer.Ordinal)
+            : (await db.Episodes.AsNoTracking().Where(e => referencedEpisodeIds.Contains(e.Id)).ToListAsync(ct))
+                .ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var seasonIds = episodesById.Values.Select(e => e.SeasonId).Distinct(StringComparer.Ordinal).ToArray();
+        var seasonsById = seasonIds.Length == 0
+            ? new Dictionary<string, SeasonRow>(StringComparer.Ordinal)
+            : (await db.Seasons.AsNoTracking().Where(s => seasonIds.Contains(s.Id)).ToListAsync(ct))
+                .ToDictionary(s => s.Id, StringComparer.Ordinal);
+
+        var releaseHashes = snapshot.Downloads.Select(d => d.Hash).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var releasesByHash = (await db.Releases.AsNoTracking().Where(r => releaseHashes.Contains(r.Id)).ToListAsync(ct))
+            .ToDictionary(r => r.Id, StringComparer.OrdinalIgnoreCase);
         var replacements = CatalogProjection.Replacements(snapshot.Targets, files, media);
-        var roots = await db.StorageRoots.AsNoTracking().OrderBy(r => r.Priority).ThenBy(r => r.Id).ToListAsync(ct);
+        var rootsById = (await db.StorageRoots.AsNoTracking().OrderBy(r => r.Priority).ThenBy(r => r.Id).ToListAsync(ct))
+            .ToDictionary(r => r.Id, StringComparer.Ordinal);
         var cap = SettingsCatalog.Read<EngineSettings>(await db.Settings.AsNoTracking().SingleAsync(s => s.Id == "engine", ct))
             .MaxActiveDownloads;
         var nowDownloads = snapshot.Queue.Where(q => q.Now).Select(q => q.DownloadId).ToHashSet(StringComparer.Ordinal);
         var full = snapshot.Live.Count(l => l.Active && !l.Complete && !nowDownloads.Contains(l.DownloadId)) >= cap;
-        var rows = new List<object>();
+        var rows = new List<object>(snapshot.Queue.Length);
         var queuePosition = 0;
-        foreach (var download in snapshot.Queue.Select(q => snapshot.Downloads.Single(d => d.Id == q.DownloadId)))
+        foreach (var entry in snapshot.Queue)
         {
-            var associations = links.Where(l => l.DownloadId == download.Id).ToArray();
-            var targetIds = associations.Select(l => l.TargetId).ToHashSet(StringComparer.Ordinal);
-            var linked = snapshot.Targets.Where(t => targetIds.Contains(t.Id) && t.State != TargetState.Removed).ToArray();
+            if (!downloadsById.TryGetValue(entry.DownloadId, out var download)) continue;
+            var associations = linksByDownload[download.Id].ToArray();
+            var linked = associations
+                .Select(l => targetsById.GetValueOrDefault(l.TargetId))
+                .Where(t => t is not null && t.State != TargetState.Removed)
+                .Select(t => t!).ToArray();
             // A target re-requested onto another release keeps an old link here; it belongs to its new download.
             var current = linked.Where(t => download.Hash.Equals(t.ChosenReleaseHash, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             var items = current.Length > 0 ? current : linked;
-            if (targetIds.Count > 0 && items.Length == 0) continue;
-            var live = snapshot.Live.FirstOrDefault(l => l.DownloadId == download.Id);
-            var rawIntent = raw.FirstOrDefault(r => r.Id == download.RawIntentId);
-            var release = releases.FirstOrDefault(r => r.Id == download.Hash);
+            if (associations.Length > 0 && items.Length == 0) continue;
+            var live = liveByDownload.GetValueOrDefault(download.Id);
+            var rawIntent = download.RawIntentId is null ? null : rawById.GetValueOrDefault(download.RawIntentId);
+            var release = releasesByHash.GetValueOrDefault(download.Hash);
+            var downloadFiles = filesByDownload[download.Id].ToArray();
+            var downloadMedia = mediaByDownload[download.Id].ToArray();
             var queued = items.Length > 0
                 ? items.Any(target => DownloadRowView.State(target.State == TargetState.Done,
                     target.IsPaused() || live?.Intent == DownloadIntent.Paused,
@@ -181,17 +223,17 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
 
             void AddRow(TargetRow? target)
             {
-                var libraryFile = media.FirstOrDefault(m => m.DownloadId == download.Id && m.Role == FileRole.Video &&
-                    (target is null || m.EpisodeId == target.EpisodeId));
-                var inspectedFiles = media.Where(m => m.DownloadId == download.Id && m.Role == FileRole.Video &&
+                var inspectedFiles = downloadMedia.Where(m => m.Role == FileRole.Video &&
                     (target is null || m.EpisodeId == target.EpisodeId)).ToArray();
-                var work = works.FirstOrDefault(w => w.Id == (target?.WorkId ?? libraryFile?.WorkId));
-                var episode = episodes.FirstOrDefault(e => e.Id == (target?.EpisodeId ?? libraryFile?.EpisodeId));
-                var season = seasons.FirstOrDefault(s => s.Id == episode?.SeasonId);
+                var libraryFile = inspectedFiles.FirstOrDefault();
+                var workId = target?.WorkId ?? libraryFile?.WorkId;
+                var work = workId is null ? null : worksById.GetValueOrDefault(workId);
+                var episodeId = target?.EpisodeId ?? libraryFile?.EpisodeId;
+                var episode = episodeId is null ? null : episodesById.GetValueOrDefault(episodeId);
+                var season = episode is null ? null : seasonsById.GetValueOrDefault(episode.SeasonId);
                 var selected = target is null
-                    ? files.Where(f => f.DownloadId == download.Id && f.Role != FileRole.Unwanted).ToArray()
-                    : files.Where(f => f.DownloadId == download.Id && f.TargetId == target.Id &&
-                        f.Role != FileRole.Unwanted).ToArray();
+                    ? downloadFiles.Where(f => f.Role != FileRole.Unwanted).ToArray()
+                    : downloadFiles.Where(f => f.TargetId == target.Id && f.Role != FileRole.Unwanted).ToArray();
                 var done = target is null
                     ? download.FinishedAt is not null || rawIntent?.State == RawDownloadState.Done
                     : target.State == TargetState.Done || !packed && download.FinishedAt is not null;
@@ -214,14 +256,13 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
                     selected.Length > 0 ? selected.Sum(f => f.ExpectedBytes) :
                     live?.SelectedBytes ?? release?.TotalBytes ?? 0;
                 if (target is null)
-                    size += media.Where(m => m.DownloadId == download.Id &&
-                        selected.All(f => f.FileIndex != m.FileIndex)).Sum(m => m.Bytes);
+                    size += downloadMedia.Where(m => selected.All(f => f.FileIndex != m.FileIndex)).Sum(m => m.Bytes);
                 var completed = target is not null || selected.Length > 0
                     ? selected.Sum(f => f.Filed ? f.ExpectedBytes :
                         live?.Files.FirstOrDefault(l => l.Index == f.FileIndex)?.CompletedBytes ?? 0)
                     : live?.CompletedSelectedBytes ?? 0;
                 var title = work is null ? null : CatalogProjection.Title(new(work,
-                    [.. names.Where(n => n.WorkId == work.Id)], [], [], []));
+                    [.. namesByWork[work.Id]], [], [], []));
                 var releaseName = release?.Name ?? title ?? download.Hash;
                 var parsed = ParseRelease(releaseName);
                 var rowError = target?.State == TargetState.Filing &&
@@ -231,9 +272,8 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
                 var heldStatus = packed && target is not null
                     ? DownloadRowView.HeldStatus(state, live, selected.Select(file => (file.FileIndex, file.Filed)))
                     : null;
-                var driveLabel = download.RootId is { } rootId
-                    ? roots.FirstOrDefault(root => root.Id == rootId)?.Path is { } rootPath
-                        ? storage.Label(rootPath) : null : null;
+                var driveLabel = download.RootId is { } rootId && rootsById.TryGetValue(rootId, out var rootRow)
+                    ? storage.Label(rootRow.Path) : null;
                 var rowStatus = heldStatus ?? storageState switch
                 {
                     "waiting_drive" => new("waiting", $"Waiting for drive {driveLabel ?? "drive"}"),
@@ -247,7 +287,7 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
                     rowStatus = rowStatus with { StatusLabel = "Finishing, retrying soon" };
                 var forced = target?.DownloadNow == true || rawIntent?.NowAt is not null;
                 var filesExist = selected.Length > 0 && selected.All(f => f.MediaFileId is not null &&
-                    media.Any(m => m.Id == f.MediaFileId && m.MissingSince is null));
+                    mediaById.TryGetValue(f.MediaFileId, out var mediaRow) && mediaRow.MissingSince is null);
                 var filesMissing = done && selected.Length > 0 && !filesExist;
                 rows.Add(new
                 {
@@ -492,22 +532,43 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
     private async Task<(TargetRow Target, WorkRow? Work, string? Title, int? Season, int? Episode)[]> WantedRows(CancellationToken ct, TargetSnapshot? captured = null)
     {
         var snapshot = captured ?? await targets.ReadTransfersAsync(ct);
+        var candidateTargets = snapshot.Targets
+            .Where(t => !t.IsPaused() && t.State is TargetState.Wanted or TargetState.Waiting or TargetState.Searching)
+            .ToArray();
+        if (candidateTargets.Length == 0) return [];
         await using var db = await contexts.CreateDbContextAsync(ct);
-        var works = await db.Works.AsNoTracking().ToListAsync(ct);
-        var names = await db.WorkNames.AsNoTracking().OrderBy(n => n.Id).ToListAsync(ct);
-        var episodes = await db.Episodes.AsNoTracking().ToListAsync(ct);
-        var seasons = await db.Seasons.AsNoTracking().ToListAsync(ct);
-        var links = await db.DownloadTargets.AsNoTracking().ToListAsync(ct);
-        return snapshot.Targets.Where(t => !t.IsPaused() &&
-            t.State is TargetState.Wanted or TargetState.Waiting or TargetState.Searching)
-            .Where(t => !links.Any(l => l.TargetId == t.Id && snapshot.Downloads.Any(d => d.Id == l.DownloadId)))
-            .Select(t =>
+        var targetIds = candidateTargets.Select(t => t.Id).ToArray();
+        var downloadIds = snapshot.Downloads.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        var linkedTargets = downloadIds.Count == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : (await db.DownloadTargets.AsNoTracking()
+                .Where(l => targetIds.Contains(l.TargetId)).ToListAsync(ct))
+                .Where(l => downloadIds.Contains(l.DownloadId))
+                .Select(l => l.TargetId).ToHashSet(StringComparer.Ordinal);
+        var unlinked = candidateTargets.Where(t => !linkedTargets.Contains(t.Id)).ToArray();
+        if (unlinked.Length == 0) return [];
+        var workIds = unlinked.Select(t => t.WorkId).Distinct(StringComparer.Ordinal).ToArray();
+        var episodeIds = unlinked.Select(t => t.EpisodeId).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        var worksById = (await db.Works.AsNoTracking().Where(w => workIds.Contains(w.Id)).ToListAsync(ct))
+            .ToDictionary(w => w.Id, StringComparer.Ordinal);
+        var namesByWork = (await db.WorkNames.AsNoTracking().Where(n => workIds.Contains(n.WorkId))
+            .OrderBy(n => n.Id).ToListAsync(ct)).ToLookup(n => n.WorkId, StringComparer.Ordinal);
+        var episodesById = episodeIds.Length == 0
+            ? new Dictionary<string, EpisodeRow>(StringComparer.Ordinal)
+            : (await db.Episodes.AsNoTracking().Where(e => episodeIds.Contains(e.Id)).ToListAsync(ct))
+                .ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var seasonIds = episodesById.Values.Select(e => e.SeasonId).Distinct(StringComparer.Ordinal).ToArray();
+        var seasonsById = seasonIds.Length == 0
+            ? new Dictionary<string, SeasonRow>(StringComparer.Ordinal)
+            : (await db.Seasons.AsNoTracking().Where(s => seasonIds.Contains(s.Id)).ToListAsync(ct))
+                .ToDictionary(s => s.Id, StringComparer.Ordinal);
+        return unlinked.Select(t =>
         {
-            var work = works.FirstOrDefault(w => w.Id == t.WorkId);
-            var episode = episodes.FirstOrDefault(e => e.Id == t.EpisodeId);
-            var season = seasons.FirstOrDefault(s => s.Id == episode?.SeasonId);
+            var work = worksById.GetValueOrDefault(t.WorkId);
+            var episode = t.EpisodeId is null ? null : episodesById.GetValueOrDefault(t.EpisodeId);
+            var season = episode is null ? null : seasonsById.GetValueOrDefault(episode.SeasonId);
             return (t, work, work is null ? null : CatalogProjection.Title(new(work,
-                [.. names.Where(n => n.WorkId == t.WorkId)], [], [], [])),
+                [.. namesByWork[t.WorkId]], [], [], [])),
                 season?.Number, episode?.Number);
         }).ToArray();
     }
@@ -515,6 +576,11 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
     internal async Task<object> WantedAsync(CancellationToken ct)
     {
         var snapshot = await targets.ReadTransfersAsync(ct);
+        var pendingScopes = snapshot.Scopes.Where(s => s.State == ScopeIntentState.Pending).ToArray();
+        var hasWantedCandidates = snapshot.Targets.Any(t => !t.IsPaused() &&
+            t.State is TargetState.Wanted or TargetState.Waiting or TargetState.Searching);
+        if (!hasWantedCandidates && pendingScopes.Length == 0)
+            return new { wanted = Array.Empty<object>(), queue = snapshot.Queue };
         var rows = (await WantedRows(ct, snapshot)).Select(r => (object)new
         {
             status = "waiting", statusLabel = DownloadRowView.WantedStatusLabel(r.Target.State, r.Target.ReasonText),
@@ -524,24 +590,30 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
             looking = r.Target.State is TargetState.Wanted or TargetState.Searching,
             nextAttemptAt = r.Target.NextTryAt,
         }).ToList();
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        var works = await db.Works.AsNoTracking().ToListAsync(ct);
-        var names = await db.WorkNames.AsNoTracking().OrderBy(n => n.Id).ToListAsync(ct);
-        foreach (var intent in snapshot.Scopes.Where(s => s.State == ScopeIntentState.Pending))
+        if (pendingScopes.Length > 0)
         {
-            var work = works.FirstOrDefault(w => w.Id == intent.WorkId);
-            var title = work is null ? intent.WorkId : CatalogProjection.Title(new(work,
-                [.. names.Where(n => n.WorkId == work.Id)], [], [], []));
-            var episode = intent.Scope == RequestScope.Episodes ? intent.Episode : null;
-            foreach (var season in intent.ScopeData.Seasons.Distinct())
-                rows.Add(new
-                {
-                    status = "waiting", statusLabel = "Waiting for the episode list",
-                    workKey = work?.WorkKey ?? intent.WorkId, title, year = work?.Year,
-                    mediaType = "tv", mediaKind = work?.Anime == true ? "anime" : "series",
-                    season = (int?)season, episode,
-                    looking = false, nextAttemptAt = intent.NextTryAt,
-                });
+            var scopeWorkIds = pendingScopes.Select(s => s.WorkId).Distinct(StringComparer.Ordinal).ToArray();
+            await using var db = await contexts.CreateDbContextAsync(ct);
+            var worksById = (await db.Works.AsNoTracking().Where(w => scopeWorkIds.Contains(w.Id)).ToListAsync(ct))
+                .ToDictionary(w => w.Id, StringComparer.Ordinal);
+            var namesByWork = (await db.WorkNames.AsNoTracking().Where(n => scopeWorkIds.Contains(n.WorkId))
+                .OrderBy(n => n.Id).ToListAsync(ct)).ToLookup(n => n.WorkId, StringComparer.Ordinal);
+            foreach (var intent in pendingScopes)
+            {
+                var work = worksById.GetValueOrDefault(intent.WorkId);
+                var title = work is null ? intent.WorkId : CatalogProjection.Title(new(work,
+                    [.. namesByWork[work.Id]], [], [], []));
+                var episode = intent.Scope == RequestScope.Episodes ? intent.Episode : null;
+                foreach (var season in intent.ScopeData.Seasons.Distinct())
+                    rows.Add(new
+                    {
+                        status = "waiting", statusLabel = "Waiting for the episode list",
+                        workKey = work?.WorkKey ?? intent.WorkId, title, year = work?.Year,
+                        mediaType = "tv", mediaKind = work?.Anime == true ? "anime" : "series",
+                        season = (int?)season, episode,
+                        looking = false, nextAttemptAt = intent.NextTryAt,
+                    });
+            }
         }
         return new { wanted = rows, queue = snapshot.Queue };
     }

@@ -129,7 +129,9 @@ internal static class EngineModule
                 while (await timer.WaitForNextTickAsync(stoppingToken))
                     try
                     {
-                        if (++ticks % 20 == 0) await engine.TickAsync(environment.IsDevelopment(), stoppingToken);
+                        ticks++;
+                        if (ticks % 20 == 0) await engine.TickAsync(environment.IsDevelopment(), stoppingToken);
+                        else if (ticks % 2 == 0) await engine.SnapshotAsync(stoppingToken);
                     }
                     catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                     { logger.LogError(ex, "Engine tick failed; the next tick will retry."); }

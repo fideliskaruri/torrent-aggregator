@@ -262,7 +262,7 @@ internal sealed partial class Catalog
                 await transaction.CommitAsync(ct);
             }
             catch (DbUpdateException ex) when (ProviderHttp.Conflict(ex)) { return null; }
-            if (duplicates.Count > 0) Forget(duplicates.Select(d => d.Work.Id).Append(work.Id).ToHashSet());
+            Forget(duplicates.Select(d => d.Work.Id).Append(work.Id).ToHashSet());
             return new(work, [.. names.OrderBy(n => n.Ordinal)], [.. links],
                 [.. seasons.OrderBy(s => s.Number)], [.. episodes]);
 
@@ -293,6 +293,8 @@ internal sealed partial class Catalog
             partialAnswers.TryRemove(cached);
         foreach (var cached in resolvedQueries.Where(p => changedIds.Contains(p.Value.WorkId)))
             resolvedQueries.TryRemove(cached);
+        foreach (var cached in workCache.Where(p => changedIds.Contains(p.Value.Work.Work.Id)))
+            workCache.TryRemove(cached.Key, out _);
     }
 
 }

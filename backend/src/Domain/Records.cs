@@ -614,6 +614,7 @@ public sealed record SearchFeedback(long PoolRevision, ImmutableArray<string> Co
 {
     public bool HasHealthyRelease { get; init; }
     public bool ConfirmedEnglishAudio { get; init; }
+    public bool HedgeReady { get; init; }
     public ImmutableDictionary<string, int> ScrapedSeeders { get; init; } = ImmutableDictionary<string, int>.Empty;
 }
 public sealed record FindRejection(string Hash, string Name, string SourceId, string Query,

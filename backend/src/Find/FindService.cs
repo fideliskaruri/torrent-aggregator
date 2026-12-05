@@ -88,6 +88,7 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
         var needFallback = false;
         var stageStartRevision = 1L;
         var englishHealthy = false;
+        var hedgeRequested = false;
         bool AllCovered() => request.Scope.Film ? filmCovered : request.Scope.EpisodeIds.All(covered.Contains);
         bool HasConfirmedEnglishInPool() => pool.Candidates.Any(c =>
             c.TrustedSeeders is >= 1 &&
@@ -106,9 +107,12 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                 if (phase == SearchNamePhase.English)
                     englishHealthy |= next.HasHealthyRelease || next.FilmCovered || !next.CoveredEpisodeIds.IsEmpty;
                 if (next.PoolRevision >= stageStartRevision) needFallback = next.NeedFallbackTier;
-                if (next.Stop && AllCovered() &&
-                    (!englishAudioFirst || (next.ConfirmedEnglishAudio && HasConfirmedEnglishInPool())))
+                var englishConfirmed = !englishAudioFirst || (next.ConfirmedEnglishAudio && HasConfirmedEnglishInPool());
+                if (next.Stop && AllCovered() && englishConfirmed)
                     early = true;
+                if (next.HedgeReady && !request.Exhaust && next.PoolRevision >= stageStartRevision &&
+                    AllCovered() && englishConfirmed)
+                    hedgeRequested = true;
             }
             feedbackEnded = signals.Reader.Completion.IsCompleted;
         }
@@ -158,7 +162,11 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                         .Select(plan => (plan.Source, plan.Query)).ToArray();
                     if (plans.Length == 0) continue;
                     needFallback = false;
+                    hedgeRequested = false;
                     stageStartRevision = revision + 1;
+                    var hasNyaa = selected.Any(s => s.Id == "nyaa");
+                    var respondedSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    DateTimeOffset? hedgeDeadline = null;
                     using var tierCancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                     var results = Channel.CreateUnbounded<(string Query, string Source, SourceResult? Result, bool Cached, bool Shared, TaskCompletionSource? WaveGate)>(
                         new() { SingleReader = true, SingleWriter = false });
@@ -170,6 +178,11 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                         while (true)
                         {
                             Feedback();
+                            if (hedgeRequested && hedgeDeadline is null &&
+                                (!englishAudioFirst || !hasNyaa || respondedSources.Contains("nyaa")))
+                                hedgeDeadline = DateTimeOffset.UtcNow.AddMilliseconds(500);
+                            if (hedgeDeadline is { } deadline && DateTimeOffset.UtcNow >= deadline)
+                                early = true;
                             if (early || provisional) { pendingGate?.TrySetCanceled(); await tierCancel.CancelAsync(); break; }
                             if (results.Reader.TryRead(out var answer))
                             {
@@ -196,6 +209,7 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                                     gate.TrySetResult();
                                     continue;
                                 }
+                                respondedSources.Add(answer.Source);
                                 pool.Add(answer.Result!, answer.Query);
                                 if (first is null && !pool.Candidates.IsEmpty) first = timer.Elapsed;
                                 traces[phase + "\0" + answer.Source + "\0" + answer.Query] =
@@ -211,7 +225,10 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                             var data = results.Reader.WaitToReadAsync(wake.Token).AsTask();
                             var signal = feedbackEnded ? Task.Delay(Timeout.Infinite, wake.Token) :
                                 signals.Reader.WaitToReadAsync(wake.Token).AsTask();
-                            await Task.WhenAny(data, signal);
+                            var hedgeTimer = hedgeDeadline is { } hd
+                                ? Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1, (hd - DateTimeOffset.UtcNow).TotalMilliseconds)), wake.Token)
+                                : Task.Delay(Timeout.Infinite, wake.Token);
+                            await Task.WhenAny(data, signal, hedgeTimer);
                             await wake.CancelAsync();
                         }
                     }
