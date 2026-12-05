@@ -1,14 +1,56 @@
+import { useCallback, useRef } from "react";
 import { HardDriveDownload } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TfEmptyState } from "@/components/tf/empty-state";
+import type { OpenDownloadMode } from "@/lib/open-download";
 import { DownloadGroupRow } from "./download-group-row";
 import { DownloadFilmRow } from "./download-film-row";
 import { WantedOnlyRow } from "./wanted-only-row";
+import type { ClientTorrent, TorrentRowAction } from "./types";
+import type { WantedGroup } from "./wanted-groups";
 import type { useDownloadsPage } from "./use-downloads-page";
 
 type Model = ReturnType<typeof useDownloadsPage>;
 
+const EMPTY_WANTED: readonly WantedGroup[] = [];
+
 export function DownloadTransferList({ page }: { page: Model }) {
+  // Ref-backed callbacks stay referentially stable across 1Hz SSE progress ticks
+  // so memoized unchanged/completed rows skip re-rendering completely.
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  const handleAction = useCallback((act: TorrentRowAction, torrent: ClientTorrent) => {
+    void pageRef.current.action(act, torrent);
+  }, []);
+  const handleActionMany = useCallback((act: "pause" | "resume", rows: ClientTorrent[]) => {
+    void pageRef.current.actionMany(act, rows);
+  }, []);
+  const handleOpenFolder = useCallback((torrent: ClientTorrent) => {
+    void pageRef.current.openDownloadFolder(torrent);
+  }, []);
+  const handleOpenFile = useCallback((torrent: ClientTorrent, mode: OpenDownloadMode) => {
+    void pageRef.current.openFinishedFile(torrent, mode);
+  }, []);
+  const handleCopyPath = useCallback((torrent: ClientTorrent) => {
+    pageRef.current.copyFolderPath(torrent);
+  }, []);
+  const handleCopyMagnet = useCallback((torrent: ClientTorrent) => {
+    void pageRef.current.copyMagnet(torrent);
+  }, []);
+  const handleToggleSelect = useCallback((transferId: string, additive: boolean) => {
+    pageRef.current.toggleSelect(transferId, additive);
+  }, []);
+  const handleToggleGroupSelect = useCallback((transferIds: string[]) => {
+    pageRef.current.toggleGroupSelect(transferIds);
+  }, []);
+  const handleToggleGroupExpanded = useCallback((key: string) => {
+    pageRef.current.toggleGroupExpanded(key);
+  }, []);
+  const handleDeleteRequest = useCallback((torrents: ClientTorrent[]) => {
+    pageRef.current.openDeleteDialog(torrents);
+  }, []);
+
   const hasRows = page.sortedGroups.length > 0 || page.wantedOnly.length > 0;
   const hasNoDownloadsOrWanted = page.downloadable.length === 0 && page.wantedGroups.length === 0;
   return (
@@ -44,29 +86,29 @@ export function DownloadTransferList({ page }: { page: Model }) {
                   selected={page.selected} pendingActions={page.pendingActions}
                   highlightedTransferId={page.linkedTransferId}
                   openingHash={page.openingHash}
-                  onToggleExpand={page.toggleGroupExpanded}
-                  onToggleGroupSelect={page.toggleGroupSelect}
-                  onToggleSelect={page.toggleSelect}
-                  onAction={(act, torrent) => void page.action(act, torrent)}
-                  onActionMany={(act, rows) => void page.actionMany(act, rows)}
-                  onOpenFolder={(torrent) => void page.openDownloadFolder(torrent)}
-                  onOpenFile={(torrent, mode) => void page.openFinishedFile(torrent, mode)}
-                  onCopyPath={page.copyFolderPath}
-                  onCopyMagnet={(torrent) => void page.copyMagnet(torrent)}
-                  onDeleteRequest={page.openDeleteDialog}
-                  wantedGroups={page.wantedByWorkKey.get(group.key) ?? []} wantedState={page.wanted} />
+                  onToggleExpand={handleToggleGroupExpanded}
+                  onToggleGroupSelect={handleToggleGroupSelect}
+                  onToggleSelect={handleToggleSelect}
+                  onAction={handleAction}
+                  onActionMany={handleActionMany}
+                  onOpenFolder={handleOpenFolder}
+                  onOpenFile={handleOpenFile}
+                  onCopyPath={handleCopyPath}
+                  onCopyMagnet={handleCopyMagnet}
+                  onDeleteRequest={handleDeleteRequest}
+                  wantedGroups={page.wantedByWorkKey.get(group.key) ?? EMPTY_WANTED} wantedState={page.wanted} />
               ) : (
                 <DownloadFilmRow key={group.torrent.transferId} torrent={group.torrent}
                   pendingAction={page.pendingActions[group.torrent.transferId]}
                   isSelected={page.selected.has(group.torrent.transferId)}
                   highlighted={group.torrent.transferId === page.linkedTransferId}
-                  openingHash={page.openingHash} onToggleSelect={page.toggleSelect}
-                  onAction={(act, torrent) => void page.action(act, torrent)}
-                  onOpenFolder={(torrent) => void page.openDownloadFolder(torrent)}
-                  onOpenFile={(torrent, mode) => void page.openFinishedFile(torrent, mode)}
-                  onCopyPath={page.copyFolderPath} onCopyMagnet={(torrent) => void page.copyMagnet(torrent)}
-                  onDeleteRequest={page.openDeleteDialog}
-                  wantedGroups={page.wantedByWorkKey.get(group.torrent.groupKey) ?? []}
+                  openingHash={page.openingHash} onToggleSelect={handleToggleSelect}
+                  onAction={handleAction}
+                  onOpenFolder={handleOpenFolder}
+                  onOpenFile={handleOpenFile}
+                  onCopyPath={handleCopyPath} onCopyMagnet={handleCopyMagnet}
+                  onDeleteRequest={handleDeleteRequest}
+                  wantedGroups={page.wantedByWorkKey.get(group.torrent.groupKey) ?? EMPTY_WANTED}
                   wantedState={page.wanted} />
               ))}
               {page.wantedOnly.map((title) => (

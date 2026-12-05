@@ -3,7 +3,7 @@ import { DownloadActionPending } from "./download-action-pending";
  * The one download row (a film on the page, an episode in the series dialog)
  * and the one series summary (the page's group row and the dialog's header).
  */
-import { useEffect,useId,useRef,useState,type HTMLAttributes } from "react";
+import { memo, useEffect, useId, useRef, useState, type HTMLAttributes } from "react";
 import { HardDrive } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatBytes,formatEta,formatSpeed } from "@/lib/format";
@@ -49,7 +49,7 @@ export interface DownloadTransferRowProps extends TorrentRowMenuHandlers {
   wantedState: WantedState;
 }
 
-export function DownloadTransferRow({
+export const DownloadTransferRow = memo(function DownloadTransferRow({
   torrent: t,
   pendingAction,
   kind,
@@ -118,7 +118,7 @@ export function DownloadTransferRow({
         "group transition-colors",
         card
           ? "flex min-w-0 flex-col gap-2 border-b border-white/[0.07] px-1.5 py-3"
-          : "grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] gap-2 sm:gap-3.5 items-center px-2.5 py-3.5 sm:px-3",
+          : "cv-download-row grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] gap-2 sm:gap-3.5 items-center px-2.5 py-3.5 sm:px-3",
         isSelected ? "bg-brand-dim/80" : "hover:bg-white/[0.035]",
         highlighted && "ring-2 ring-inset ring-brand",
       )}
@@ -234,4 +234,4 @@ export function DownloadTransferRow({
       )}
     </div>
   );
-}
+});

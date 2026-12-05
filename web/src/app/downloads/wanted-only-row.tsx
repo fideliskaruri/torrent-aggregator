@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { openReleasePicker } from "@/components/releases/release-picker-store";
@@ -10,7 +11,7 @@ import type { useDownloads } from "./use-downloads";
 
 type WantedState = ReturnType<typeof useDownloads>["wanted"];
 
-export function WantedOnlyRow({ title, wanted }: { title: WantedTitle; wanted: WantedState }) {
+export const WantedOnlyRow = memo(function WantedOnlyRow({ title, wanted }: { title: WantedTitle; wanted: WantedState }) {
   const primary = title.groups[0];
   const href = titlePath(title.workKey, {
     title: title.title,
@@ -21,7 +22,7 @@ export function WantedOnlyRow({ title, wanted }: { title: WantedTitle; wanted: W
   const subtitle = wantedSubtitle(title);
   const heading = transferTitleParts({ title: title.title, href, heading: true });
   return (
-    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 px-2.5 py-3.5 transition-colors hover:bg-white/[0.035] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-3.5 sm:px-3"
+    <div className="cv-download-row grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 px-2.5 py-3.5 transition-colors hover:bg-white/[0.035] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-3.5 sm:px-3"
       data-wanted-only-row={title.workKey}>
       <span aria-hidden className="size-4 shrink-0" />
       <div className="flex min-w-0 items-center gap-2.5">
@@ -54,4 +55,4 @@ export function WantedOnlyRow({ title, wanted }: { title: WantedTitle; wanted: W
       </div>
     </div>
   );
-}
+});

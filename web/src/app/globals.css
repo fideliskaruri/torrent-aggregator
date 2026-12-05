@@ -460,3 +460,19 @@ body:has([role="alertdialog"][data-state="open"]) .mobile-search-dock { visibili
 @media(max-width:767px) {
   html { scroll-padding-top:calc(var(--header-h) + var(--mobile-tabs-h) + .75rem); }
 }
+
+/* Defer offscreen layout/paint on long lists and below-the-fold carousels. */
+.cv-rail {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+.cv-episode-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
+}
+
+.cv-download-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
+}

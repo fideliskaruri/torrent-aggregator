@@ -9,6 +9,7 @@
  */
 import { useCallback, useState } from "react";
 import { get, send } from "@/lib/api";
+import { prefetchApi, readSwrCache, writeSwrCache } from "@/lib/swr-cache";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,10 @@ export function LinkedRecords({ workKey }: { workKey: string }) {
 
   const load = useCallback(async () => {
     setError(null);
+    const cached = readSwrCache(base)?.data as { links?: WorkLink[] } | undefined;
+    if (cached && Array.isArray(cached.links)) {
+      setLinks(cached.links);
+    }
     try {
       const res = await get(base, { headers: { accept: "application/json" } });
       if (res.status === 404) {
@@ -74,9 +79,10 @@ export function LinkedRecords({ workKey }: { workKey: string }) {
       }
       if (!res.ok) throw new Error();
       const body = (await res.json()) as { links: WorkLink[] };
+      writeSwrCache(base, body);
       setLinks(body.links);
     } catch {
-      setError("Couldn't load the linked records. Close and open this again to retry.");
+      if (!cached) setError("Couldn't load the linked records. Close and open this again to retry.");
     }
   }, [base]);
 
@@ -111,7 +117,13 @@ export function LinkedRecords({ workKey }: { workKey: string }) {
         }}
       >
         <CollapsibleTrigger asChild>
-          <Button variant="ghost" className="-ml-3 min-h-11 gap-2 px-3" data-title-links-toggle>
+          <Button
+            variant="ghost"
+            className="-ml-3 min-h-11 gap-2 px-3"
+            data-title-links-toggle
+            onPointerEnter={() => void prefetchApi(base, { maxAgeMs: 20_000 })}
+            onFocus={() => void prefetchApi(base, { maxAgeMs: 20_000 })}
+          >
             <h2 id="title-links-heading" className="text-title">
               Linked records
             </h2>

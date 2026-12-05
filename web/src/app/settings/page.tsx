@@ -14,6 +14,7 @@ import { QualitySettingsSection } from "./quality-settings-section";
 import { useSettings } from "./use-settings";
 import { SettingsPresentation } from "@/components/settings/settings-disclosure";
 import { SETTINGS_SECTIONS, settingsSection, type SettingsSection } from "@/components/layout/context-panels";
+import { settingsSectionPrefetchHandlers } from "@/lib/prefetch";
 
 export default function SettingsPage() {
   const location = useLocation();
@@ -65,7 +66,7 @@ export function SettingsContent({ presentation = "page", section = "downloads", 
             }
           />}
           <div className="settings-workspace">
-          <nav className="settings-category-rail" aria-label="Settings categories">{SETTINGS_SECTIONS.map(([id, title]) => <button key={id} type="button" aria-current={section === id ? "true" : undefined} onClick={() => onSectionChange?.(id)}>{title}</button>)}</nav>
+          <nav className="settings-category-rail" aria-label="Settings categories">{SETTINGS_SECTIONS.map(([id, title]) => <button key={id} type="button" aria-current={section === id ? "true" : undefined} {...settingsSectionPrefetchHandlers(id)} onClick={() => onSectionChange?.(id)}>{title}</button>)}</nav>
           <div className="settings-category-body">
           <div className="space-y-5">
           {!settings.setupComplete && section === "downloads" ? (

@@ -2,9 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listStorageRoots, type StorageRoot } from "@/lib/api/storage";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { useSseConnected } from "@/lib/live-events";
+import { joinInFlightPrefetch, readSwrCache, writeSwrCache } from "@/lib/swr-cache";
 import { toast } from "@/lib/toast";
 
 const POLL_MS = 10_000;
+const ROOTS_URL = "/api/library/roots";
+
+function readCachedRoots(): { roots: StorageRoot[]; storedAt: number } | null {
+  const entry = readSwrCache(ROOTS_URL);
+  const body = entry?.data as { roots?: unknown } | null | undefined;
+  if (!entry || !body || !Array.isArray(body.roots)) return null;
+  return { roots: body.roots as StorageRoot[], storedAt: entry.storedAt };
+}
 
 type LoadState =
   | { status: "loading" }
@@ -12,23 +21,42 @@ type LoadState =
   | { status: "ready" };
 
 export function useStorageRoots() {
-  const [roots, setRoots] = useState<StorageRoot[]>([]);
-  const [load, setLoad] = useState<LoadState>({ status: "loading" });
+  const initialCacheRef = useRef<ReturnType<typeof readCachedRoots> | undefined>(undefined);
+  if (initialCacheRef.current === undefined) {
+    initialCacheRef.current = readCachedRoots();
+  }
+  const initialCache = initialCacheRef.current;
+
+  const [roots, setRoots] = useState<StorageRoot[]>(() => initialCache?.roots ?? []);
+  const [load, setLoad] = useState<LoadState>(() =>
+    initialCache ? { status: "ready" } : { status: "loading" },
+  );
   const pending = useRef(0);
   const inFlight = useRef<Promise<void> | null>(null);
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const sseConnected = useSseConnected();
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((opts?: { joinPrefetch?: boolean }) => {
     if (!mounted.current) return Promise.resolve();
     if (inFlight.current) return inFlight.current;
     const requestController = new AbortController();
     controller.current = requestController;
     const request = (async () => {
       try {
+        const joined = opts?.joinPrefetch ? joinInFlightPrefetch(ROOTS_URL) : null;
+        if (joined) {
+          const prefetched = (await joined) as { roots?: StorageRoot[] } | null;
+          if (requestController.signal.aborted) return;
+          if (prefetched && Array.isArray(prefetched.roots)) {
+            if (pending.current === 0) setRoots(prefetched.roots);
+            setLoad({ status: "ready" });
+            return;
+          }
+        }
         const next = await listStorageRoots(requestController.signal);
         if (requestController.signal.aborted) return;
+        writeSwrCache(ROOTS_URL, { roots: next });
         if (pending.current === 0) setRoots(next);
         setLoad({ status: "ready" });
       } catch (error) {
@@ -48,7 +76,10 @@ export function useStorageRoots() {
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    const cached = readCachedRoots();
+    if (!cached || Date.now() - cached.storedAt >= 1_500) {
+      void refresh({ joinPrefetch: true });
+    }
     return () => {
       mounted.current = false;
       controller.current?.abort();

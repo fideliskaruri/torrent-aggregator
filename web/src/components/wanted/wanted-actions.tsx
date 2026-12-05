@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { get, send } from "@/lib/api";
 import { RefreshCw, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -90,7 +90,8 @@ export function useWantedRows(enabled = true) {
       const res = await get<{ wanted?: WantedRow[] }>(WANTED_URL, { signal: controller.signal });
       if (!res.ok || controller.signal.aborted || !res.data) return;
       writeSwrCache(WANTED_URL, res.data);
-      setRows(res.data.wanted ?? []);
+      const next = res.data.wanted ?? [];
+      setRows((prev) => (prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     } catch {
       // Keep the last rows; the next poll tries again.
     } finally {
@@ -118,7 +119,7 @@ export function useWantedRows(enabled = true) {
     paused: !enabled || sseConnected,
   });
 
-  return { rows, setRows, reload: load };
+  return useMemo(() => ({ rows, setRows, reload: load }), [rows, load]);
 }
 
 /** True when a wanted row belongs to the target (a season target covers its episodes). */

@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { memo, useId, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Download, HardDrive, Library } from "lucide-react";
 import type { ActionStatus, CatalogCardAction } from "@/lib/api/catalog-types";
@@ -34,7 +34,7 @@ export interface TitleCardProps {
   chip?: ReactNode;
 }
 
-export function TitleCard({
+export const TitleCard = memo(function TitleCard({
   item,
   status = "idle",
   onAction,
@@ -186,7 +186,10 @@ export function TitleCard({
             backdropUrl: item.backdropUrl,
             mediaType: item.mediaType,
           })}
-          {...titlePrefetchHandlers(item.href)}
+          {...titlePrefetchHandlers(item.href, {
+            posterUrl: item.posterUrl,
+            backdropUrl: item.backdropUrl,
+          })}
           data-rail-card
           data-card-target="title"
           aria-label={accessibleName}
@@ -213,7 +216,7 @@ export function TitleCard({
       </div>
     </CardRoot>
   );
-}
+});
 
 export function TitleCardSkeleton({ layout = "rail", presentation = "artwork" }: {
   layout?: "rail" | "grid";

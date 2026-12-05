@@ -21,6 +21,7 @@ import { readJsonBody } from "@/lib/api-json";
 import { cn } from "@/lib/utils";
 import { SkeletonBlock } from "@/components/ui/loading";
 import { PageQueryBoundary } from "@/components/tf/page-query-boundary";
+import { readSwrCache, writeSwrCache } from "@/lib/swr-cache";
 
 interface Source {
   id: string; kind: "torrent" | "metadata"; type: string; categories: string[];
@@ -177,7 +178,11 @@ function SourceCard({ source, update, remove, move, first, last, reload }: {
 
 export function SourcesSettings() {
   const [open, setOpen] = useState(false);
-  const [sources, setSources] = useState<Source[] | null>(null);
+  const [sources, setSources] = useState<Source[] | null>(() => {
+    const entry = readSwrCache("/api/settings/sources");
+    const body = entry?.data as { sources?: unknown } | null | undefined;
+    return body && Array.isArray(body.sources) ? (body.sources as Source[]) : null;
+  });
   const [error, setError] = useState("");
   const [newId, setNewId] = useState("");
   const [newUrl, setNewUrl] = useState("");
@@ -188,6 +193,7 @@ export function SourcesSettings() {
       const response = await get("/api/settings/sources", { cache: "no-store" });
       if (!response.ok) throw new Error();
       const body = await response.json();
+      writeSwrCache("/api/settings/sources", body);
       setSources(body.sources); setError(body.error ?? "");
     } catch { setError("Could not load sources. Try again."); }
   }, []);

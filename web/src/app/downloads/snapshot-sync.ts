@@ -45,13 +45,52 @@ export function applySnapshot<T>(
   result: SnapshotResult<T>,
 ): SnapshotState<T> {
   if (result.ok) {
-    return { torrents: result.torrents, error: null, authoritative: true };
+    const torrents = reconcileRows(prev.torrents, result.torrents);
+    if (prev.error === null && prev.authoritative && torrents === prev.torrents) {
+      return prev;
+    }
+    return { torrents, error: null, authoritative: true };
   }
   return {
     torrents: prev.torrents,
     error: result.error,
     authoritative: false,
   };
+}
+
+/**
+ * Structural sharing for polled/SSE snapshots: preserves exact object references
+ * for unchanged rows so memoized download rows skip re-rendering on 1Hz ticks.
+ */
+function reconcileRows<T>(prev: T[], next: T[]): T[] {
+  if (prev.length === 0 || next.length === 0) {
+    return prev.length === 0 && next.length === 0 ? prev : next;
+  }
+  const byId = new Map<string, { item: T; sig: string }>();
+  for (const item of prev) {
+    const id = rowId(item);
+    if (id != null) byId.set(id, { item, sig: JSON.stringify(item) });
+  }
+  let allSame = prev.length === next.length;
+  const out = next.map((item, idx) => {
+    const id = rowId(item);
+    const old = id != null ? byId.get(id) : undefined;
+    if (old && old.sig === JSON.stringify(item)) {
+      if (allSame && prev[idx] !== old.item) allSame = false;
+      return old.item;
+    }
+    allSame = false;
+    return item;
+  });
+  return allSame ? prev : out;
+}
+
+function rowId(item: unknown): string | null {
+  if (!item || typeof item !== "object") return null;
+  const rec = item as { transferId?: unknown; hash?: unknown };
+  if (typeof rec.transferId === "string" && rec.transferId) return rec.transferId;
+  if (typeof rec.hash === "string" && rec.hash) return rec.hash;
+  return null;
 }
 
 /**

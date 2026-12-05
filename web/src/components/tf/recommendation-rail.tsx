@@ -146,7 +146,7 @@ export function RecommendationRailSection({
                   format: item.format,
                   isSeries: item.isSeries,
                 })}
-                {...titlePrefetchHandlers(titleHref)}
+                {...titlePrefetchHandlers(titleHref, { posterUrl: item.posterUrl })}
                 data-rail-card
                 data-card-target="title"
                 className="block min-h-[44px] rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-background"
