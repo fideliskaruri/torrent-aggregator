@@ -8,6 +8,7 @@ using MonoTorrent.BEncoding;
 using MonoTorrent.Client;
 using TorrentFlow.Domain;
 using TorrentFlow.Engine;
+using TorrentFlow.Library;
 using TorrentFlow.Store;
 
 sealed class Swarm : IAsyncDisposable {
@@ -16,8 +17,8 @@ sealed class Swarm : IAsyncDisposable {
     private ClientEngine seed = null!;
     public List<Pack> Packs { get; } = []; public object RepeatedLogs()=>logs.Where(p=>p.Value>1).Select(p=>new{message=p.Key,count=p.Value}).ToArray();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string,int> logs=new(); private readonly string root; private readonly int count; private readonly bool single; private readonly int fileMiB; private readonly int filesPerPack;
-    private readonly byte[]? sampleVideo; private readonly bool v2; private readonly bool selective;
-    public Swarm(string directory,int count=4,bool single=false,int fileMiB=8,int filesPerPack=14,string? samplePath=null,bool v2=false,bool selective=false) { this.selective=selective; this.v2=v2; root = directory; this.count=count;this.single=single;this.fileMiB=fileMiB; this.filesPerPack=filesPerPack; sampleVideo=samplePath is null?null:File.ReadAllBytes(samplePath); Engine = new(Path.Combine(root, "leecher"),message=>{if(logs.Count<256){var repeats=logs.AddOrUpdate(message,1,(_,n)=>n+1);if(repeats==1)Console.WriteLine(message);}}); }
+    private readonly byte[]? sampleVideo; private readonly bool v2; private readonly bool selective; private readonly bool hybrid; private readonly bool deferSecond;
+    public Swarm(string directory,int count=4,bool single=false,int fileMiB=8,int filesPerPack=14,string? samplePath=null,bool v2=false,bool selective=false,bool ownedLeases=false,bool hybrid=false,bool deferSecond=false) { this.selective=selective; this.v2=v2; this.hybrid=hybrid; this.deferSecond=deferSecond; root = directory; this.count=count;this.single=single;this.fileMiB=fileMiB; this.filesPerPack=filesPerPack; sampleVideo=samplePath is null?null:File.ReadAllBytes(samplePath); Engine = new(Path.Combine(root, "leecher"),message=>{if(logs.Count<256){var repeats=logs.AddOrUpdate(message,1,(_,n)=>n+1);if(repeats==1)Console.WriteLine(message);}},payloadLeases:ownedLeases?new PayloadLeaseFactory():null); }
     public async Task Initialize(TorrentFlow.Domain.EngineSettings settings, TorrentFlowDbContext db, CancellationToken ct) {
         await Engine.InitializeAsync(settings, (_, _) => Task.CompletedTask, false, ct);
         Physical = (ClientEngine)typeof(MonoTorrentEngine).GetField("client", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Engine)!;
@@ -68,8 +69,8 @@ sealed class Swarm : IAsyncDisposable {
         var seedDir=Path.Combine(root,$"seed-{season}");Directory.CreateDirectory(seedDir);
         var paths=names.Select(n=>Path.Combine(root,"library",$"payload-{season}",n)).ToArray();var digests=new string[lengths.Length];var offset=0;
         for(var i=0;i<lengths.Length;i++) {var content=data.AsMemory(offset,lengths[i]).ToArray();offset+=lengths[i];await File.WriteAllBytesAsync(Path.Combine(seedDir,names[i]),content,ct);digests[i]=Convert.ToHexString(SHA256.HashData(content));}
-        if(v2) {
-            var creator=new TorrentCreator(TorrentType.V2Only) { PieceLength=65536 };
+        if(v2 || hybrid) {
+            var creator=new TorrentCreator(hybrid ? TorrentType.V1V2Hybrid : TorrentType.V2Only) { PieceLength=65536 };
             var dictionary=await creator.CreateAsync(new TorrentFileSource(seedDir));
             ((BEncodedDictionary)dictionary["info"])["private"]=new BEncodedNumber(1);
             bytes=dictionary.Encode();torrent=Torrent.Load(bytes);hash=torrent.InfoHashes.V1OrV2.ToHex().ToLowerInvariant();
@@ -91,9 +92,17 @@ sealed class Swarm : IAsyncDisposable {
             }
             db.DownloadFiles.Add(new DownloadFileRow { Id=$"file-{season}-{i}",DownloadId=id,TargetId=target,FileIndex=i,Selected=target!=null,Role=target!=null?FileRole.Video:FileRole.Unwanted,ExpectedBytes=lengths[i],EnginePath=paths[i],PartialPath=paths[i],FinalPath=paths[i]+".planned-final",Filed=false });
         }
-        await Engine.PrepareExternalAsync(bytes,hash,ct);if(season<=2 || !single){var claim=await Engine.ClaimAdmissionAsync(new(token,hash,id,null,now.AddMinutes(1)),ct);if(!claim.Accepted)throw new Exception(claim.Failure?.Message);
+        await Engine.PrepareExternalAsync(bytes,hash,ct);if((season<=2 || !single) && !(deferSecond && season==2)){var claim=await Engine.ClaimAdmissionAsync(new(token,hash,id,null,now.AddMinutes(1)),ct);if(!claim.Accepted)throw new Exception(claim.Failure?.Message);
         var admitted=await Engine.AdmitExternalAsync(new(download,new(release,[],null),[..paths.Select((p,i)=>new FileBinding(i,p,!selective || i==0,Path.Combine(root,"library")))],token),ct);if(!admitted.Accepted)throw new Exception(admitted.Failure?.Message);}
         Packs.Add(new(season,id,hash,paths,digests,lengths));
+    }
+    public async Task AdmitDeferred(TorrentFlowDbContext db,CancellationToken ct) {
+        var p=Packs[1];var download=await db.Downloads.FindAsync([p.Id],ct) ?? throw new Exception("Missing deferred download");
+        var release=await db.Releases.FindAsync([p.Hash],ct) ?? throw new Exception("Missing deferred release");
+        var claim=await Engine.ClaimAdmissionAsync(new(download.AdmissionToken!,p.Hash,p.Id,null,DateTimeOffset.UtcNow.AddMinutes(1)),ct);
+        if(!claim.Accepted)throw new Exception(claim.Failure?.Message);
+        var admitted=await Engine.AdmitExternalAsync(new(download,new(release,[],null),[..p.Paths.Select((path,i)=>new FileBinding(i,path,!selective || i==0,Path.Combine(root,"library")))],download.AdmissionToken!),ct);
+        if(!admitted.Accepted)throw new Exception(admitted.Failure?.Message);
     }
     public async ValueTask DisposeAsync() { await Engine.DisposeAsync(); seed?.Dispose(); }
 }

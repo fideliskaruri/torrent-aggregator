@@ -14,6 +14,8 @@ public sealed partial class MonoTorrentEngine
     public async Task<ImmutableArray<VerifiedPayload>> VerifyFilesAsync(string hash,
         ImmutableArray<FileBinding> bindings, CancellationToken ct, IReadOnlyDictionary<int, Stream>? openedFiles = null)
     {
+        DeletionMeasurement.Add("verifyCalls");
+        using var observedVerify = DeletionMeasurement.Time("verifyFiles");
         await verificationGate.WaitAsync(ct);
         try
         {

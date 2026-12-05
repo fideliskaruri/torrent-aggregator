@@ -202,7 +202,7 @@ export function StorageLocations() {
             onMove={(delta) => moveBy(index, delta)}
             onEdit={() => setDialog({ mode: "edit", root })}
             onConfirm={() =>
-              void run(() =>
+              run(() =>
                 updateStorageRoot(root, {
                   kinds: root.kinds,
                   reserveBytes: root.reserveSetting,
@@ -303,7 +303,7 @@ function StorageRow({
   onDragEnd: () => void;
   onMove: (delta: number) => void;
   onEdit: () => void;
-  onConfirm: () => void;
+  onConfirm: () => Promise<boolean>;
   onToggle: () => void;
   onRemove: () => void;
   stillInJellyfin: boolean;
@@ -311,6 +311,30 @@ function StorageRow({
   onJellyfinRemove: () => Promise<boolean>;
 }) {
   const controls = useDragControls();
+  const [confirming, setConfirming] = useState(false);
+  const confirmPending = useRef(false);
+  const focusAfterConfirm = useRef(false);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const rootName = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (root.status !== "review" && focusAfterConfirm.current) {
+      if (document.activeElement === document.body || document.activeElement === confirmButton.current)
+        rootName.current?.focus();
+      focusAfterConfirm.current = false;
+    }
+  }, [root.status]);
+  async function confirm() {
+    if (confirmPending.current) return;
+    confirmPending.current = true;
+    focusAfterConfirm.current = document.activeElement === confirmButton.current;
+    setConfirming(true);
+    try {
+      if (!await onConfirm()) focusAfterConfirm.current = false;
+    } finally {
+      confirmPending.current = false;
+      setConfirming(false);
+    }
+  }
   const status = STATUS[root.status];
   const total = root.totalBytes ?? 0;
   const used = total > 0 && root.freeBytes !== null ? total - root.freeBytes : 0;
@@ -345,7 +369,7 @@ function StorageRow({
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className={cn("space-y-1.5", !root.enabled && "opacity-60")}>
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-medium" title={root.path}>
+            <span ref={rootName} tabIndex={-1} className="truncate text-sm font-medium" title={root.path}>
               {root.path}
             </span>
             <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", status.className)}>
@@ -372,6 +396,12 @@ function StorageRow({
             </div>
           ) : null}
           <p className="text-xs text-subtle-foreground">{describe(root)}</p>
+          {root.status === "review" ? (
+            <button ref={confirmButton} type="button" className={INLINE_ACTION} onClick={() => void confirm()}
+              aria-disabled={confirming} aria-label={`Confirm ${root.path} is the right storage location`}>
+              {confirming ? "Confirming…" : "Confirm location"}
+            </button>
+          ) : null}
         </div>
         <JellyfinLine root={root} stillInJellyfin={stillInJellyfin} onSync={onJellyfinSync} onRemove={onJellyfinRemove} />
       </div>
@@ -408,9 +438,6 @@ function StorageRow({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {root.status === "review" ? (
-            <DropdownMenuItem onSelect={onConfirm}>This is the right drive</DropdownMenuItem>
-          ) : null}
           <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
           {reorderable && isPhone ? (
             <>
@@ -441,7 +468,7 @@ function describe(root: StorageRoot): string {
   if (root.status === "offline")
     return "Unplugged or unreachable. Downloads for this drive wait and resume when it is back.";
   if (root.status === "review")
-    return "A different drive is mounted here. Confirm it if you swapped drives on purpose.";
+    return root.lastError || "Cannot verify this storage location. Confirm it if it is the right drive.";
   if (root.status === "off") return "Turned off. New downloads skip this location.";
   const parts: string[] = [];
   const free = formatBytes(root.freeBytes);

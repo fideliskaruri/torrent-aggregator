@@ -9,38 +9,53 @@ namespace TorrentFlow.Library;
 
 // Holds the verified Windows file object, denying replacement/writers until publication or deletion commits.
 // OS file caching is retained; this is an ownership guard, not another payload cache.
-public sealed class PayloadFile : IDisposable
+public sealed class PayloadFile : IDisposable, IPayloadLease
 {
     public FileStream Stream { get; }
     public string Identity { get; }
     public string Path { get; private set; }
     private readonly Dictionary<string, SafeFileHandle> directories = new(StringComparer.OrdinalIgnoreCase);
 
-    public PayloadFile(string path)
+    public SafeFileHandle Handle => Stream.SafeFileHandle;
+
+    public long Length => RandomAccess.GetLength(Handle);
+
+    public PayloadFile(string path) : this(path, writable: false) { }
+
+    // A writable lease is the engine's own bounded writer object: other writers and renames stay denied while it is held.
+    public PayloadFile(string path, bool writable)
     {
         Path = System.IO.Path.GetFullPath(path);
         LibraryPaths.NoLinks(Path);
         if (OperatingSystem.IsWindows())
         {
             HoldParents(Path);
-            var handle = CreateFileW(Path, 0x80000000u | 0x00010000u, 1, IntPtr.Zero, 3, 0x08200000, IntPtr.Zero);
+            var access = writable ? 0xC0000000u | 0x00010000u : 0x80000000u | 0x00010000u;
+            var disposition = writable ? 4u : 3u; // OPEN_ALWAYS never truncates; read-only requires an existing file.
+            var flags = writable ? 0x02200000u : 0x08200000u;
+            var handle = CreateFileW(Path, access, 1, IntPtr.Zero, disposition, flags, IntPtr.Zero);
             if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); ReleaseParents(); throw Error("Open", error); }
             try
             {
                 if (!GetFileInformationByHandle(handle, out var info)) throw Error("Identity", Marshal.GetLastWin32Error());
                 if ((info.Attributes & (0x400u | 0x10u)) != 0) throw new IOException("A payload must be a regular file, not a link or directory.");
                 Identity = $"win:{info.Volume:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}:{info.CreationHigh:X8}{info.CreationLow:X8}";
-                Stream = new FileStream(handle, FileAccess.Read, 1, false);
+                Stream = new FileStream(handle, writable ? FileAccess.ReadWrite : FileAccess.Read, 1, false);
             }
             catch { handle.Dispose(); ReleaseParents(); throw; }
         }
         else
         {
+            if (writable) throw new PlatformNotSupportedException("Writable payload leases require Windows native ownership.");
             Stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             // This fallback deliberately cannot authenticate an interrupted rename on non-Windows.
             Identity = "session:" + Guid.NewGuid().ToString("N");
         }
     }
+
+    // Match MonoTorrent's ordinary stream flush: writes reach the OS cache, not necessarily stable media.
+    // Lost process/handle continuity is recovered by authenticating the original torrent pieces.
+    public void FlushWrites() => Stream.Flush();
 
     public async Task<string> DigestAsync(CancellationToken ct)
     {
@@ -134,4 +149,9 @@ public sealed class PayloadFile : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, IntPtr buffer, uint size);
+}
+
+public sealed class PayloadLeaseFactory : IPayloadLeaseFactory
+{
+    public IPayloadLease Open(string path, bool writable) => new PayloadFile(path, writable);
 }

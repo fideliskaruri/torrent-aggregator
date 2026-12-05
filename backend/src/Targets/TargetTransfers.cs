@@ -406,6 +406,10 @@ internal sealed partial class TargetTransfers(IServiceScopeFactory scopes, IEngi
                         t.State == TargetState.Waiting && t.ResumeState == TargetState.Filing).ToArray();
                     var run = runnable.Length > 0 && members.Any(t => t.State == TargetState.Fetching);
                     await engine.SetIntentAsync(download.Id, run, ct);
+                    // With every member paused/removed no filing task will consume a completion handoff.
+                    // Release only this download's still-engine-owned handles; resumed work re-verifies.
+                    if (members.Length > 0 && members.All(t => t.IsPaused() || t.State == TargetState.Removed))
+                        await engine.ReleaseVerifiedLeasesAsync(download.Id, CancellationToken.None);
                     var desired = members.All(t => t.IsPaused() || t.State == TargetState.Removed)
                         ? DownloadIntent.Paused : run ? DownloadIntent.Run : DownloadIntent.Stopped;
                     var latestDownload = download;
@@ -460,6 +464,7 @@ internal sealed partial class TargetTransfers(IServiceScopeFactory scopes, IEngi
     private async Task FileDownloadAsync(string downloadId, DownloadRow download, EngineSnapshot? snapshot,
         SemaphoreSlim stateGate, CancellationToken ct, TaskCompletionSource completion)
     {
+        var filingCalled = false;
         try
         {
             await using var scope = scopes.CreateAsyncScope();
@@ -472,6 +477,7 @@ internal sealed partial class TargetTransfers(IServiceScopeFactory scopes, IEngi
                 .ToImmutableArray();
             var files = (await repository.BindingsAsync(ct))
                 .Where(f => f.DownloadId == downloadId).ToImmutableArray();
+            filingCalled = true;
             await DownloadFiling.FileAsync(store, repository, engine, download, snapshot, files,
                 members, stateGate, ct, logger);
         }
@@ -482,9 +488,21 @@ internal sealed partial class TargetTransfers(IServiceScopeFactory scopes, IEngi
         }
         finally
         {
-            filingTasks.TryRemove(downloadId, out _);
-            if (filingCancellations.TryRemove(downloadId, out var cancellation)) cancellation.Dispose();
-            completion.TrySetResult();
+            try
+            {
+                if (!filingCalled)
+                {
+                    using var publication = await PublicationCoordination.Downloads.LockAsync(downloadId, CancellationToken.None);
+                    await engine.ReleaseVerifiedLeasesAsync(downloadId, CancellationToken.None);
+                }
+            }
+            catch (Exception ex) { logger.LogWarning(ex, "Could not release pending publication handles for {DownloadId}", downloadId); }
+            finally
+            {
+                filingTasks.TryRemove(downloadId, out _);
+                if (filingCancellations.TryRemove(downloadId, out var cancellation)) cancellation.Dispose();
+                completion.TrySetResult();
+            }
         }
     }
 }

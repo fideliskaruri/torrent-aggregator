@@ -1,6 +1,6 @@
 namespace TorrentFlow.Engine;
 
-internal sealed class HashMutex
+public sealed class HashMutex
 {
     private sealed class Entry
     {

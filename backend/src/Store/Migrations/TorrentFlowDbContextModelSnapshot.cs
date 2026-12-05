@@ -588,6 +588,10 @@ namespace TorrentFlow.Store.Migrations
                         .HasColumnType("INTEGER")
                         .HasColumnName("attempts");
 
+                    b.Property<string>("BindingFingerprint")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("bindingFingerprint");
+
                     b.Property<string>("CreatedAt")
                         .IsRequired()
                         .HasColumnType("TEXT")
@@ -650,10 +654,6 @@ namespace TorrentFlow.Store.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("sourceIdentity");
 
-                    b.Property<string>("BindingFingerprint")
-                        .HasColumnType("TEXT")
-                        .HasColumnName("bindingFingerprint");
-
                     b.Property<string>("SourcePath")
                         .HasColumnType("TEXT")
                         .HasColumnName("sourcePath");
@@ -671,6 +671,10 @@ namespace TorrentFlow.Store.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT")
                         .HasColumnName("updatedAt");
+
+                    b.Property<string>("VerificationKind")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("verificationKind");
 
                     b.HasKey("Id");
 

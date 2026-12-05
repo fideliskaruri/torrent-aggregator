@@ -612,7 +612,7 @@ internal static class CatalogEndpoints
             try
             {
                 deleted = await targets.DeleteLibraryAsync(preview, ct,
-                    bool.TryParse(Param(h, "deleteAnyway"), out var anyway) && anyway);
+                    bool.TryParse(Param(h, "deleteAnyway"), out var anyway) && anyway, DeletionIntent.OwnerExplicit);
             }
             catch (JellyfinDeleteRefusedException ex)
             {

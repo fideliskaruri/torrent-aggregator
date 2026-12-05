@@ -206,42 +206,56 @@ public sealed class DownloadFiling
         };
     }
 
+    private sealed record DeletionProof(string? Digest, string? Identity, int? TorrentIndex = null);
+
     public static async Task DeletePayloadAsync(ImmutableArray<DownloadFileRow> bindings, string itemFolder, string hash,
-        ImmutableArray<MediaFileRow> media, CancellationToken ct, ImmutableArray<FileOperationRow> operations = default)
+        ImmutableArray<MediaFileRow> media, CancellationToken ct, ImmutableArray<FileOperationRow> operations = default,
+        DeletionIntent intent = DeletionIntent.Strict, IEngine? verifier = null,
+        ImmutableArray<DownloadFileRow> proofBindings = default)
     {
         if (operations.IsDefault) operations = [];
         var ownedMedia = media.Where(m => bindings.Any(f => f.DownloadId == m.DownloadId &&
             (f.MediaFileId == m.Id || f.FileIndex == m.FileIndex))).ToArray();
-        var paths = new Dictionary<string, (string? Digest, string? Identity)>(StringComparer.OrdinalIgnoreCase);
+        var paths = new Dictionary<string, DeletionProof>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in ownedMedia.Where(m => File.Exists(m.Path)))
         {
-            if (LibraryPaths.PhysicalKey(file.Path) != file.PhysicalKey || file.ContentDigest is null)
+            var receipt = RecordedReceipt(operations, file);
+            var identity = WindowsIdentity(receipt?.SourceIdentity);
+            var pieceProof = identity is not null && receipt?.VerificationKind == PayloadVerificationKinds.EngineOwnedPiecesV1;
+            if (LibraryPaths.PhysicalKey(file.Path) != file.PhysicalKey ||
+                file.ContentDigest is null && !(intent == DeletionIntent.OwnerExplicit && identity is not null) &&
+                !(pieceProof && file.FileIndex is not null))
                 throw new IOException("A library file has no valid ownership proof. It was left untouched.");
-            paths[file.Path] = (file.ContentDigest, operations.SingleOrDefault(o => o.MediaFileId == file.Id)?.SourceIdentity);
+            paths[file.Path] = new(file.ContentDigest, identity,
+                file.ContentDigest is null && pieceProof ? file.FileIndex : null);
         }
         foreach (var file in bindings)
         {
-            if (file.PartialPath is { } partial) paths.TryAdd(partial, (null, null));
-            if (file.EnginePath is { } enginePath && enginePath != file.FinalPath) paths.TryAdd(enginePath, (null, null));
+            if (file.PartialPath is { } partial) paths.TryAdd(partial, new(null, null));
+            if (file.EnginePath is { } enginePath && enginePath != file.FinalPath) paths.TryAdd(enginePath, new(null, null));
             var operation = operations.SingleOrDefault(o => o.Id == "file:" + file.Id);
-            if (file.FinalPath is { } final && File.Exists(final))
+            if (file.FinalPath is not { } final || !File.Exists(final)) continue;
+            if (file.Filed || file.EnginePath == final)
             {
-                if (file.Filed || file.EnginePath == final)
-                {
-                    if (!paths.ContainsKey(final)) throw new IOException("The final file has no library ownership proof. It was left untouched.");
-                }
-                else if (operation is { State: FileOperationState.Verified or FileOperationState.Done, SourceIdentity: not null, ExpectedDigest: not null } &&
-                    operation.SourcePath == file.PartialPath && operation.DestinationPath == final &&
-                    operation.TargetId == file.TargetId && operation.ExpectedBytes == file.ExpectedBytes &&
-                    operation.BindingFingerprint == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                        System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(file)))))
-                    paths[final] = (operation.ExpectedDigest, operation.SourceIdentity);
-                else if (!File.Exists(file.PartialPath))
-                    throw new IOException("An existing destination cannot be identified as this download. It was left untouched.");
+                if (!paths.ContainsKey(final)) throw new IOException("The final file has no library ownership proof. It was left untouched.");
+                continue;
             }
+            var pieceProof = operation?.VerificationKind == PayloadVerificationKinds.EngineOwnedPiecesV1 &&
+                WindowsIdentity(operation.SourceIdentity) is not null;
+            if (operation is { Kind: FileOperationKind.Rename, State: FileOperationState.Verified or FileOperationState.Done, SourceIdentity: not null } &&
+                (operation.ExpectedDigest is not null || pieceProof) &&
+                operation.DownloadId == file.DownloadId && operation.SourcePath == file.PartialPath && operation.DestinationPath == final &&
+                operation.TargetId == file.TargetId && operation.ExpectedBytes == file.ExpectedBytes &&
+                operation.BindingFingerprint == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(file)))))
+                paths[final] = new(operation.ExpectedDigest, WindowsIdentity(operation.SourceIdentity),
+                    operation.ExpectedDigest is null && pieceProof ? file.FileIndex : null);
+            else if (!File.Exists(file.PartialPath))
+                throw new IOException("An existing destination cannot be identified as this download. It was left untouched.");
         }
-        // Validate the whole batch before deleting any payload. Each guard survives its one checksum and delete.
-        var guards = new List<PayloadFile>();
+        // Verify every selected object before unlinking any, and keep each guard until physical removal ends.
+        var guards = new Dictionary<string, PayloadFile>(StringComparer.OrdinalIgnoreCase);
+        var torrentIndices = new HashSet<int>();
         try
         {
             foreach (var (path, proof) in paths)
@@ -250,16 +264,43 @@ public sealed class DownloadFiling
                 if (!LibraryPaths.IsInside(itemFolder, path)) throw new IOException("The deletion path is outside the title folder.");
                 if (!File.Exists(path)) continue;
                 var guard = new PayloadFile(path);
-                guards.Add(guard);
+                guards.Add(path, guard);
                 DeletionMeasurement.Add("guardedFiles");
-                if (proof.Identity is not null && guard.Identity != proof.Identity ||
-                    proof.Digest is not null && await guard.DigestAsync(ct) != proof.Digest)
+                if (proof.Identity is not null && guard.Identity != proof.Identity)
                     throw new IOException("A recorded file changed. It was left untouched. Review it before removing it.");
+                if (intent == DeletionIntent.OwnerExplicit && proof.Identity is not null)
+                    DeletionMeasurement.Add("identityOnlyFiles");
+                else if (proof.Digest is not null)
+                {
+                    if (await guard.DigestAsync(ct) != proof.Digest)
+                        throw new IOException("A recorded file changed. It was left untouched. Review it before removing it.");
+                }
+                else if (proof.TorrentIndex is { } index) torrentIndices.Add(index);
+            }
+            if (torrentIndices.Count > 0)
+            {
+                if (verifier is null) throw new IOException("The original torrent is required to check these files before automatic cleanup.");
+                var allBindings = proofBindings.IsDefault ? bindings : proofBindings;
+                var files = allBindings.Select(file =>
+                {
+                    var path = file.FinalPath is { } final && guards.ContainsKey(final) ? final :
+                        file.Filed ? file.FinalPath! : file.EnginePath ?? file.PartialPath!;
+                    if (!LibraryPaths.IsInside(itemFolder, path)) throw new IOException("A torrent proof path is outside the storage root.");
+                    return new FileBinding(file.FileIndex, path, torrentIndices.Contains(file.FileIndex));
+                }).ToImmutableArray();
+                var streams = files.Where(file => guards.ContainsKey(file.AbsolutePath))
+                    .ToDictionary(file => file.FileIndex, file => (Stream)guards[file.AbsolutePath].Stream);
+                var verified = await verifier.VerifyFilesAsync(hash, files, ct, streams);
+                foreach (var index in torrentIndices)
+                    if (verified.SingleOrDefault(file => file.FileIndex == index) is not { Failure: null, Digest: not null })
+                        throw new IOException("A downloaded file no longer matches its torrent. It was left untouched.");
+                DeletionMeasurement.Add("strictTorrentFiles", torrentIndices.Count);
             }
             ct.ThrowIfCancellationRequested();
-            foreach (var guard in guards) guard.Delete();
+            foreach (var guard in guards.Values) guard.Delete();
         }
-        finally { foreach (var guard in guards) guard.Dispose(); }
+        finally { foreach (var guard in guards.Values) guard.Dispose(); }
+
         foreach (var directory in UnwantedFolders(bindings))
         {
             if (Path.GetFileName(directory) != hash || !LibraryPaths.IsInside(itemFolder, directory))
@@ -284,6 +325,16 @@ public sealed class DownloadFiling
                 current = Path.GetDirectoryName(current)!;
             }
         }
+    }
+
+    private static string? WindowsIdentity(string? identity) =>
+        OperatingSystem.IsWindows() && identity is not null && identity.StartsWith("win:", StringComparison.Ordinal) ? identity : null;
+
+    private static FileOperationRow? RecordedReceipt(ImmutableArray<FileOperationRow> operations, MediaFileRow file)
+    {
+        var receipts = operations.Where(o => o.DownloadId == file.DownloadId && o.MediaFileId == file.Id &&
+            o.DestinationPath is { } destination && LibraryPaths.PhysicalKey(destination) == file.PhysicalKey).ToArray();
+        return receipts is [{ Kind: FileOperationKind.Rename, State: FileOperationState.Done }] ? receipts[0] : null;
     }
 
     public static void RemoveUnwanted(IEnumerable<DownloadFileRow> bindings, string hash)

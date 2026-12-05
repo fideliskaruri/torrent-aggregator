@@ -171,13 +171,6 @@
           "SQLitePCLRaw.core": "2.1.12"
         }
       },
-      "TorrentFlow.Check": {
-        "type": "Project",
-        "dependencies": {
-          "TorrentFlow.Domain": "[1.0.0, )",
-          "TorrentFlow.Engine": "[1.0.0, )"
-        }
-      },
       "TorrentFlow.Domain": {
         "type": "Project"
       },

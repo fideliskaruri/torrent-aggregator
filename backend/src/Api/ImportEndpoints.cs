@@ -192,7 +192,7 @@ internal static class ImportEndpoints
         var reserve = StorageCapacity.EffectiveReserve(root, total);
         var committed = StorageCapacity.CommittedBytes(root.Id, downloads, bindings);
         var used = media.Where(m => m.RootId == root.Id).Sum(m => m.Bytes);
-        var missing = root.ReviewRequired ? media.Count(m => m.RootId == root.Id && m.Status == FilePresence.Missing) : 0;
+        var missing = media.Count(m => m.RootId == root.Id && m.Status == FilePresence.Missing);
         var state = !root.Enabled ? "off" : root.ReviewRequired ? "review" : !online ? "offline" :
             free is { } available && Math.Max(0, available - reserve) < 1_000_000_000L ? "full" : "online";
         return new { root.Id, root.Path, root.Kinds, root.Priority, root.Enabled, online,

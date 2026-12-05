@@ -61,6 +61,7 @@ public sealed partial class RawDownloads
             {
                 await TargetQueue.ApplyAsync(engine, store, ct);
                 await engine.SetIntentAsync(download.Id, !pause, ct);
+                if (pause) await engine.ReleaseVerifiedLeasesAsync(download.Id, CancellationToken.None);
             }
             return new(true, 0, 0, [id], pause ? "Paused" : "Resumed");
         }

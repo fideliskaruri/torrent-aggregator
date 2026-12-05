@@ -30,7 +30,7 @@ var kept = args.Contains("--kept");
 var subset = args.Contains("--subset") || kept;
 var partialFailure = args.Contains("--partial");
 var independent = args.Contains("--independent") || partialFailure;
-await using var swarm = new Swarm(root, count: independent ? 15 : 1, fileMiB: 1, filesPerPack: independent ? 1 : subset ? 16 : 14);
+await using var swarm = new Swarm(root, count: independent ? 15 : 1, fileMiB: 1, filesPerPack: independent ? 1 : subset ? 16 : 14, ownedLeases: args.Contains("--owned-writer"));
 var services = new ServiceCollection().AddLogging().AddStore(Path.Combine(root, "fixture.db"));
 services.AddSingleton<IStorageStatus, StorageStatus>();
 services.AddScoped<ILibraryPlacement>(sp => new LibraryPlacement(sp.GetRequiredService<ILibraryRepository>(), sp.GetRequiredService<IStorageStatus>()));
@@ -245,6 +245,12 @@ if (subset && !kept)
         if (live.Complete) break;
         await Task.Delay(150,ct);
     }
+    // This harness does not publish the survivors. Release their unconsumed completion
+    // handoff before using an ordinary external reader, as cancellation/shutdown must do.
+    var survivorState=(await swarm.Engine.SnapshotAsync(ct)).Single(s=>s.Hash==pack.Hash);
+    if(!survivorState.Complete)throw new Exception("Surviving files did not finish");
+    var released=await swarm.Engine.StopAndReleaseFilesAsync(pack.Id,ct);
+    if(!released.WritesDrained || released.Failure is not null)throw new Exception("Survivor handles did not release");
     foreach (var index in new[] {14,15})
     {
         using var file = File.OpenRead(pack.Paths[index]);

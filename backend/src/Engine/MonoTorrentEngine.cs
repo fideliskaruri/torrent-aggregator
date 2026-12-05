@@ -71,11 +71,12 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
     private bool uncleanRecovery;
 
     public MonoTorrentEngine(string dataDirectory, Action<string> log, int probeSlots = 6,
-        IEngineFileState? fileState = null)
+        IEngineFileState? fileState = null, IPayloadLeaseFactory? payloadLeases = null)
     {
         directory = Path.Combine(dataDirectory, "engine");
         this.log = log;
         this.fileState = fileState;
+        this.payloadLeases = payloadLeases;
         this.probeSlots = Math.Clamp(probeSlots, 1, 10);
     }
 
@@ -140,6 +141,9 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
             http.MaxResponseContentBufferSize = 32 * 1024 * 1024;
             return http;
         });
+        if (payloadLeases is not null)
+            factories = factories.WithPieceWriterCreator(maximumOpenFiles =>
+                pieceWriter = new LeasedPieceWriter(payloadLeases, RefusePayloadLinks, maximumOpenFiles));
         var statePath = Path.Combine(directory, "dev-engine.state");
         var durableFiles = fileState is null ? ImmutableArray<EngineRecoveryFiles>.Empty : await fileState.ReadAsync(ct);
         // Cached development managers are disposable. Never restore one before
@@ -190,6 +194,9 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
         foreach (var manager in client.Torrents.ToArray())
         {
             var hash = Hash(manager);
+            // Restored managers may already contain fast-resume bits loaded inside MonoTorrent.
+            // Conservatively require normal guarded publication verification for this process.
+            resumeLoadedHashes.Add(hash);
             var entry = new Entry(manager, devIds.GetValueOrDefault(hash, hash), false)
             {
                 WantsRun = devRuns.GetValueOrDefault(hash, true),
@@ -701,7 +708,13 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
         finally { gate.Release(); }
     }
 
-    public async Task<EngineDrainResult> StopAndReleaseFilesAsync(string downloadId, CancellationToken ct)
+    public Task<EngineDrainResult> StopAndReleaseFilesAsync(string downloadId, CancellationToken ct) =>
+        StopAndReleaseCoreAsync(downloadId, ct, keepHandoff: false);
+
+    public Task<EngineDrainResult> StopForHandoffAsync(string downloadId, CancellationToken ct) =>
+        StopAndReleaseCoreAsync(downloadId, ct, keepHandoff: true);
+
+    private async Task<EngineDrainResult> StopAndReleaseCoreAsync(string downloadId, CancellationToken ct, bool keepHandoff)
     {
         DeletionMeasurement.Add("drainCalls");
         using var observed = DeletionMeasurement.Time("drain");
@@ -712,11 +725,12 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
             var pair = entries.SingleOrDefault(p => !p.Value.Probe && p.Value.Id == downloadId);
             if (pair.Value is not null)
             {
-                await RemoveManagerAsync(pair.Value, true);
+                await RemoveManagerAsync(pair.Value, true, keepHandoff);
                 if (pair.Value.FlushFailed)
                     failure = new("flush_failed", "The download could not flush its files. Files were left untouched; try again.", null, true);
                 entries.Remove(pair.Key);
             }
+            else if (!keepHandoff) ReleaseHandoff(downloadId);
             await ReconcileQueueAsync();
         }
         finally { gate.Release(); }
@@ -735,6 +749,8 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
                 await RemoveManagerAsync(pair.Value, false);
                 entries.Remove(pair.Key);
             }
+            // The manager may already have been removed while its completed files were awaiting publication.
+            ReleaseHandoff(downloadId);
             foreach (var hash in registered.Where(p => p.Value == downloadId).Select(p => p.Key).ToArray())
                 registered.Remove(hash);
             foreach (var token in claims.Where(p => p.Value.DownloadId == downloadId).Select(p => p.Key).ToArray())
@@ -913,7 +929,7 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
             if (Uri.TryCreate(tracker, UriKind.Absolute, out var uri)) await manager.TrackerManager.AddTrackerAsync(uri);
     }
 
-    private async Task RemoveManagerAsync(Entry entry, bool keepResume)
+    private async Task RemoveManagerAsync(Entry entry, bool keepResume, bool keepHandoff = false)
     {
         publishedSnapshots.TryRemove(entry.Id, out _);
         if (entry.Manager.Error is not null && entry.Manager.HasMetadata)
@@ -921,9 +937,11 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
             entry.FlushFailed = true;
             forceBindingHashChecks.Add(Hash(entry.Manager));
         }
-        await StopDownloadAsync(entry);
-        if (keepResume && !entry.Probe && !entry.FlushFailed) await SaveResumeAsync(entry.Manager);
+        await StopDownloadAsync(entry, keepHandoff);
+        if (keepResume && !entry.Probe) await SaveResumeAsync(entry.Manager);
         await client.RemoveAsync(entry.Manager, keepResume ? RemoveMode.KeepAllData : RemoveMode.CacheDataOnly);
+        // Every other removal closes what the completed download still holds, so deletion and retries see no held handles.
+        if (!keepHandoff) ReleaseHandoff(entry.Id);
     }
 
     public async Task TickAsync(bool saveDevState, CancellationToken ct)
@@ -1007,9 +1025,16 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
     private async Task SaveResumeAsync(TorrentManager manager)
     {
         if (!manager.HasMetadata || !manager.HashChecked) return;
+        var path = client.Settings.GetFastResumePath(manager.InfoHashes);
+        if (forceBindingHashChecks.Contains(Hash(manager)) ||
+            entries.TryGetValue(Hash(manager), out var owner) && owner.FlushFailed)
+        {
+            // A failed flush must not leave a reusable trusted-progress artifact, including an older one.
+            File.Delete(path);
+            return;
+        }
         var saved = BEncodedDictionary.Decode<BEncodedDictionary>((await manager.SaveFastResumeAsync()).Encode());
         saved["Bindings"] = ResumeBindings(manager);
-        var path = client.Settings.GetFastResumePath(manager.InfoHashes);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await AtomicWriteAsync(path, saved.Encode());
     }
@@ -1030,6 +1055,8 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
             return;
         }
         await manager.LoadFastResumeAsync(resume);
+        // Resume bits were trusted, not read through this process's leases: this download can never use engine proof.
+        resumeLoadedHashes.Add(Hash(manager));
         log($"Loaded fast resume for {Hash(manager)} with {manager.Bitfield.TrueCount} verified pieces.");
     }
 
@@ -1251,8 +1278,12 @@ public sealed partial class MonoTorrentEngine : IEngine, IExternalEngineAdmissio
                         await SaveResumeAsync(manager);
                 }
                 client.Dispose();
-                File.Delete(Path.Combine(directory, "session.active"));
+                ReleaseAllHandoffs();
+                pieceWriter?.Dispose();
+                if (entries.Values.All(entry => !entry.FlushFailed))
+                    File.Delete(Path.Combine(directory, "session.active"));
             }
+            else ReleaseAllHandoffs();
         }
         finally { gate.Release(); }
     }

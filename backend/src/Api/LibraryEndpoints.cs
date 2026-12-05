@@ -134,7 +134,7 @@ internal static class LibraryEndpoints
             return Results.BadRequest(new { ok = false, error = ex.Message });
         }
         LibraryDeleteResult result;
-        try { result = await targets.DeleteLibraryAsync(preview, ct, input.DeleteAnyway); }
+        try { result = await targets.DeleteLibraryAsync(preview, ct, input.DeleteAnyway, DeletionIntent.OwnerExplicit); }
         catch (JellyfinDeleteRefusedException ex) { return DeleteRefusal(ex); }
         if (!result.Ok) return Results.Json(result, statusCode: 409);
         if (!await targets.ClearReplacementsAsync(oldFile.Id, ct))
@@ -377,7 +377,7 @@ internal static class LibraryEndpoints
                 }, statusCode: 409);
         }
         LibraryDeleteResult result;
-        try { result = await targets.DeleteLibraryAsync(preview, ct, input.DeleteAnyway); }
+        try { result = await targets.DeleteLibraryAsync(preview, ct, input.DeleteAnyway, DeletionIntent.OwnerExplicit); }
         catch (JellyfinDeleteRefusedException ex)
         {
             return DeleteRefusal(ex);

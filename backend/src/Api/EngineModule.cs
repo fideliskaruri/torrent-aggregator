@@ -19,7 +19,8 @@ internal static class EngineModule
     {
         services.AddSingleton(sp => new MonoTorrentEngine(directory,
             message => sp.GetRequiredService<ILogger<MonoTorrentEngine>>().LogInformation("{EngineMessage}", message),
-            fileState: new FilingFileState(sp.GetRequiredService<IServiceScopeFactory>())));
+            fileState: new FilingFileState(sp.GetRequiredService<IServiceScopeFactory>()),
+            payloadLeases: OperatingSystem.IsWindows() ? new PayloadLeaseFactory() : null));
         services.AddSingleton<IEngine>(sp => sp.GetRequiredService<MonoTorrentEngine>());
         services.AddHostedService<EngineHost>();
         return services;

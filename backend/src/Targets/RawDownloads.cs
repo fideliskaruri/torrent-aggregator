@@ -19,7 +19,6 @@ public sealed partial class RawDownloads(MonoTorrentEngine engine, IServiceScope
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> publications = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> publicationCancellations = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim publicationSlot = new(1, 1);
     private const string Prefix = "raw:";
 
     public async Task<RawSendReply> SendAsync(string? magnet, string? torrentUrl, string? name,
@@ -354,6 +353,8 @@ public sealed partial class RawDownloads(MonoTorrentEngine engine, IServiceScope
                         StartPublication(row, raw, ct);
                         continue;
                     }
+                    if (snapshot.Complete && raw.State is RawDownloadState.Paused or RawDownloadState.Removed)
+                        await engine.ReleaseVerifiedLeasesAsync(snapshot.DownloadId, CancellationToken.None);
                     var nextIntent = snapshot.Complete ? DownloadIntent.Stopped :
                         raw.State == RawDownloadState.Paused ? DownloadIntent.Paused :
                         snapshot.Active ? DownloadIntent.Run : DownloadIntent.Queued;
@@ -393,7 +394,8 @@ public sealed partial class RawDownloads(MonoTorrentEngine engine, IServiceScope
         finally { gate.Release(); }
     }
 
-    public async Task<object> RemoveAsync(string hash, bool data, CancellationToken ct)
+    public async Task<object> RemoveAsync(string hash, bool data, CancellationToken ct,
+        DeletionIntent intent = DeletionIntent.Strict)
     {
         while (true)
         {
@@ -423,7 +425,7 @@ public sealed partial class RawDownloads(MonoTorrentEngine engine, IServiceScope
                     var repository = (ILibraryDownloadRepository)scope.ServiceProvider.GetRequiredService<ILibraryRepository>();
                     var bindings = (await repository.BindingsAsync(ct)).Where(f => f.DownloadId == raw.DownloadId).ToImmutableArray();
                     await TorrentFlow.Library.DownloadFiling.DeletePayloadAsync(bindings, raw.ExplicitDirectory!, hash, [], ct,
-                        [.. await store.ListAsync<FileOperationRow>(o => o.DownloadId == raw.DownloadId, ct)]);
+                        [.. await store.ListAsync<FileOperationRow>(o => o.DownloadId == raw.DownloadId, ct)], intent, engine, bindings);
                 }
                 var row = (await store.ListAsync<DownloadRow>(download => download.Id == raw.DownloadId, ct)).Single();
                 await RemoveRawReservationsAsync(scope, row.Id, ct);

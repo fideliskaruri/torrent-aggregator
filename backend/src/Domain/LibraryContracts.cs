@@ -10,6 +10,8 @@ public interface ILibraryPlacement
     Task<ImmutableArray<StorageRootRow>> RootsAsync(CancellationToken cancellationToken);
     Task<LibraryRootResult> AddRootAsync(LibraryRootInput input, CancellationToken cancellationToken);
     Task<LibraryRootResult> CheckRootAsync(string id, CancellationToken cancellationToken);
+    Task<LibraryRootResult> CheckRootAsync(string id, long expectedVersion, CancellationToken cancellationToken) =>
+        Task.FromResult(new LibraryRootResult(null, null));
     Task<LibraryRootResult> ConfigureRootAsync(string id, LibraryRootConfiguration input, CancellationToken cancellationToken);
     Task<LibraryRootResult> RemoveRootAsync(string id, CancellationToken cancellationToken);
     Task<bool> ReorderRootsAsync(ImmutableArray<string> ids, CancellationToken cancellationToken);

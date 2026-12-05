@@ -480,6 +480,8 @@ public sealed record FileOperationRow : StoreRow
     public string? ExpectedDigest { get; init; }
     public string? SourceIdentity { get; init; }
     public string? BindingFingerprint { get; init; }
+    // Null means legacy digest semantics. A non-null marker names the proof that makes this receipt valid.
+    public string? VerificationKind { get; init; }
     public required FileOperationState State { get; init; }
     public required bool DeleteSource { get; init; }
     public required int Attempts { get; init; }

@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><ProjectReference Include="../../backend/src/Engine/Engine.csproj"/><ProjectReference Include="../../backend/src/Library/Library.csproj"/></ItemGroup></Project>

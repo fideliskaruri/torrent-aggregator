@@ -147,7 +147,7 @@ public sealed partial class MonoTorrentEngine
         }
     }
 
-    private async Task StopDownloadAsync(Entry entry)
+    private async Task StopDownloadAsync(Entry entry, bool keepHandoff = false)
     {
         UpdateReceived(entry);
         UpdateUploaded(entry);
@@ -166,6 +166,8 @@ public sealed partial class MonoTorrentEngine
                 }
             }
         }
+        if (!keepHandoff && entry.Manager.HasMetadata)
+            pieceWriter?.ReleaseRetained(entry.Manager.Files.Select(file => file.FullPath));
         entry.LastReceived = entry.LastUploaded = 0;
         entry.Run = false;
         entry.MetadataStalled = entry.ProgressStalled = false;
@@ -282,7 +284,18 @@ public sealed partial class MonoTorrentEngine
     private async Task CompleteDownloadAsync(Entry entry)
     {
         if (entry.Completed) return;
-        await StopDownloadAsync(entry);
+        // Retention must precede the stop: stopping closes writers, and retained leases must survive that close.
+        RetainForHandoff(entry, out var handoffFiles, out var retained);
+        try
+        {
+            await StopDownloadAsync(entry, keepHandoff: true);
+            RecordHandoff(entry, handoffFiles, retained);
+        }
+        catch
+        {
+            pieceWriter?.ReleaseRetained(handoffFiles.Values.Select(file => file.Path));
+            throw;
+        }
         entry.Completed = true;
         entry.WantsRun = false;
         entry.MetadataStalled = entry.ProgressStalled = false;

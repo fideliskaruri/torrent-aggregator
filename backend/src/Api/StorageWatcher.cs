@@ -15,7 +15,7 @@ internal sealed class StorageWatcher(IServiceScopeFactory scopes, IStorageStatus
     private static readonly TimeSpan ProbeDeadline = TimeSpan.FromSeconds(3);
     private readonly ConcurrentDictionary<string, PendingProbe> pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
-    private readonly HashSet<string> startupChecked = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<LibraryRootResult>> recoveries = new(StringComparer.Ordinal);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -33,18 +33,48 @@ internal sealed class StorageWatcher(IServiceScopeFactory scopes, IStorageStatus
     {
         await using var scope = scopes.CreateAsyncScope();
         var repository = scope.ServiceProvider.GetRequiredService<ILibraryRepository>();
-        var placement = scope.ServiceProvider.GetRequiredService<ILibraryPlacement>();
         var roots = await repository.RootsAsync(ct);
-        foreach (var root in roots)
+        foreach (var removed in recoveries.Keys.Except(roots.Select(r => r.Id)).ToArray())
+            if (recoveries[removed].IsCompleted)
+            {
+                _ = recoveries[removed].Exception;
+                recoveries.Remove(removed);
+            }
+        foreach (var removed in pending.Keys.Except(roots.Select(r => r.Id)).ToArray())
+            if (pending.TryGetValue(removed, out var probe) && probe.Task.IsCompleted)
+            {
+                _ = probe.Task.Exception;
+                pending.TryRemove(removed, out _);
+                failures.Remove(removed);
+            }
+        foreach (var snapshot in roots)
         {
+            var root = snapshot;
+            if (recoveries.TryGetValue(root.Id, out var recovery) && recovery.IsCompleted)
+            {
+                recoveries.Remove(root.Id);
+                LibraryRootResult? result = null;
+                try { result = await recovery; }
+                catch (Exception ex) { logger.LogDebug(ex, "Storage recovery failed for {RootId}", root.Id); }
+                var current = (await repository.RootsAsync(ct)).SingleOrDefault(r => r.Id == root.Id);
+                if (current is null) continue;
+                root = current;
+                if (root.Enabled && root.Online && !root.ReviewRequired && result?.Root is { Online: true, ReviewRequired: false } recovered &&
+                    root.Version == recovered.Version && root.Path == recovered.Path)
+                {
+                    status.Update(root, true, null);
+                    await targets.StorageRootOnlineAsync(ct);
+                    jellyfinSync.RequestSync();
+                }
+            }
             if (!root.Enabled)
             {
-                status.Update(root.Path, false, null);
+                status.Update(root, false, null);
                 continue;
             }
-            var initializing = status.Status(root.Path).CheckedAt == DateTimeOffset.MinValue;
+            var initializing = status.CachedStatus(root.Path).CheckedAt == DateTimeOffset.MinValue;
             if (initializing)
-                status.Update(root.Path, root.Online && !root.ReviewRequired, null);
+                status.Update(root, root.Online && !root.ReviewRequired, null);
             if (!pending.TryGetValue(root.Id, out var item))
             {
                 StartProbe(root);
@@ -81,61 +111,39 @@ internal sealed class StorageWatcher(IServiceScopeFactory scopes, IStorageStatus
             }
 
             failures.Remove(root.Id);
-            var legacy = root.VolumeSerial.Length == 0 && !probe.MarkerExists &&
-                startupChecked.Add(root.Id);
+            var legacy = root.VolumeSerial.Length == 0 && !probe.MarkerExists && !root.ReviewRequired;
             if (legacy)
             {
-                var check = await placement.CheckRootAsync(root.Id, ct);
-                if (check.Root is { } initialized && initialized.Online && !initialized.ReviewRequired)
-                {
-                    status.Update(root.Path, true, probe.FreeBytes);
-                    if (!root.Online)
-                    {
-                        await targets.StorageRootOnlineAsync(ct);
-                        jellyfinSync.RequestSync();
-                    }
-                    else if (initializing) await targets.WakeStorageWaitsAsync(ct);
-                }
-                else status.Update(root.Path, false, null);
+                StartRecovery(root, ct);
                 continue;
             }
 
             var identityMatches = probe.MarkerMatches && probe.VolumeSerial == root.VolumeSerial;
             if (!identityMatches)
             {
-                status.Update(root.Path, false, null);
+                status.Update(root, false, null);
                 if (!root.ReviewRequired)
                 {
                     var review = root with { Online = false, ReviewRequired = true,
-                        LastError = "Check needed. Confirm that this is the correct storage location.",
+                        LastError = "Cannot verify this storage location. Confirm it if it is the right drive.",
                         LastCheckedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
                         Version = root.Version + 1 };
-                    if (await repository.SaveRootAsync(review, root.Version, ct) && root.Online)
-                        await targets.StorageRootOfflineAsync(root.Id, status.Label(root.Path), ct);
+                    if (await repository.SaveRootAsync(review, root.Version, ct))
+                    {
+                        status.Update(review, false, null);
+                        if (root.Online) await targets.StorageRootOfflineAsync(root.Id, status.Label(root.Path), ct);
+                    }
                 }
                 continue;
             }
-            if (root.ReviewRequired)
+            if (!root.Online || root.ReviewRequired)
             {
-                status.Update(root.Path, false, null);
+                StartRecovery(root, ct);
                 continue;
             }
 
-            if (!root.Online)
-            {
-                var check = await placement.CheckRootAsync(root.Id, ct);
-                if (check.Root is { Online: true, ReviewRequired: false } recovered)
-                {
-                    status.Update(recovered.Path, true, probe.FreeBytes);
-                    await targets.StorageRootOnlineAsync(ct);
-                    jellyfinSync.RequestSync();
-                }
-                else status.Update(root.Path, false, null);
-                continue;
-            }
-
-            var prior = status.Status(root.Path);
-            status.Update(root.Path, true, probe.FreeBytes);
+            var prior = status.CachedStatus(root.Path);
+            status.Update(root, true, probe.FreeBytes);
             if (initializing)
                 await targets.WakeStorageWaitsAsync(ct);
             else if (prior.FreeBytes is { } before && probe.FreeBytes - before >= 1_000_000_000L)
@@ -150,12 +158,15 @@ internal sealed class StorageWatcher(IServiceScopeFactory scopes, IStorageStatus
         if (count < 2)
             return;
 
-        status.Update(root.Path, false, null);
+        status.Update(root, false, null);
         if (!root.Online) return;
         var offline = root with { Online = false, LastError = "This location is offline. Reconnect it to continue downloads.",
             LastCheckedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow, Version = root.Version + 1 };
         if (await SaveRootAsync(offline, root.Version, ct))
+        {
+            status.Update(offline, false, null);
             await targets.StorageRootOfflineAsync(root.Id, status.Label(root.Path), ct);
+        }
     }
 
     private async Task<bool> SaveRootAsync(StorageRootRow root, long version, CancellationToken ct)
@@ -170,10 +181,23 @@ internal sealed class StorageWatcher(IServiceScopeFactory scopes, IStorageStatus
         if (!Directory.Exists(root.Path)) return new(false, false, false, "", null);
         LibraryPaths.NoLinks(root.Path);
         var volumeSerial = LibraryPaths.Volume(root.Path);
-        var markerExists = File.Exists(StorageIdentity.MarkerPath(root.Path));
-        var markerMatches = StorageIdentity.MarkerMatches(root.Path, root.Id, volumeSerial);
+        var marker = StorageIdentity.ReadMarker(root.Path, root.Id, volumeSerial);
         var freeBytes = LibraryPaths.FreeBytes(root.Path);
-        return new(true, markerExists, markerMatches, volumeSerial, freeBytes);
+        return new(true, marker.Exists, marker.Matches, volumeSerial, freeBytes);
+    }
+
+    private void StartRecovery(StorageRootRow root, CancellationToken ct)
+    {
+        if (recoveries.ContainsKey(root.Id)) return;
+        var task = Task.Run(async () =>
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<ILibraryPlacement>()
+                .CheckRootAsync(root.Id, root.Version, ct);
+        }, CancellationToken.None);
+        _ = task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        recoveries[root.Id] = task;
     }
 
     private void StartProbe(StorageRootRow root) =>

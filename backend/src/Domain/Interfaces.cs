@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 
 namespace TorrentFlow.Domain;
-
 /// <summary>In: release or path name. Out: normalized parse/hash. Never: I/O, catalog lookup, ranking or state writes.</summary>
 public interface IParser
 {
@@ -63,6 +62,14 @@ public interface IEngine
     Task<EngineResult> SetIntentAsync(string downloadId, bool run, CancellationToken cancellationToken);
     Task<EngineResult> SelectAsync(string downloadId, ImmutableArray<FileBinding> files, CancellationToken cancellationToken);
     Task<EngineDrainResult> StopAndReleaseFilesAsync(string downloadId, CancellationToken cancellationToken);
+    // Publication-only drain: retains the completed download's leases for TakeVerifiedLeasesAsync.
+    Task<EngineDrainResult> StopForHandoffAsync(string downloadId, CancellationToken cancellationToken)
+        => StopAndReleaseFilesAsync(downloadId, cancellationToken);
+    // Returns the held leases only when the engine's own verification proof is complete and continuous; null means use the guarded verifier.
+    Task<ImmutableDictionary<int, IPayloadLease>?> TakeVerifiedLeasesAsync(string downloadId,
+        ImmutableArray<FileBinding> files, CancellationToken cancellationToken) => Task.FromResult<ImmutableDictionary<int, IPayloadLease>?>(null);
+    // Releases only leases still owned by the engine for this download; transferred leases remain caller-owned.
+    Task ReleaseVerifiedLeasesAsync(string downloadId, CancellationToken cancellationToken) => Task.CompletedTask;
     Task<ImmutableArray<VerifiedPayload>> VerifyFilesAsync(string hash, ImmutableArray<FileBinding> bindings,
         CancellationToken cancellationToken, IReadOnlyDictionary<int, Stream>? openedFiles = null) => throw new NotSupportedException("Read-only completion verification is required.");
     Task DeleteTorrentAsync(string downloadId, CancellationToken cancellationToken);

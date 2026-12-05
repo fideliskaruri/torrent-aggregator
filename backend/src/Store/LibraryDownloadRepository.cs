@@ -110,7 +110,7 @@ public sealed partial class LibraryRepository : ILibraryPlacementProposalReposit
             var after = requestedAfter;
             if (prior is not null)
             {
-                if (prior.ContentDigest != media.ContentDigest ||
+                if (prior.ContentDigest is null || media.ContentDigest is null || prior.ContentDigest != media.ContentDigest ||
                     prior.WorkId != media.WorkId || prior.EpisodeId != media.EpisodeId)
                     throw new IOException("The previous library file differs from this download. Review the existing file.");
                 media = media with { Id = prior.Id, Version = prior.Version + 1 };

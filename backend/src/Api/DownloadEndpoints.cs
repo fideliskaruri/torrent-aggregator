@@ -35,8 +35,19 @@ internal static class DownloadEndpoints
         TorrentSendEndpoints.Map(group);
         group.MapGet("/client/torrents", async (DownloadsApi api, CancellationToken ct) =>
             Reply(await api.ListAsync(ct)));
-        group.MapPost("/client/torrents", async (DownloadAction input, DownloadsApi api, CancellationToken ct) =>
-            Reply(await api.ActionAsync(input, ct)));
+        group.MapPost("/client/torrents", async (DownloadAction input, DownloadsApi api, ILoggerFactory logs, CancellationToken ct) =>
+        {
+            if (!input.DeleteFiles) return Reply(await api.ActionAsync(input, ct));
+            using var measurement = new DeletionMeasurement();
+            try { return Reply(await api.ActionAsync(input, ct)); }
+            finally
+            {
+                logs.CreateLogger("DownloadDeletion").LogInformation(
+                    "Download file deletion: {Milliseconds}ms, guarded files {GuardedFiles}, payload hash bytes {HashBytes}, identity-only files {IdentityFiles}",
+                    measurement.ElapsedMilliseconds, measurement.Counters.GetValueOrDefault("guardedFiles"),
+                    measurement.Counters.GetValueOrDefault("shaBytes"), measurement.Counters.GetValueOrDefault("identityOnlyFiles"));
+            }
+        });
         group.MapPost("/downloads/{transferId}/keep", async (string transferId, DownloadsApi api, CancellationToken ct) =>
             await api.KeepAsync(transferId, ct));
         group.MapPost("/title/{workKey}", async (string workKey, TitleDownload input, HttpContext http,
@@ -501,13 +512,13 @@ internal sealed class DownloadsApi(TargetPipeline targets, RawDownloads rawDownl
             try
             {
                 if (ids.Length == 0 && download.RawIntentId is not null)
-                    await rawDownloads.RemoveAsync(download.Hash, true, ct);
+                    await rawDownloads.RemoveAsync(download.Hash, true, ct, DeletionIntent.OwnerExplicit);
                 else
                     await targets.DeleteCapturedFilesAsync(new(download,
                         [.. bindings.Where(f => f.DownloadId == download.Id)],
                         [.. links.Where(l => l.DownloadId == download.Id)],
                         [.. current.Where(t => links.Any(l => l.DownloadId == download.Id && l.TargetId == t.Id))]),
-                        whole ? null : [.. ids], ct);
+                        whole ? null : [.. ids], ct, DeletionIntent.OwnerExplicit);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

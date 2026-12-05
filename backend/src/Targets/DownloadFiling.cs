@@ -12,9 +12,31 @@ namespace TorrentFlow.Targets;
 
 internal sealed class FilingBlockedException(string message) : IOException(message) { }
 
+internal static class PublicationCoordination
+{
+    internal static readonly TorrentFlow.Engine.HashMutex Downloads = new();
+    internal static readonly SemaphoreSlim Legacy = new(1, 1);
+
+    internal static void DisposeGuards(IEnumerable<IPayloadLease> guards, bool legacyAcquired, ILogger logger)
+    {
+        try
+        {
+            foreach (var guard in guards)
+            {
+                try { guard.Dispose(); }
+                catch (Exception ex)
+                {
+                    try { logger.LogWarning(ex, "Could not dispose a publication payload guard"); }
+                    catch { /* Cleanup must preserve the publication failure. */ }
+                }
+            }
+        }
+        finally { if (legacyAcquired) Legacy.Release(); }
+    }
+}
+
 internal static class DownloadFiling
 {
-    private static readonly SemaphoreSlim filingSlots = new(1, 1);
     internal static string Fingerprint(DownloadFileRow file) => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(JsonSerializer.Serialize(file))));
 
@@ -22,7 +44,7 @@ internal static class DownloadFiling
         DownloadRow download, EngineSnapshot? snapshot, ImmutableArray<DownloadFileRow> allFiles,
         ImmutableArray<TargetRow> members, SemaphoreSlim stateGate, CancellationToken ct, ILogger? logger = null)
     {
-        await filingSlots.WaitAsync(ct);
+        using var publication = await PublicationCoordination.Downloads.LockAsync(download.Id, ct);
         try
         {
             // A retry must never detach an incomplete shared manager to finish an older member.
@@ -77,7 +99,7 @@ internal static class DownloadFiling
                 await TargetPipeline.CommitAsync(store, writes.ToImmutable(), [], ct);
             }
             finally { stateGate.Release(); }
-            var drain = await engine.StopAndReleaseFilesAsync(download.Id, ct);
+            var drain = await engine.StopForHandoffAsync(download.Id, ct);
             if (!drain.WritesDrained || drain.Failure is not null)
             {
                 foreach (var target in ready) await FailureAsync(store, download, target.Id,
@@ -87,7 +109,11 @@ internal static class DownloadFiling
             foreach (var member in ready)
                 await FileTargetAsync(store, repository, engine, download, allFiles, member, stateGate, ct, logger ?? NullLogger.Instance);
         }
-        finally { filingSlots.Release(); }
+        finally
+        {
+            try { await engine.ReleaseVerifiedLeasesAsync(download.Id, CancellationToken.None); }
+            catch (Exception ex) { (logger ?? NullLogger.Instance).LogWarning(ex, "Could not release pending publication handles for {DownloadId}", download.Id); }
+        }
     }
 
     private static async Task FileTargetAsync(TargetStore store, ILibraryDownloadRepository repository, IEngine engine,
@@ -101,12 +127,36 @@ internal static class DownloadFiling
             await SettleAsync(store, [.. await repository.BindingsAsync(ct)], new HashSet<string> { member.Id }, download.Hash, stateGate, ct);
             return;
         }
-        var guards = new Dictionary<string, PayloadFile>(StringComparer.Ordinal);
+        var guards = new Dictionary<string, IPayloadLease>(StringComparer.Ordinal);
+        var legacyAcquired = false;
         try
         {
+            // Only this target's well-formed reservations are requested; everything else keeps the guarded verifier.
+            ImmutableDictionary<int, IPayloadLease>? handoff = null;
+            if (selected.All(f => f.PartialPath is not null))
+                handoff = await engine.TakeVerifiedLeasesAsync(download.Id,
+                    [.. selected.Select(f => new FileBinding(f.FileIndex, f.PartialPath!, true))], ct);
+            var leased = new HashSet<string>(StringComparer.Ordinal);
+            if (handoff is not null)
+            {
+                foreach (var file in selected)
+                    if (handoff.TryGetValue(file.FileIndex, out var lease))
+                    {
+                        guards.Add(file.Id, lease);
+                        leased.Add(file.Id);
+                    }
+                // Anything outside this target's set is never silently dropped.
+                foreach (var pair in handoff)
+                    if (!selected.Any(f => f.FileIndex == pair.Key)) pair.Value.Dispose();
+            }
+            if (selected.Any(f => !leased.Contains(f.Id)))
+            {
+                await PublicationCoordination.Legacy.WaitAsync(ct);
+                legacyAcquired = true;
+            }
             var operations = await store.ListAsync<FileOperationRow>(o => o.DownloadId == download.Id, ct);
             var receipts = new Dictionary<string, FileOperationRow>(StringComparer.Ordinal);
-            var digests = new Dictionary<string, string>(StringComparer.Ordinal);
+            var digests = new Dictionary<string, string?>(StringComparer.Ordinal);
             var verify = new HashSet<int>();
             foreach (var binding in selected)
             {
@@ -118,8 +168,13 @@ internal static class DownloadFiling
                 if (!hasPartial && operation.State != FileOperationState.Verified)
                     throw new FilingBlockedException("The reserved download file is missing. An existing destination was left untouched.");
                 var physical = hasPartial ? source : final;
-                var guard = new PayloadFile(physical);
-                guards.Add(binding.Id, guard);
+                if (!guards.TryGetValue(binding.Id, out var guard))
+                {
+                    guard = new PayloadFile(physical);
+                    guards.Add(binding.Id, guard);
+                }
+                if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(physical), guard.Path))
+                    throw new FilingBlockedException("The verified payload reservation changed.");
                 if (guard.Stream.Length != binding.ExpectedBytes) throw new FilingBlockedException("The completed file changed size.");
                 if (hasPartial && LibraryPaths.PhysicalKey(source) != LibraryPaths.PhysicalKey(final) &&
                     (File.Exists(final) || Directory.Exists(final)))
@@ -129,14 +184,27 @@ internal static class DownloadFiling
                     if (!TorrentFlow.Library.DownloadFiling.RecognizedVideo(guard.Stream))
                         throw new FilingBlockedException("The downloaded file is not a recognized video.");
                 }
-                if (operation.State == FileOperationState.Verified)
+                if (operation.State == FileOperationState.Verified && operation.SourceIdentity != guard.Identity)
+                    throw new FilingBlockedException("The completed file was replaced. It was left untouched.");
+                if (leased.Contains(binding.Id))
                 {
-                    if (operation.SourceIdentity != guard.Identity) throw new FilingBlockedException("The completed file was replaced. It was left untouched.");
+                    digests.Add(binding.Id, null);
+                    DeletionMeasurement.Add("engineHandoffFiles");
+                }
+                else if (operation.State == FileOperationState.Verified && operation.ExpectedDigest is { } expected)
+                {
                     var digest = await guard.DigestAsync(ct);
-                    if (digest != operation.ExpectedDigest) throw new FilingBlockedException("The completed file changed. It was left untouched.");
+                    if (digest != expected) throw new FilingBlockedException("The completed file changed. It was left untouched.");
                     digests.Add(binding.Id, digest);
                 }
-                else verify.Add(binding.FileIndex);
+                else
+                {
+                    if (operation.State == FileOperationState.Verified &&
+                        operation.VerificationKind != PayloadVerificationKinds.EngineOwnedPiecesV1)
+                        throw new FilingBlockedException("The completed file has no valid verification receipt.");
+                    // Across a crash a durable marker is not fresh content proof. Verify original pieces again.
+                    verify.Add(binding.FileIndex);
+                }
                 receipts.Add(binding.Id, operation);
             }
             if (verify.Count > 0)
@@ -163,6 +231,7 @@ internal static class DownloadFiling
             {
                 var prior = receipts[file.Id];
                 var next = prior with { State = FileOperationState.Verified, ExpectedDigest = digests[file.Id],
+                    VerificationKind = digests[file.Id] is null ? PayloadVerificationKinds.EngineOwnedPiecesV1 : null,
                     SourceIdentity = guards[file.Id].Identity, Attempts = prior.Attempts + 1, UpdatedAt = verifiedAt };
                 await TargetPipeline.CommitAsync(store, [new(next, null, prior)], [], ct);
                 receipts[file.Id] = next;
@@ -228,7 +297,7 @@ internal static class DownloadFiling
             logger.LogWarning(ex, "Could not publish download {DownloadId} target {TargetId}", download.Id, member.Id);
             await FailureAsync(store, download, member.Id, ex, stateGate, ct);
         }
-        finally { foreach (var guard in guards.Values) guard.Dispose(); }
+        finally { PublicationCoordination.DisposeGuards(guards.Values, legacyAcquired, logger); }
     }
 
     private static async Task FailureAsync(TargetStore store, DownloadRow download, string targetId,

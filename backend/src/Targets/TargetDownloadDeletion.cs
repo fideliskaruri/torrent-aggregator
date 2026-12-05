@@ -19,7 +19,7 @@ public sealed partial class TargetPipeline
     private readonly SemaphoreSlim libraryDeletionGate = new(1, 1);
 
     public async Task DeleteCapturedFilesAsync(DownloadDeletionSelection selection,
-        ImmutableArray<string>? targetIds, CancellationToken ct)
+        ImmutableArray<string>? targetIds, CancellationToken ct, DeletionIntent intent = DeletionIntent.Strict)
     {
         var kept = selection.Targets.Where(t => t.State == TargetState.Removed).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         var files = targetIds is null
@@ -28,7 +28,7 @@ public sealed partial class TargetPipeline
         selection = selection with { SelectedTargets = targetIds ??
             [.. selection.Targets.Where(t => !kept.Contains(t.Id)).Select(t => t.Id)] };
         await transfers.DeleteFilesAsync(selection.Download.Hash, [.. files.Select(f => f.FileIndex).Distinct()],
-            stateGate, ct, files, selection);
+            stateGate, ct, files, selection, intent);
     }
 
     public async Task DeleteDownloadFilesAsync(string hash, CancellationToken ct)
@@ -72,7 +72,7 @@ public sealed partial class TargetPipeline
     }
 
     public async Task<LibraryDeleteResult> DeleteLibraryAsync(LibraryDeletePreview preview, CancellationToken ct,
-        bool deleteWithoutPlaybackCheck = false)
+        bool deleteWithoutPlaybackCheck = false, DeletionIntent intent = DeletionIntent.Strict)
     {
         await libraryDeletionGate.WaitAsync(ct);
         try
@@ -93,7 +93,8 @@ public sealed partial class TargetPipeline
                     : "Couldn't reach Jellyfin to check nobody is watching this. Delete anyway if nobody is.",
                     "playback-unknown");
             var result = await LibraryRemoval.DeleteAsync(preview,
-                (item, token) => transfers.DeleteFilesAsync(item.Download.Hash, item.FileIndices, stateGate, token),
+                (item, token) => transfers.DeleteFilesAsync(item.Download.Hash, item.FileIndices, stateGate, token,
+                    null, null, intent),
                 async (media, token) =>
                 {
                     var bound = preview.Items.SelectMany(i => i.TargetIds).ToHashSet();
@@ -115,7 +116,7 @@ internal sealed partial class TargetTransfers
 {
     internal async Task DeleteFilesAsync(string hash, ImmutableArray<int>? indices,
         SemaphoreSlim stateGate, CancellationToken ct, ImmutableArray<DownloadFileRow>? captured = null,
-        DownloadDeletionSelection? selection = null)
+        DownloadDeletionSelection? selection = null, DeletionIntent intent = DeletionIntent.Strict)
     {
         await using var scope = scopes.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<TargetStore>();
@@ -147,7 +148,7 @@ internal sealed partial class TargetTransfers
                 try
                 {
                     await stateGate.WaitAsync(ct);
-                    try { await DeleteFilesCoreAsync(hash, indices, captured, selection, stateGate, ct); }
+                    try { await DeleteFilesCoreAsync(hash, indices, captured, selection, stateGate, ct, intent); }
                     finally { stateGate.Release(); }
                     return;
                 }
@@ -163,7 +164,8 @@ internal sealed partial class TargetTransfers
     }
 
     private async Task DeleteFilesCoreAsync(string hash, ImmutableArray<int>? indices,
-        ImmutableArray<DownloadFileRow>? captured, DownloadDeletionSelection? selection, SemaphoreSlim stateGate, CancellationToken ct)
+        ImmutableArray<DownloadFileRow>? captured, DownloadDeletionSelection? selection, SemaphoreSlim stateGate,
+        CancellationToken ct, DeletionIntent intent)
     {
         await using var scope = scopes.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<TargetStore>();
@@ -253,7 +255,8 @@ internal sealed partial class TargetTransfers
             if (!drain.WritesDrained || drain.Failure is not null)
                 throw new IOException(drain.Failure?.Message ?? "The download could not stop writing. Try again.");
             await TorrentFlow.Library.DownloadFiling.DeletePayloadAsync(files, root.Path, hash,
-                await repository.MediaAsync(null, ct), ct, [.. await store.ListAsync<FileOperationRow>(o => o.DownloadId == download.Id, ct)]);
+                await repository.MediaAsync(null, ct), ct, [.. await store.ListAsync<FileOperationRow>(o => o.DownloadId == download.Id, ct)], intent,
+                engine, allFiles);
             logger.LogInformation("Delete {DownloadId}: verified payload removal completed after {Milliseconds}ms", download.Id, timer.ElapsedMilliseconds);
         }
         finally

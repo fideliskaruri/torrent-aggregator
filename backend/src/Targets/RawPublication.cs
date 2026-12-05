@@ -18,10 +18,10 @@ public sealed partial class RawDownloads
         _ = Task.Run(RunAsync, CancellationToken.None);
         async Task RunAsync()
         {
-            var acquired = false;
+            IDisposable? publication = null;
             try
             {
-                await publicationSlot.WaitAsync(cancellation.Token); acquired = true;
+                publication = await PublicationCoordination.Downloads.LockAsync(download.Id, cancellation.Token);
                 await using var scope = scopes.CreateAsyncScope();
                 var store = scope.ServiceProvider.GetRequiredService<TargetStore>();
                 var repository = (ILibraryDownloadRepository)scope.ServiceProvider.GetRequiredService<ILibraryRepository>();
@@ -34,10 +34,15 @@ public sealed partial class RawDownloads
             catch (Exception ex) { logger.LogError(ex, "Raw download publication failed for {DownloadId}", download.Id); }
             finally
             {
-                if (acquired) publicationSlot.Release();
-                publications.TryRemove(raw.Id, out _);
-                if (publicationCancellations.TryRemove(raw.Id, out var pending)) pending.Dispose();
-                completion.TrySetResult();
+                try { if (publication is not null) await engine.ReleaseVerifiedLeasesAsync(download.Id, CancellationToken.None); }
+                catch (Exception ex) { logger.LogWarning(ex, "Could not release pending raw publication handles for {DownloadId}", download.Id); }
+                finally
+                {
+                    publication?.Dispose();
+                    publications.TryRemove(raw.Id, out _);
+                    if (publicationCancellations.TryRemove(raw.Id, out var pending)) pending.Dispose();
+                    completion.TrySetResult();
+                }
             }
         }
     }
@@ -73,12 +78,38 @@ public sealed partial class RawDownloads
             pending.Add(new(raw with { State = RawDownloadState.Publishing, UpdatedAt = now, Version = raw.Version + 1 }, raw.Version, null));
         await CommitAsync(store, pending, [], ct);
         raw = (await store.ListAsync<RawIntentRow>(r => r.Id == raw.Id, ct)).Single();
-        var guards = new Dictionary<int, PayloadFile>();
+        var guards = new Dictionary<int, IPayloadLease>();
+        var legacyAcquired = false;
         try
         {
-            var drain = await engine.StopAndReleaseFilesAsync(download.Id, ct);
+            var drain = await engine.StopForHandoffAsync(download.Id, ct);
             if (!drain.WritesDrained || drain.Failure is not null)
                 throw new IOException(drain.Failure?.Message ?? "The raw download could not stop writing.");
+            // Only well-formed, unfiled reservations are requested; filed or missing paths keep the guarded verifier.
+            ImmutableDictionary<int, IPayloadLease>? handoff = null;
+            var candidates = selected.Where(f => f.Selected && f.PartialPath is not null &&
+                File.Exists(f.PartialPath)).ToArray();
+            if (candidates.Length > 0 && candidates.Length == selected.Count(f => f.Selected))
+                handoff = await engine.TakeVerifiedLeasesAsync(download.Id,
+                    [.. candidates.Select(f => new FileBinding(f.FileIndex, Path.GetFullPath(f.PartialPath!), true))], ct);
+            var leased = new HashSet<int>();
+            if (handoff is not null)
+            {
+                foreach (var file in selected)
+                    if (handoff.TryGetValue(file.FileIndex, out var lease))
+                    {
+                        guards.Add(file.FileIndex, lease);
+                        leased.Add(file.FileIndex);
+                    }
+                // Anything outside this request is never silently dropped.
+                foreach (var pair in handoff)
+                    if (!candidates.Any(f => f.FileIndex == pair.Key)) pair.Value.Dispose();
+            }
+            if (selected.Any(f => !leased.Contains(f.FileIndex)))
+            {
+                await PublicationCoordination.Legacy.WaitAsync(ct);
+                legacyAcquired = true;
+            }
             operations = await store.ListAsync<FileOperationRow>(o => o.DownloadId == download.Id, ct);
             var verify = new HashSet<int>();
             foreach (var file in selected)
@@ -88,17 +119,31 @@ public sealed partial class RawDownloads
                 var hasPartial = File.Exists(partial);
                 if (!hasPartial && operation.State != FileOperationState.Verified)
                     throw new IOException("The reserved raw file is missing. An existing destination was left untouched.");
-                var guard = new PayloadFile(hasPartial ? partial : file.FinalPath!);
-                guards.Add(file.FileIndex, guard);
+                var physical = hasPartial ? partial : file.FinalPath!;
+                if (!guards.TryGetValue(file.FileIndex, out var guard))
+                {
+                    guard = new PayloadFile(physical);
+                    guards.Add(file.FileIndex, guard);
+                }
+                if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(physical), guard.Path))
+                    throw new IOException("The verified raw reservation changed.");
                 if (guard.Stream.Length != file.ExpectedBytes) throw new IOException("The raw file changed size.");
                 if (hasPartial && partial != file.FinalPath && (File.Exists(file.FinalPath) || Directory.Exists(file.FinalPath)))
                     throw new IOException("A file already uses the raw destination. It was left untouched.");
-                if (operation.State == FileOperationState.Verified)
+                if (operation.State == FileOperationState.Verified && guard.Identity != operation.SourceIdentity)
+                    throw new IOException("The raw file was replaced after verification. It was left untouched.");
+                if (leased.Contains(file.FileIndex)) DeletionMeasurement.Add("engineHandoffFiles");
+                else if (operation.State == FileOperationState.Verified && operation.ExpectedDigest is { } expected)
                 {
-                    if (guard.Identity != operation.SourceIdentity || await guard.DigestAsync(ct) != operation.ExpectedDigest)
+                    if (await guard.DigestAsync(ct) != expected)
                         throw new IOException("The raw file changed after verification. It was left untouched.");
                 }
-                else verify.Add(file.FileIndex);
+                else
+                {
+                    if (operation.State == FileOperationState.Verified && operation.VerificationKind != PayloadVerificationKinds.EngineOwnedPiecesV1)
+                        throw new IOException("The raw file has no valid verification receipt.");
+                    verify.Add(file.FileIndex);
+                }
             }
             var proof = verify.Count == 0 ? ImmutableArray<VerifiedPayload>.Empty : await engine.VerifyFilesAsync(download.Hash,
                 [.. files.Select(f => new FileBinding(f.FileIndex, guards.TryGetValue(f.FileIndex, out var held)
@@ -111,8 +156,10 @@ public sealed partial class RawDownloads
                 var result = proof.SingleOrDefault(p => p.FileIndex == file.FileIndex);
                 if (verify.Contains(file.FileIndex) && (result?.Digest is null || result.Failure is not null))
                     throw new IOException(result?.Failure?.Message ?? "The raw file could not be verified.");
+                var freshLease = leased.Contains(file.FileIndex);
                 var next = prior with { State = FileOperationState.Verified, SourceIdentity = guards[file.FileIndex].Identity,
-                    ExpectedDigest = result?.Digest ?? prior.ExpectedDigest, Attempts = prior.Attempts + 1,
+                    ExpectedDigest = freshLease ? null : result?.Digest ?? prior.ExpectedDigest,
+                    VerificationKind = freshLease ? PayloadVerificationKinds.EngineOwnedPiecesV1 : null, Attempts = prior.Attempts + 1,
                     NextTryAt = null, LastError = null, UpdatedAt = DateTimeOffset.UtcNow };
                 await CommitAsync(store, [new(next, null, prior)], [], ct);
                 verified.Add(next);
@@ -134,6 +181,6 @@ public sealed partial class RawDownloads
                     LastError = ex.Message, UpdatedAt = DateTimeOffset.UtcNow }, null, prior)], [], ct);
             throw;
         }
-        finally { foreach (var guard in guards.Values) guard.Dispose(); }
+        finally { PublicationCoordination.DisposeGuards(guards.Values, legacyAcquired, logger); }
     }
 }
