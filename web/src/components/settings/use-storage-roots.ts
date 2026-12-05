@@ -37,14 +37,14 @@ export function useStorageRoots() {
   const mounted = useRef(true);
   const sseConnected = useSseConnected();
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((opts?: { joinPrefetch?: boolean }) => {
     if (!mounted.current) return Promise.resolve();
     if (inFlight.current) return inFlight.current;
     const requestController = new AbortController();
     controller.current = requestController;
     const request = (async () => {
       try {
-        const joined = joinInFlightPrefetch(ROOTS_URL);
+        const joined = opts?.joinPrefetch ? joinInFlightPrefetch(ROOTS_URL) : null;
         if (joined) {
           const prefetched = (await joined) as { roots?: StorageRoot[] } | null;
           if (requestController.signal.aborted) return;
@@ -78,7 +78,7 @@ export function useStorageRoots() {
     mounted.current = true;
     const cached = readCachedRoots();
     if (!cached || Date.now() - cached.storedAt >= 1_500) {
-      void refresh();
+      void refresh({ joinPrefetch: true });
     }
     return () => {
       mounted.current = false;
