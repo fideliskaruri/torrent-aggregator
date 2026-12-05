@@ -73,24 +73,85 @@ internal static class TitleReleases
                 return Results.Ok(new { query, releases = Array.Empty<object>() });
             var englishAudioFirst = AnimeAudioPolicy.EnglishFirst(work, null);
             var feedback = Channel.CreateUnbounded<SearchFeedback>();
-            if (englishAudioFirst) feedback.Writer.Complete();
+            var enrichedAudio = new Dictionary<string, (string SourceItemId, Candidate Candidate)>(StringComparer.OrdinalIgnoreCase);
+            var remainingDetailBudget = 3;
+
+            static string? NyaaItemId(Candidate candidate) => candidate.Observations
+                .FirstOrDefault(o => o.SourceId == "nyaa" && !string.IsNullOrWhiteSpace(o.SourceItemId))?.SourceItemId;
+
+            Candidate ApplyEnriched(Candidate candidate)
+            {
+                if (NyaaItemId(candidate) is { } item && enrichedAudio.TryGetValue(candidate.Release.Id, out var cached) &&
+                    string.Equals(cached.SourceItemId, item, StringComparison.Ordinal))
+                    return candidate with
+                    {
+                        AudioEvidence = cached.Candidate.AudioEvidence,
+                        AudioDetailUnavailable = cached.Candidate.AudioDetailUnavailable,
+                    };
+                return candidate;
+            }
+
+            bool NeedsNyaaInspection(Candidate candidate) => NyaaItemId(candidate) is { } item &&
+                !(enrichedAudio.TryGetValue(candidate.Release.Id, out var cached) &&
+                  string.Equals(cached.SourceItemId, item, StringComparison.Ordinal)) &&
+                candidate.AudioEvidence is null && !candidate.AudioDetailUnavailable;
+
             try
             {
                 await foreach (var batch in find.SearchAsync(request, feedback.Reader.ReadAllAsync(ct), ct))
                 {
-                    pool = batch.Candidates;
+                    pool = englishAudioFirst ? [.. batch.Candidates.Select(ApplyEnriched)] : batch.Candidates;
                     query = batch.Queries.FirstOrDefault()?.Query ?? query;
-                    if (!englishAudioFirst && batch.TierComplete && !batch.Complete)
+                    if (!batch.Complete && (batch.TierComplete || (englishAudioFirst && batch.WaveComplete)))
                     {
-                        var seededCount = batch.Candidates.Count(c => c.TrustedSeeders is >= 1);
-                        var enough = (batch.Tier == SourceTier.Core && seededCount >= 5) ||
-                            (batch.Tier == SourceTier.Fallback && seededCount >= 3);
-                        feedback.Writer.TryWrite(new(batch.PoolRevision,
-                            enough ? scope.EpisodeIds : [], enough && scope.Film,
-                            Stop: enough, NeedFallbackTier: !enough)
+                        if (!englishAudioFirst)
                         {
-                            HasHealthyRelease = seededCount > 0,
-                        });
+                            var seededCount = batch.Candidates.Count(c => c.TrustedSeeders is >= 1);
+                            var enough = (batch.Tier == SourceTier.Core && seededCount >= 5) ||
+                                (batch.Tier == SourceTier.Fallback && seededCount >= 3);
+                            feedback.Writer.TryWrite(new(batch.PoolRevision,
+                                enough ? scope.EpisodeIds : [], enough && scope.Film,
+                                Stop: enough, NeedFallbackTier: !enough)
+                            {
+                                HasHealthyRelease = seededCount > 0,
+                            });
+                        }
+                        else
+                        {
+                            var seededCount = pool.Count(c => c.TrustedSeeders is >= 1);
+                            var confirmedEnglish = pool.Count(c => c.TrustedSeeders is >= 1 &&
+                                AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English && !NeedsNyaaInspection(c));
+                            if (confirmedEnglish < 2 && remainingDetailBudget > 0)
+                            {
+                                var toInspect = pool
+                                    .Where(c => c.TrustedSeeders is >= 1 && NeedsNyaaInspection(c) &&
+                                        AnimeAudioPolicy.Match(c) is AnimeAudioMatch.English or AnimeAudioMatch.Unknown)
+                                    .OrderByDescending(c => AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English)
+                                    .ThenByDescending(c => c.TrustedSeeders ?? -1)
+                                    .Take(remainingDetailBudget)
+                                    .ToImmutableArray();
+                                if (!toInspect.IsEmpty)
+                                {
+                                    remainingDetailBudget -= toInspect.Length;
+                                    foreach (var updated in await find.EnrichAudioAsync(request, toInspect, ct))
+                                        if (NyaaItemId(updated) is { } item)
+                                            enrichedAudio[updated.Release.Id] = (item, updated);
+                                    pool = [.. batch.Candidates.Select(ApplyEnriched)];
+                                    confirmedEnglish = pool.Count(c => c.TrustedSeeders is >= 1 &&
+                                        AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English && !NeedsNyaaInspection(c));
+                                }
+                            }
+                            var enough = (batch.Tier == SourceTier.Core && confirmedEnglish >= 2 && seededCount >= 4) ||
+                                (batch.TierComplete && batch.Tier == SourceTier.Core && confirmedEnglish >= 1 && seededCount >= 3) ||
+                                (batch.Tier != SourceTier.Core && confirmedEnglish >= 1);
+                            feedback.Writer.TryWrite(new(batch.PoolRevision,
+                                enough ? scope.EpisodeIds : [], enough && scope.Film,
+                                Stop: enough, NeedFallbackTier: !enough)
+                            {
+                                HasHealthyRelease = seededCount > 0,
+                                ConfirmedEnglishAudio = enough && confirmedEnglish > 0,
+                            });
+                        }
                     }
                 }
             }

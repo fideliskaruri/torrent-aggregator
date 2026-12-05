@@ -59,20 +59,21 @@ public static partial class SearchQueries
                 }
             else queries.Add(name);
             foreach (var season in work.Seasons.Where(s => episodes.Any(e => e.SeasonId == s.Id)).OrderBy(s => s.Number))
+            {
                 queries.Add($"{name} S{season.Number:00}");
+                if (englishAudioFirst && includeWrittenSeason)
+                    queries.Add($"{name} Season {season.Number}");
+            }
             if (episodes.Length == 1 && work.Work.Anime == true && episodes[0].AbsoluteNumber is { } absolute &&
                 episodes[0].MappingStatus == MappingStatus.Confirmed)
                 queries.Add($"{name} {absolute:00}");
         }
         if (englishAudioFirst)
         {
-            if (includeWrittenSeason && !scope.Film)
-                foreach (var season in work.Seasons.Where(s => episodes.Any(e => e.SeasonId == s.Id)).OrderBy(s => s.Number))
-                    queries.Add($"{name} Season {season.Number}");
-            // Search audio-qualified alternatives explicitly: a popular subbed release can fill
-            // a provider's result window and conceal less-seeded English releases.
-            return [.. queries.Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(q =>
-                new[] { q + " English dub", q + " dual audio", q })];
+            // Search audio-qualified alternatives explicitly first so early waves hit episode and
+            // season English/dual-audio listings across every core source before bare queries.
+            var distinct = queries.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return [.. distinct.SelectMany(q => new[] { q + " English dub", q + " dual audio" }).Concat(distinct)];
         }
         var originals = queries.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var variants = new List<string>();

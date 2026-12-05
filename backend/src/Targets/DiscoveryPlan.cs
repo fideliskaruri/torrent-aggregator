@@ -32,7 +32,9 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
         var baseInput = new PlanInput(work, AcquisitionMode.Catalog, [], targets, [],
             owned.IsDefault ? [] : owned, [], now) { AudioLanguage = policy.AudioLanguage };
         var batches = Channel.CreateUnbounded<SearchFeedback>();
-        if (englishAudioFirst || exhaust) batches.Writer.TryComplete();
+        if (exhaust) batches.Writer.TryComplete();
+        var remainingAudioDetailBudget = lane == PriorityLane.Owner ? 12 : 6;
+        var enrichedAudio = new Dictionary<string, (string SourceItemId, Candidate Candidate)>(StringComparer.OrdinalIgnoreCase);
         CandidateBatch? found = null;
 
         if (targets.Length > 0 && targets[0].PickedReleaseHash is { } picked)
@@ -51,8 +53,8 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                 {
                     found = batch;
                     if (onBatch is not null) await onBatch(batch);
-                    if (!englishAudioFirst && !exhaust && batch.TierComplete && !batch.Complete)
-                        EmitSearchFeedback(batches.Writer, batch, scope, targets, baseInput, excludedHashes);
+                    if (!exhaust && !batch.Complete && (batch.TierComplete || (englishAudioFirst && batch.WaveComplete)))
+                        await EmitSearchFeedbackAsync(batches.Writer, batch, scope, targets, baseInput, excludedHashes);
                 }
             }
             finally { batches.Writer.TryComplete(); }
@@ -94,7 +96,7 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                     };
                     var secondBatches = new List<CandidateBatch>();
                     var secondFeedback = Channel.CreateUnbounded<SearchFeedback>();
-                    if (englishAudioFirst || exhaust) secondFeedback.Writer.TryComplete();
+                    if (exhaust) secondFeedback.Writer.TryComplete();
                     var secondTargets = targets.Where(t => uncovered.Contains(t.Id)).ToImmutableArray();
                     try
                     {
@@ -103,8 +105,8 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
                         {
                             secondBatches.Add(batch);
                             if (onBatch is not null) await onBatch(batch);
-                            if (!englishAudioFirst && !exhaust && batch.TierComplete && !batch.Complete)
-                                EmitSearchFeedback(secondFeedback.Writer, batch, secondRequest.Scope, secondTargets,
+                            if (!exhaust && !batch.Complete && (batch.TierComplete || (englishAudioFirst && batch.WaveComplete)))
+                                await EmitSearchFeedbackAsync(secondFeedback.Writer, batch, secondRequest.Scope, secondTargets,
                                     baseInput with { Targets = secondTargets }, excludedHashes);
                         }
                     }
@@ -190,37 +192,153 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
             throw;
         }
 
-        void EmitSearchFeedback(ChannelWriter<SearchFeedback> writer, CandidateBatch batch, TargetScope activeScope,
+        static string? NyaaItemId(Candidate candidate) => candidate.Observations
+            .FirstOrDefault(o => o.SourceId == "nyaa" && !string.IsNullOrWhiteSpace(o.SourceItemId))?.SourceItemId;
+
+        Candidate ApplyEnriched(Candidate candidate)
+        {
+            if (NyaaItemId(candidate) is { } item && enrichedAudio.TryGetValue(candidate.Release.Id, out var cached) &&
+                string.Equals(cached.SourceItemId, item, StringComparison.Ordinal))
+                return candidate with
+                {
+                    AudioEvidence = cached.Candidate.AudioEvidence,
+                    AudioDetailUnavailable = cached.Candidate.AudioDetailUnavailable,
+                };
+            return candidate;
+        }
+
+        bool NeedsNyaaInspection(Candidate candidate) => NyaaItemId(candidate) is { } item &&
+            !(enrichedAudio.TryGetValue(candidate.Release.Id, out var cached) &&
+              string.Equals(cached.SourceItemId, item, StringComparison.Ordinal)) &&
+            candidate.AudioEvidence is null && !candidate.AudioDetailUnavailable;
+
+        bool IsConfirmedEnglish(Candidate candidate) =>
+            candidate.TrustedSeeders is >= 1 &&
+            AnimeAudioPolicy.Match(candidate) == AnimeAudioMatch.English &&
+            !NeedsNyaaInspection(candidate);
+
+        async Task<ImmutableArray<Candidate>> EnrichBatchAsync(ImmutableArray<Candidate> candidates, bool markExhausted)
+        {
+            var toFetch = ImmutableArray.CreateBuilder<Candidate>();
+            var results = ImmutableArray.CreateBuilder<Candidate>();
+            foreach (var candidate in candidates)
+            {
+                if (NyaaItemId(candidate) is not { } item) continue;
+                if (enrichedAudio.TryGetValue(candidate.Release.Id, out var cached) &&
+                    string.Equals(cached.SourceItemId, item, StringComparison.Ordinal))
+                    continue;
+                if (remainingAudioDetailBudget > 0)
+                {
+                    remainingAudioDetailBudget--;
+                    toFetch.Add(candidate);
+                }
+                else if (markExhausted)
+                {
+                    var unavailable = candidate with { AudioEvidence = null, AudioDetailUnavailable = true };
+                    enrichedAudio[candidate.Release.Id] = (item, unavailable);
+                    results.Add(unavailable);
+                }
+            }
+            if (toFetch.Count > 0)
+            {
+                foreach (var updated in await find.EnrichAudioAsync(request, toFetch.ToImmutable(), cancellationToken))
+                {
+                    if (NyaaItemId(updated) is { } item) enrichedAudio[updated.Release.Id] = (item, updated);
+                    results.Add(updated);
+                }
+            }
+            return results.ToImmutable();
+        }
+
+        async Task EmitSearchFeedbackAsync(ChannelWriter<SearchFeedback> writer, CandidateBatch batch, TargetScope activeScope,
             ImmutableArray<TargetRow> activeTargets, PlanInput planInput, ImmutableHashSet<string>? blocked)
         {
             var eligiblePool = batch.Candidates.Where(c => blocked?.Contains(c.Release.Id) != true)
-                .DistinctBy(c => c.Release.Id, StringComparer.OrdinalIgnoreCase).ToImmutableArray();
+                .DistinctBy(c => c.Release.Id, StringComparer.OrdinalIgnoreCase)
+                .Select(ApplyEnriched).ToImmutableArray();
             if (eligiblePool.IsEmpty)
             {
                 writer.TryWrite(new(batch.PoolRevision, [], false, Stop: false, NeedFallbackTier: true));
                 return;
             }
-            var preview = planner.Shortlist(planInput with { Pool = eligiblePool });
-            var seeded = preview.Candidates.Where(c => c.TrustedSeeders is >= 1).ToArray();
-            if (activeScope.Film)
+            if (!englishAudioFirst)
             {
-                var filmHealthy = seeded.Length > 0;
-                writer.TryWrite(new(batch.PoolRevision, [], filmHealthy, Stop: filmHealthy, NeedFallbackTier: !filmHealthy)
+                var preview = planner.Shortlist(planInput with { Pool = eligiblePool });
+                var seeded = preview.Candidates.Where(c => c.TrustedSeeders is >= 1).ToArray();
+                if (activeScope.Film)
                 {
-                    HasHealthyRelease = filmHealthy,
+                    var filmHealthy = seeded.Length > 0;
+                    writer.TryWrite(new(batch.PoolRevision, [], filmHealthy, Stop: filmHealthy, NeedFallbackTier: !filmHealthy)
+                    {
+                        HasHealthyRelease = filmHealthy,
+                    });
+                    return;
+                }
+                var coveredEpisodes = activeTargets
+                    .Where(t => t.EpisodeId is not null && seeded.Any(c =>
+                        c.CoveredEpisodeIds.Contains(t.EpisodeId, StringComparer.Ordinal) ||
+                        c.CoveredEpisodeIds.Contains(t.Id, StringComparer.Ordinal) ||
+                        Covers(c.Release.Parsed, t)))
+                    .Select(t => t.EpisodeId!).Distinct(StringComparer.Ordinal).ToImmutableArray();
+                var allCovered = activeScope.EpisodeIds.All(id => coveredEpisodes.Contains(id, StringComparer.Ordinal));
+                writer.TryWrite(new(batch.PoolRevision, coveredEpisodes, false, Stop: allCovered, NeedFallbackTier: !allCovered)
+                {
+                    HasHealthyRelease = !coveredEpisodes.IsEmpty,
                 });
                 return;
             }
-            var coveredEpisodes = activeTargets
-                .Where(t => t.EpisodeId is not null && seeded.Any(c =>
+
+            // English-first anime: never early-stop on unverified, unknown-audio, or Japanese-only releases.
+            // Inspect up to 3 promising Nyaa candidates per checkpoint using the shared detail budget when
+            // confirmed Rank-0 English coverage is not yet established.
+            ImmutableArray<string> ConfirmedEpisodes(Candidate[] confirmed) => activeTargets
+                .Where(t => t.EpisodeId is not null && confirmed.Any(c =>
                     c.CoveredEpisodeIds.Contains(t.EpisodeId, StringComparer.Ordinal) ||
                     c.CoveredEpisodeIds.Contains(t.Id, StringComparer.Ordinal) ||
                     Covers(c.Release.Parsed, t)))
                 .Select(t => t.EpisodeId!).Distinct(StringComparer.Ordinal).ToImmutableArray();
-            var allCovered = activeScope.EpisodeIds.All(id => coveredEpisodes.Contains(id, StringComparer.Ordinal));
-            writer.TryWrite(new(batch.PoolRevision, coveredEpisodes, false, Stop: allCovered, NeedFallbackTier: !allCovered)
+
+            var englishPreview = planner.Shortlist(planInput with { Pool = eligiblePool });
+            var confirmedEnglish = englishPreview.Candidates.Where(IsConfirmedEnglish).ToArray();
+            var coveredEnglish = activeScope.Film ? [] : ConfirmedEpisodes(confirmedEnglish);
+            var allEnglishCovered = activeScope.Film
+                ? confirmedEnglish.Length > 0
+                : activeScope.EpisodeIds.All(id => coveredEnglish.Contains(id, StringComparer.Ordinal));
+
+            if (!allEnglishCovered && remainingAudioDetailBudget > 0)
             {
-                HasHealthyRelease = !coveredEpisodes.IsEmpty,
+                var uncoveredTargets = activeTargets
+                    .Where(t => activeScope.Film || (t.EpisodeId is not null && !coveredEnglish.Contains(t.EpisodeId, StringComparer.Ordinal)))
+                    .Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+                var anyEligible = planner.Shortlist(planInput with { Pool = eligiblePool, AudioLanguage = "any" })
+                    .EligibleBeforeSeedRanking;
+                var toInspect = anyEligible
+                    .Where(c => c.TrustedSeeders is >= 1 && NeedsNyaaInspection(c) &&
+                        AnimeAudioPolicy.Match(c) is AnimeAudioMatch.English or AnimeAudioMatch.Unknown &&
+                        CoverageCount(c, uncoveredTargets) > 0)
+                    .OrderByDescending(c => AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English)
+                    .ThenByDescending(c => CoverageCount(c, uncoveredTargets))
+                    .ThenByDescending(c => c.TrustedSeeders ?? -1)
+                    .Take(Math.Min(3, remainingAudioDetailBudget))
+                    .ToImmutableArray();
+                if (!toInspect.IsEmpty)
+                {
+                    await EnrichBatchAsync(toInspect, markExhausted: false);
+                    eligiblePool = [.. eligiblePool.Select(ApplyEnriched)];
+                    englishPreview = planner.Shortlist(planInput with { Pool = eligiblePool });
+                    confirmedEnglish = englishPreview.Candidates.Where(IsConfirmedEnglish).ToArray();
+                    coveredEnglish = activeScope.Film ? [] : ConfirmedEpisodes(confirmedEnglish);
+                    allEnglishCovered = activeScope.Film
+                        ? confirmedEnglish.Length > 0
+                        : activeScope.EpisodeIds.All(id => coveredEnglish.Contains(id, StringComparer.Ordinal));
+                }
+            }
+
+            writer.TryWrite(new(batch.PoolRevision, coveredEnglish, activeScope.Film && allEnglishCovered,
+                Stop: allEnglishCovered, NeedFallbackTier: !allEnglishCovered)
+            {
+                HasHealthyRelease = activeScope.Film ? allEnglishCovered : !coveredEnglish.IsEmpty,
+                ConfirmedEnglishAudio = allEnglishCovered,
             });
         }
 
@@ -231,13 +349,36 @@ public sealed class DiscoveryPlan(IFind find, IPlan planner, IEngine engine, Pro
         async Task EnrichAudio(ImmutableArray<TargetRow> scopeTargets)
         {
             if (!englishAudioFirst) return;
+            foreach (var key in pool.Keys.ToArray()) pool[key] = ApplyEnriched(pool[key]);
             var eligible = AudioCandidates(scopeTargets)
-                .Where(c => c.TrustedSeeders != 0)
+                .Where(c => c.TrustedSeeders != 0 && NyaaItemId(c) is not null)
                 .OrderByDescending(c => AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English)
-                .ThenByDescending(c => c.TrustedSeeders ?? -1).ToImmutableArray();
-            if (!eligible.IsEmpty)
-                foreach (var candidate in await find.EnrichAudioAsync(request, eligible, cancellationToken))
-                    pool[candidate.Release.Id] = candidate;
+                .ThenByDescending(c => c.TrustedSeeders ?? -1).ToArray();
+            if (eligible.Length == 0) return;
+
+            bool AllTargetsConfirmedEnglish()
+            {
+                var currentShortlist = planner.Shortlist(input with { Pool = [.. pool.Values], Targets = scopeTargets });
+                var confirmed = currentShortlist.Candidates.Where(IsConfirmedEnglish).ToArray();
+                if (confirmed.Length == 0) return false;
+                if (scope.Film) return true;
+                return scopeTargets.All(t => t.EpisodeId is not null && confirmed.Any(c =>
+                    c.CoveredEpisodeIds.Contains(t.EpisodeId, StringComparer.Ordinal) ||
+                    c.CoveredEpisodeIds.Contains(t.Id, StringComparer.Ordinal) ||
+                    Covers(c.Release.Parsed, t)));
+            }
+
+            var uninspected = eligible.Where(NeedsNyaaInspection).ToArray();
+            for (var index = 0; index < uninspected.Length; index += 3)
+            {
+                var remainingSlice = uninspected[index..];
+                if (AllTargetsConfirmedEnglish() &&
+                    !remainingSlice.Any(c => AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English))
+                    break;
+                var chunk = remainingSlice.Take(3).ToImmutableArray();
+                foreach (var updated in await EnrichBatchAsync(chunk, markExhausted: true))
+                    pool[updated.Release.Id] = updated;
+            }
         }
 
         bool EnglishAbsenceEstablished(TargetRow target)

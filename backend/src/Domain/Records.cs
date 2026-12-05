@@ -613,6 +613,7 @@ public sealed record SearchFeedback(long PoolRevision, ImmutableArray<string> Co
     bool FilmCovered, bool Stop, bool NeedFallbackTier)
 {
     public bool HasHealthyRelease { get; init; }
+    public bool ConfirmedEnglishAudio { get; init; }
     public ImmutableDictionary<string, int> ScrapedSeeders { get; init; } = ImmutableDictionary<string, int>.Empty;
 }
 public sealed record FindRejection(string Hash, string Name, string SourceId, string Query,
@@ -623,6 +624,7 @@ public sealed record CandidateBatch(string SessionId, long PoolRevision, Immutab
     ImmutableArray<SourceResult> Sources, bool Complete, SearchNamePhase NamePhase, SourceTier Tier)
 {
     public bool TierComplete { get; init; }
+    public bool WaveComplete { get; init; }
     public ImmutableArray<FindRejection> Rejections { get; init; } = [];
     public ImmutableArray<FindQueryTrace> Queries { get; init; } = [];
     public TimeSpan? FirstCandidateAt { get; init; }

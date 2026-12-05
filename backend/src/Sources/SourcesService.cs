@@ -28,9 +28,10 @@ internal sealed class SourcesService(SourceTransport transport, IConfiguration c
             return null;
         var root = source.BaseUrl ?? SourceDefaults.Endpoints["nyaa"];
         if (!Uri.TryCreate(root.TrimEnd('/') + "/view/" + id, UriKind.Absolute, out var uri)) return null;
-        var query = new SourceQuery("", "anime", null, lane, 50, DateTimeOffset.UtcNow.AddSeconds(6), 0, 0);
+        var timeout = lane == PriorityLane.Owner ? TimeSpan.FromMilliseconds(3500) : TimeSpan.FromSeconds(6);
+        var query = new SourceQuery("", "anime", null, lane, 50, DateTimeOffset.UtcNow + timeout, 0, 0);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(6));
+        deadline.CancelAfter(timeout);
         try
         {
             var html = await transport.ReadAsync(uri, null, source, query, new CallTrace(), deadline.Token,

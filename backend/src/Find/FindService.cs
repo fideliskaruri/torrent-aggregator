@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -16,6 +17,7 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
     IDbContextFactory<TorrentFlowDbContext> contexts, IConfiguration configuration) : IFind
 {
     private readonly SourceSearches<SourceAudioEvidence?> audioDetails = new(result => result is not null);
+    private readonly ConcurrentDictionary<(long Revision, string Hash), byte> confirmedEnglishHashes = new();
 
     public async Task<ImmutableArray<Candidate>> EnrichAudioAsync(SearchRequest request,
         ImmutableArray<Candidate> candidates, CancellationToken cancellationToken)
@@ -45,7 +47,13 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                         hostLifetime.ApplicationStopping, cancellationToken);
                     evidence = answer.Result;
                 }
-                return lookup.Candidate with { AudioEvidence = evidence, AudioDetailUnavailable = evidence is null };
+                var updated = lookup.Candidate with { AudioEvidence = evidence, AudioDetailUnavailable = evidence is null };
+                var cacheKey = (request.SourceRevision, lookup.Candidate.Release.Id.ToLowerInvariant());
+                if (evidence is not null && AnimeAudioPolicy.Match(updated) == AnimeAudioMatch.English)
+                    confirmedEnglishHashes[cacheKey] = 0;
+                else if (evidence is not null)
+                    confirmedEnglishHashes.TryRemove(cacheKey, out _);
+                return updated;
             }));
             foreach (var candidate in results) resolved[candidate.Release.Id] = candidate;
         }
@@ -81,6 +89,10 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
         var stageStartRevision = 1L;
         var englishHealthy = false;
         bool AllCovered() => request.Scope.Film ? filmCovered : request.Scope.EpisodeIds.All(covered.Contains);
+        bool HasConfirmedEnglishInPool() => pool.Candidates.Any(c =>
+            c.TrustedSeeders is >= 1 &&
+            (AnimeAudioPolicy.Match(c) == AnimeAudioMatch.English ||
+             confirmedEnglishHashes.ContainsKey((request.SourceRevision, c.Release.Id.ToLowerInvariant()))));
         void Feedback()
         {
             while (signals.Reader.TryRead(out var next))
@@ -94,14 +106,17 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                 if (phase == SearchNamePhase.English)
                     englishHealthy |= next.HasHealthyRelease || next.FilmCovered || !next.CoveredEpisodeIds.IsEmpty;
                 if (next.PoolRevision >= stageStartRevision) needFallback = next.NeedFallbackTier;
-                if (!englishAudioFirst && next.Stop && AllCovered()) early = true;
+                if (next.Stop && AllCovered() &&
+                    (!englishAudioFirst || (next.ConfirmedEnglishAudio && HasConfirmedEnglishInPool())))
+                    early = true;
             }
             feedbackEnded = signals.Reader.Completion.IsCompleted;
         }
-        CandidateBatch Snapshot(bool complete, bool tierComplete = false) => new(request.SessionId, ++revision, pool.Candidates,
+        CandidateBatch Snapshot(bool complete, bool tierComplete = false, bool waveComplete = false) => new(request.SessionId, ++revision, pool.Candidates,
             [.. traces.Values.Select(t => t.Result)], complete, phase, tier)
         {
             TierComplete = complete || tierComplete,
+            WaveComplete = complete || tierComplete || waveComplete,
             Rejections = pool.Rejections,
             Queries = [.. traces.Values],
             FirstCandidateAt = first,
@@ -138,29 +153,53 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                             includeWrittenSeason: source.Id == "apibay")
                         .Skip(!englishAudioFirst && tier == SourceTier.Fallback && singleSeason ? 1 : 0)
                         .Take(!englishAudioFirst && tier == SourceTier.Fallback ? 1 : int.MaxValue)
-                        .Select((query, ordinal) => (Source: source, Query: query, Ordinal: ordinal, Priority: index + ordinal)))
-                        .OrderBy(plan => plan.Priority).ThenBy(plan => plan.Ordinal).Take(englishAudioFirst ? int.MaxValue : limit)
+                        .Select((query, ordinal) => (Source: source, Query: query, Ordinal: ordinal, Index: index)))
+                        .OrderBy(plan => plan.Ordinal).ThenBy(plan => plan.Index).Take(englishAudioFirst ? int.MaxValue : limit)
                         .Select(plan => (plan.Source, plan.Query)).ToArray();
                     if (plans.Length == 0) continue;
                     needFallback = false;
                     stageStartRevision = revision + 1;
                     using var tierCancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                    var results = Channel.CreateUnbounded<(string Query, string Source, SourceResult Result, bool Cached, bool Shared)>(
+                    var results = Channel.CreateUnbounded<(string Query, string Source, SourceResult? Result, bool Cached, bool Shared, TaskCompletionSource? WaveGate)>(
                         new() { SingleReader = true, SingleWriter = false });
                     var producers = ProduceTierAsync(request, phase, plans,
                         results.Writer, limit, tierCancel.Token);
+                    TaskCompletionSource? pendingGate = null;
                     try
                     {
                         while (true)
                         {
                             Feedback();
-                            if (early || provisional) { await tierCancel.CancelAsync(); break; }
+                            if (early || provisional) { pendingGate?.TrySetCanceled(); await tierCancel.CancelAsync(); break; }
                             if (results.Reader.TryRead(out var answer))
                             {
-                                pool.Add(answer.Result, answer.Query);
+                                if (answer.WaveGate is { } gate)
+                                {
+                                    pendingGate = gate;
+                                    var waveRevision = revision + 1;
+                                    yield return Snapshot(false, waveComplete: true);
+                                    Feedback();
+                                    if (englishAudioFirst && !request.Exhaust && !pool.Candidates.IsEmpty &&
+                                        !feedbackEnded && !early && lastFeedbackRevision < waveRevision)
+                                    {
+                                        using var wait = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                                        wait.CancelAfter(TimeSpan.FromSeconds(2));
+                                        while (!early && !feedbackEnded && lastFeedbackRevision < waveRevision)
+                                        {
+                                            try { await signals.Reader.WaitToReadAsync(wait.Token); }
+                                            catch (OperationCanceledException) when (!lifetime.IsCancellationRequested) { break; }
+                                            Feedback();
+                                        }
+                                    }
+                                    pendingGate = null;
+                                    if (early || provisional) { gate.TrySetCanceled(); await tierCancel.CancelAsync(); break; }
+                                    gate.TrySetResult();
+                                    continue;
+                                }
+                                pool.Add(answer.Result!, answer.Query);
                                 if (first is null && !pool.Candidates.IsEmpty) first = timer.Elapsed;
                                 traces[phase + "\0" + answer.Source + "\0" + answer.Query] =
-                                    new(answer.Query, answer.Source, phase, tier, answer.Cached, answer.Shared, answer.Result);
+                                    new(answer.Query, answer.Source, phase, tier, answer.Cached, answer.Shared, answer.Result!);
                                 provisional = !englishAudioFirst && !request.Exhaust && request.ProvisionalGood &&
                                     pool.Candidates.Any(c => c.TrustedSeeders is >= 1);
                                 yield return Snapshot(false);
@@ -178,24 +217,29 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                     }
                     finally
                     {
+                        pendingGate?.TrySetCanceled();
                         await tierCancel.CancelAsync();
                         await producers;
                     }
+                    var tierRevision = revision + 1;
                     yield return Snapshot(false, true);
                     Feedback();
                     if (early || provisional) break;
                     // Let already-started checks answer at a tier boundary, at most five seconds.
-                    if (!englishAudioFirst && !request.Exhaust && !pool.Candidates.IsEmpty && !feedbackEnded && !needFallback)
+                    if (!request.Exhaust && !pool.Candidates.IsEmpty && !feedbackEnded && !needFallback &&
+                        (!englishAudioFirst || lastFeedbackRevision < tierRevision))
                     {
                         using var wait = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                        wait.CancelAfter(TimeSpan.FromSeconds(5));
-                        while (!early && !feedbackEnded && !needFallback)
+                        wait.CancelAfter(TimeSpan.FromSeconds(englishAudioFirst ? 2 : 5));
+                        while (!early && !feedbackEnded && !needFallback &&
+                               (!englishAudioFirst || lastFeedbackRevision < tierRevision))
                         {
                             try { await signals.Reader.WaitToReadAsync(wait.Token); }
                             catch (OperationCanceledException) when (!lifetime.IsCancellationRequested) { break; }
                             Feedback();
                         }
                     }
+                    if (early || provisional) break;
                 }
                 if (early || provisional || !englishAudioFirst && englishHealthy) break;
             }
@@ -211,7 +255,7 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
 
     private async Task ProduceTierAsync(SearchRequest request, SearchNamePhase phase,
         (SourceSettings Source, string Query)[] plans,
-        ChannelWriter<(string Query, string Source, SourceResult Result, bool Cached, bool Shared)> output, int parallelism,
+        ChannelWriter<(string Query, string Source, SourceResult? Result, bool Cached, bool Shared, TaskCompletionSource? WaveGate)> output, int parallelism,
         CancellationToken ct)
     {
         async Task Produce(SourceSettings settings, string query)
@@ -254,22 +298,31 @@ internal sealed partial class FindService(IParser parser, ISources sources, Sour
                     await facts.SaveAsync(source, sourceQuery, result, stopping);
                     return result;
                 }, hostLifetime.ApplicationStopping, ct);
-                output.TryWrite((query, source, answer.Result, answer.Cached, answer.Shared));
+                output.TryWrite((query, source, answer.Result, answer.Cached, answer.Shared, null));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException)
             {
                 var failed = new SourceResult(source, SourceOutcome.Failed, [],
                     null, "The source search failed. Retry this source later.", TimeSpan.Zero);
-                output.TryWrite((query, source, failed, false, false));
+                output.TryWrite((query, source, failed, false, false, null));
             }
         }
         try
         {
-            foreach (var window in plans.Chunk(parallelism))
+            var windows = plans.Chunk(parallelism).ToArray();
+            for (var i = 0; i < windows.Length; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                await Task.WhenAll(window.Select(plan => Produce(plan.Source, plan.Query)));
+                await Task.WhenAll(windows[i].Select(plan => Produce(plan.Source, plan.Query)));
+                if (i + 1 < windows.Length)
+                {
+                    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    output.TryWrite(("", "", null, false, false, gate));
+                    using var reg = ct.Register(static s => ((TaskCompletionSource)s!).TrySetCanceled(), gate);
+                    try { await gate.Task; }
+                    catch (OperationCanceledException) { break; }
+                }
             }
         }
         finally { output.TryComplete(); }
