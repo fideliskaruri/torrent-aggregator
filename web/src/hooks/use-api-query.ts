@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { ApiError, get } from "@/lib/api";
 import { requestDeadlineMs } from "@/lib/observability/poll-schedule";
+import {
+  joinInFlightPrefetch,
+  readSwrCache,
+  subscribeSwrInvalidation,
+  writeSwrCache,
+} from "@/lib/swr-cache";
 
 export type ApiQueryState<T> = {
   data: T | null;
@@ -24,9 +30,28 @@ export type UseApiQueryOptions<T> = {
   select?: (json: unknown) => T;
   emptyOnUnauthorized?: boolean;
   dataIdentity?: string | null;
+  /** Skip immediate revalidation if a prefetch populated cache within this window (ms). */
+  freshMs?: number;
 };
 
 type RequestOwner = { generation: number; startedAt: number };
+
+const DEFAULT_FRESH_MS = 1_500;
+
+function readSelectedCache<T>(
+  url: string | null,
+  select?: (json: unknown) => T,
+): { value: T; storedAt: number } | null {
+  if (!url) return null;
+  const entry = readSwrCache(url);
+  if (!entry) return null;
+  try {
+    const value = select ? select(entry.data) : (entry.data as T);
+    return { value, storedAt: entry.storedAt };
+  } catch {
+    return null;
+  }
+}
 
 export function useApiQuery<T = unknown>(
   url: string | null,
@@ -39,22 +64,38 @@ export function useApiQuery<T = unknown>(
     select,
     emptyOnUnauthorized = true,
     dataIdentity = url,
+    freshMs = DEFAULT_FRESH_MS,
   } = options;
   const active = Boolean(url) && enabled;
-  const [data, setData] = useState<T | null>(null);
-  const [storedIdentity, setStoredIdentity] = useState<string | null>(null);
-  const [loading, setLoading] = useState(active);
+
+  const initialCacheRef = useRef<{ url: string | null; hit: { value: T; storedAt: number } | null } | null>(null);
+  if (initialCacheRef.current === null) {
+    initialCacheRef.current = {
+      url,
+      hit: active ? readSelectedCache(url, select) : null,
+    };
+  }
+  const initialHit = initialCacheRef.current.hit;
+
+  const [data, setData] = useState<T | null>(() => (initialHit ? initialHit.value : null));
+  const [storedIdentity, setStoredIdentity] = useState<string | null>(() =>
+    initialHit ? dataIdentity : null,
+  );
+  const [loading, setLoading] = useState(() => active && initialHit == null);
   const [refreshing, setRefreshing] = useState(false);
   const [errorState, setErrorState] = useState<{ url: string; message: string } | null>(null);
-  const [settledUrl, setSettledUrl] = useState<string | null>(null);
+  const [settledUrl, setSettledUrl] = useState<string | null>(() =>
+    initialHit && url ? url : null,
+  );
   const [attempt, setAttempt] = useState(0);
   const attemptRef = useRef(0);
-  const [dataAttempt, setDataAttempt] = useState(-1);
+  const [dataAttempt, setDataAttempt] = useState(() => (initialHit ? 0 : -1));
   const requestRef = useRef<RequestOwner | null>(null);
   const generationRef = useRef(0);
-  const settledOnceRef = useRef(false);
+  const settledOnceRef = useRef(initialHit != null);
   const selectRef = useRef(select);
   const settleTickRef = useRef<(() => void) | null>(null);
+  const lastFetchedUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     selectRef.current = select;
@@ -67,14 +108,42 @@ export function useApiQuery<T = unknown>(
   }, []);
   const refetch = useCallback(() => { refetchWithGeneration(); }, [refetchWithGeneration]);
 
+  // Listen to SWR cache invalidations (from SSE or mutations) to revalidate silently.
   useEffect(() => {
     if (!active || !url) return;
+    return subscribeSwrInvalidation((matcher) => {
+      if (matcher(url)) refetch();
+    });
+  }, [active, url, refetch]);
+
+  useEffect(() => {
+    if (!active || !url) return;
+    const isInitialForUrl = lastFetchedUrlRef.current !== url;
+    lastFetchedUrlRef.current = url;
+
+    const cached = readSelectedCache(url, selectRef.current);
+    if (cached && isInitialForUrl) {
+      setData(cached.value);
+      setStoredIdentity(dataIdentity);
+      setErrorState(null);
+      setSettledUrl(url);
+      // If a hover prefetch or idle warmup just filled the cache, skip redundant duplicate fetch.
+      if (freshMs > 0 && Date.now() - cached.storedAt < freshMs) {
+        setDataAttempt(attempt);
+        setLoading(false);
+        setRefreshing(false);
+        settledOnceRef.current = true;
+        return;
+      }
+    }
+
     const generation = ++generationRef.current;
     const controller = new AbortController();
     const request = { generation, startedAt: Date.now() };
     requestRef.current = request;
-    if (storedIdentity === dataIdentity) {
+    if (storedIdentity === dataIdentity || cached != null) {
       setRefreshing(true);
+      setLoading(false);
     } else {
       setLoading(true);
       setRefreshing(false);
@@ -82,6 +151,23 @@ export function useApiQuery<T = unknown>(
 
     void (async () => {
       try {
+        // If a hover prefetch or idle warmup is already in flight for this URL, join it
+        // rather than issuing a duplicate network request.
+        const inflight = isInitialForUrl ? joinInFlightPrefetch(url) : null;
+        if (inflight) {
+          const prefetched = await inflight;
+          if (controller.signal.aborted) return;
+          if (prefetched !== null) {
+            const next = selectRef.current
+              ? selectRef.current(prefetched)
+              : (prefetched as T);
+            setData(next);
+            setDataAttempt(attempt);
+            setStoredIdentity(dataIdentity);
+            setErrorState(null);
+            return;
+          }
+        }
         const result = await get<unknown>(url, { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (result.status === 401 && emptyOnUnauthorized) {
@@ -91,6 +177,7 @@ export function useApiQuery<T = unknown>(
         } else if (!result.ok) {
           throw result.error ?? new ApiError(`Request failed (${result.status})`, result.status);
         } else {
+          writeSwrCache(url, result.data);
           const next = selectRef.current
             ? selectRef.current(result.data)
             : (result.data as T);
@@ -126,7 +213,7 @@ export function useApiQuery<T = unknown>(
       settleTickRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, active, attempt, emptyOnUnauthorized, dataIdentity, ...deps]);
+  }, [url, active, attempt, emptyOnUnauthorized, dataIdentity, freshMs, ...deps]);
 
   const pollOnce = useCallback(() => {
     const request = requestRef.current;
@@ -158,16 +245,22 @@ export function useApiQuery<T = unknown>(
   useVisiblePoll(pollOnce, { intervalMs: refreshMs, enabled: active });
 
   const identityMatches = storedIdentity === dataIdentity;
+  // Synchronous frame-0 cache lookup when switching URLs on a mounted query (zero skeleton flash).
+  const frameZeroCache =
+    active && !identityMatches && url ? readSelectedCache(url, select) : null;
   const visibleError = errorState?.url === url ? errorState.message : null;
+  const effectiveData = identityMatches ? data : (frameZeroCache?.value ?? null);
+  const hasData = identityMatches || frameZeroCache != null;
+
   return {
-    data: identityMatches ? data : null,
-    loading: active && !identityMatches && visibleError == null && (loading || settledUrl !== url),
-    refreshing: active && identityMatches && refreshing,
+    data: effectiveData,
+    loading: active && !hasData && visibleError == null && (loading || settledUrl !== url),
+    refreshing: active && hasData && refreshing,
     fetching: active && (loading || refreshing),
     error: visibleError,
-    settled: active ? settledUrl === url : false,
+    settled: active ? settledUrl === url || frameZeroCache != null : false,
     refetch,
     refetchWithGeneration,
-    dataAttempt: identityMatches ? dataAttempt : -1,
+    dataAttempt: identityMatches ? dataAttempt : frameZeroCache != null ? 0 : -1,
   };
 }

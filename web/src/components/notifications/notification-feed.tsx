@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useUnreadNotifications } from "@/app/notifications/use-unread";
 import { cn } from "@/lib/utils";
 import { useContextPanels } from "@/components/layout/context-panels";
+import { navPrefetchHandlers } from "@/lib/prefetch";
 
 export function NotificationBell() {
   const { count, badge } = useUnreadNotifications();
@@ -15,7 +16,7 @@ export function NotificationBell() {
     <Button asChild variant="ghost"
       className={cn("relative inline-flex h-11 min-w-11 shrink-0", badge ? "gap-0.5 pl-2 pr-1.5" : "w-11 px-0",
         active ? "bg-muted text-foreground" : "text-muted-foreground")}>
-      <Link to="/notifications" aria-label={`Notifications${count ? `, ${count} unread` : ""}`}
+      <Link to="/notifications" {...navPrefetchHandlers("/notifications")} aria-label={`Notifications${count ? `, ${count} unread` : ""}`}
         onClick={(event) => panels?.open("notifications", event)}
         aria-current={active ? "page" : undefined}
         data-notification-bell>

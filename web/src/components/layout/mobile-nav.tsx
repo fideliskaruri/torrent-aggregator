@@ -20,6 +20,7 @@ import {
 } from "@/lib/navigation";
 import { signOut } from "@/lib/sign-out";
 import { useSessionInfo } from "@/lib/session";
+import { navPrefetchHandlers } from "@/lib/prefetch";
 
 export function MobileNav() {
   const pathname = useLocation().pathname;
@@ -80,6 +81,7 @@ export function MobileNav() {
                 <li key={href}>
                   <Link
                     to={href}
+                    {...navPrefetchHandlers(href)}
                     aria-current={active ? "page" : undefined}
                     onClick={() => setMoreOpen(false)}
                     className={cn(
@@ -153,6 +155,7 @@ export function MobileNav() {
               <Link
                 key={href}
                 to={href}
+                {...navPrefetchHandlers(href)}
                 aria-label={label}
                 aria-current={active ? "page" : undefined}
                 className={cn(

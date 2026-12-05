@@ -16,6 +16,7 @@ import { HEADER_SEARCH_HREF, navActive } from "@/lib/navigation";
 import { useContextPanels } from "./context-panels";
 import { openSearchOverlay } from "@/components/search/search-overlay-event";
 import { preloadSearchOverlay } from "./keyboard-root";
+import { navPrefetchHandlers } from "@/lib/prefetch";
 import { cn } from "@/lib/utils";
 
 export function HeaderActions({
@@ -71,7 +72,13 @@ export function HeaderActions({
         </Link>
       </Button>
       <Button asChild variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground">
-        <Link to="/settings" aria-label="Settings" data-settings-trigger onClick={(event) => panels?.open("settings", event)}>
+        <Link
+          to="/settings"
+          {...navPrefetchHandlers("/settings")}
+          aria-label="Settings"
+          data-settings-trigger
+          onClick={(event) => panels?.open("settings", event)}
+        >
           <Settings className="size-5" aria-hidden />
         </Link>
       </Button>

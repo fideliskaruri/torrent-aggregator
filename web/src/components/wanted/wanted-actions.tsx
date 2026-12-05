@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
 import { openReleasePicker, PICK_RELEASE_LABEL } from "@/components/releases/release-picker-store";
 import { useVisiblePoll } from "@/hooks/use-visible-poll";
+import { readSwrCache, writeSwrCache } from "@/lib/swr-cache";
+import { subscribeLiveEvents, useSseConnected } from "@/lib/live-events";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
@@ -64,10 +66,19 @@ export function wantedRemoveDescription(target: WantedTarget): string {
     : "TorrentFlow stops looking for a source, also after a restart. A source it was just starting is removed too. Downloads that started earlier stay. You can download it again from its title page.";
 }
 
-/** The owner's wanted rows, polled while the page is visible. */
+const WANTED_URL = "/api/wanted";
+
+function readCachedWanted(): WantedRow[] | null {
+  const entry = readSwrCache(WANTED_URL);
+  const body = entry?.data as { wanted?: unknown } | null | undefined;
+  return body && Array.isArray(body.wanted) ? (body.wanted as WantedRow[]) : null;
+}
+
+/** The owner's wanted rows, driven by SSE with fallback polling when disconnected. */
 export function useWantedRows(enabled = true) {
-  const [rows, setRows] = useState<WantedRow[]>([]);
+  const [rows, setRows] = useState<WantedRow[]>(() => readCachedWanted() ?? []);
   const pending = useRef<AbortController | null>(null);
+  const sseConnected = useSseConnected();
 
   const load = useCallback(async ({ coalesce = false }: { coalesce?: boolean } = {}) => {
     if (!enabled) return;
@@ -76,8 +87,9 @@ export function useWantedRows(enabled = true) {
     const controller = new AbortController();
     pending.current = controller;
     try {
-      const res = await get<{ wanted?: WantedRow[] }>("/api/wanted", { signal: controller.signal });
+      const res = await get<{ wanted?: WantedRow[] }>(WANTED_URL, { signal: controller.signal });
       if (!res.ok || controller.signal.aborted || !res.data) return;
+      writeSwrCache(WANTED_URL, res.data);
       setRows(res.data.wanted ?? []);
     } catch {
       // Keep the last rows; the next poll tries again.
@@ -87,11 +99,24 @@ export function useWantedRows(enabled = true) {
   }, [enabled]);
 
   useEffect(() => {
-    void load();
+    const entry = readSwrCache(WANTED_URL);
+    if (!entry || Date.now() - entry.storedAt >= 1_500) {
+      void load();
+    }
     return () => { pending.current?.abort(); pending.current = null; };
   }, [load]);
 
-  useVisiblePoll(() => load({ coalesce: true }), { intervalMs: 3_000, paused: !enabled });
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribeLiveEvents((event) => {
+      if (event.type === "downloads") void load({ coalesce: true });
+    });
+  }, [enabled, load]);
+
+  useVisiblePoll(() => load({ coalesce: true }), {
+    intervalMs: 3_000,
+    paused: !enabled || sseConnected,
+  });
 
   return { rows, setRows, reload: load };
 }

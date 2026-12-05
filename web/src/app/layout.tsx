@@ -14,6 +14,8 @@ import { SessionProvider } from "@/lib/session";
 import { ContextPanelsProvider } from "@/components/layout/context-panels";
 import { ContextPanelHost } from "@/components/layout/context-panel-host";
 import { useRouteDocumentTitle } from "@/hooks/use-document-title";
+import { useLiveEventsConnection } from "@/lib/live-events";
+import { useIdleWarmup } from "@/lib/idle-warmup";
 import "./fonts.css";
 import "./globals.css";
 
@@ -31,6 +33,8 @@ const scrollKey = (location: Location) =>
  */
 export default function RootLayout() {
   useRouteDocumentTitle();
+  useLiveEventsConnection();
+  useIdleWarmup();
   return (
     <>
       <ScrollRestoration getKey={scrollKey} />
