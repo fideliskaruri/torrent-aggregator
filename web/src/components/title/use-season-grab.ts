@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/lib/toast";
 import { useDownloadSetup } from "@/components/setup/download-setup";
 import { postAcquisition } from "./title-action-request";
@@ -12,9 +12,15 @@ export function useSeasonGrab(query: TitleDetailQuery) {
   const { props, navigate, refetchWithGeneration, setSeasonStatuses, seasonStatuses, startTransferPoll } = query;
   const { ensureDownloadSetup } = useDownloadSetup();
   const inFlight = useRef(new Set<string>());
+  const [allSeasonsGrabbing, setAllSeasonsGrabbing] = useState(false);
+  const allSeasonsInFlight = useRef(false);
   const currentWork = useRef(props.workKey);
   const acknowledged = useRef(new Map<string, { workKey: string; attempt: number }>());
-  useLayoutEffect(() => { currentWork.current = props.workKey; }, [props.workKey]);
+  useLayoutEffect(() => {
+    currentWork.current = props.workKey;
+    allSeasonsInFlight.current = false;
+    setAllSeasonsGrabbing(false);
+  }, [props.workKey]);
   useLayoutEffect(() => {
     const ready: string[] = [];
     for (const [key, entry] of acknowledged.current) {
@@ -75,5 +81,73 @@ export function useSeasonGrab(query: TitleDetailQuery) {
     },
     [ensureDownloadSetup, navigate, props.workKey, refetchWithGeneration, seasonStatusFor, setSeasonStatuses, startTransferPoll],
   );
-  return { seasonStatusFor, runSeasonGrab };
+
+  const runAllSeasonsGrab = useCallback(
+    async (seasons: number[], resolution?: number) => {
+      const targets = seasons.filter((s) => Number.isInteger(s) && s >= 1);
+      if (targets.length === 0 || allSeasonsInFlight.current) return;
+      allSeasonsInFlight.current = true;
+      setAllSeasonsGrabbing(true);
+      try {
+        if (!(await ensureDownloadSetup())) return;
+        if (currentWork.current !== props.workKey) return;
+        for (const s of targets) {
+          setSeasonStatuses((current) => ({
+            ...current,
+            [seasonGrabKey(s)]: { status: "pending" },
+          }));
+        }
+        let queued = 0;
+        let failed = 0;
+        let resolvedWorkKey: string | null | undefined = null;
+        for (const s of targets) {
+          if (currentWork.current !== props.workKey) return;
+          const key = seasonGrabKey(s);
+          try {
+            const result = await postAcquisition(props.workKey, {
+              scope: "season",
+              season: s,
+              ...(resolution != null ? { preferredResolution: resolution } : {}),
+            });
+            if (currentWork.current !== props.workKey) return;
+            queued++;
+            resolvedWorkKey = resolvedWorkKey ?? result.workKey;
+            setSeasonStatuses((current) => ({ ...current, [key]: { status: "done" } }));
+          } catch (error) {
+            failed++;
+            if (currentWork.current !== props.workKey) return;
+            setSeasonStatuses((current) => ({
+              ...current,
+              [key]: {
+                status: "error",
+                message: error instanceof Error ? error.message : "Could not queue this season.",
+              },
+            }));
+          }
+        }
+        if (currentWork.current !== props.workKey) return;
+        if (queued > 0) {
+          const gen = refetchWithGeneration();
+          for (const s of targets) {
+            acknowledged.current.set(seasonGrabKey(s), { workKey: props.workKey, attempt: gen });
+          }
+          startTransferPoll();
+          toast.success(
+            failed > 0
+              ? `Queued ${queued} of ${targets.length} seasons (${failed} failed).`
+              : `Queued ${queued} season${queued === 1 ? "" : "s"}.`,
+          );
+          followResolvedWorkKey(navigate, props.workKey, resolvedWorkKey);
+        } else if (failed > 0) {
+          toast.error("Could not queue seasons. Try again.");
+        }
+      } finally {
+        allSeasonsInFlight.current = false;
+        if (currentWork.current === props.workKey) setAllSeasonsGrabbing(false);
+      }
+    },
+    [ensureDownloadSetup, navigate, props.workKey, refetchWithGeneration, setSeasonStatuses, startTransferPoll],
+  );
+
+  return { seasonStatusFor, runSeasonGrab, runAllSeasonsGrab, allSeasonsGrabbing };
 }

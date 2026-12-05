@@ -12,8 +12,14 @@ export function useDownloadsSelection(ui: Ui, data: Data, view: View) {
   useEffect(() => {
     if (!data.authoritative) return;
     const existing = new Set(data.torrents.map((torrent) => torrent.transferId));
+    const existingGroups = new Set(data.torrents.map((torrent) => torrent.groupKey));
     ui.setSelected((previous) => {
       const remaining = new Set([...previous].filter((id) => existing.has(id)));
+      return remaining.size === previous.size ? previous : remaining;
+    });
+    ui.setExpandedGroups((previous) => {
+      if (previous.size === 0) return previous;
+      const remaining = new Set([...previous].filter((key) => existingGroups.has(key)));
       return remaining.size === previous.size ? previous : remaining;
     });
     ui.setPendingDelete((previous) => {
@@ -24,7 +30,7 @@ export function useDownloadsSelection(ui: Ui, data: Data, view: View) {
       const remaining = previous.filter((torrent) => existing.has(torrent.transferId));
       return remaining.length === previous.length ? previous : remaining.length ? remaining : null;
     });
-  }, [data.authoritative, data.torrents, ui.setSelected, ui.setPendingDelete, ui.deleteResult]);
+  }, [data.authoritative, data.torrents, ui.setSelected, ui.setExpandedGroups, ui.setPendingDelete, ui.deleteResult]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -87,25 +93,17 @@ export function useDownloadsSelection(ui: Ui, data: Data, view: View) {
     ));
   }, [ui.setSelected, view.filtered]);
 
-  const openSeriesDialog = useCallback((key: string, opener?: EventTarget | null) => {
-    if (opener instanceof HTMLElement) ui.seriesDialogOpenerRef.current = opener;
-    ui.setOpenSeriesKey(key);
-  }, [ui.seriesDialogOpenerRef, ui.setOpenSeriesKey]);
-
-  const closeSeriesDialog = useCallback(() => {
-    const key = ui.openSeriesKey;
-    ui.setOpenSeriesKey(null);
-    ui.setSelectedSeasonKey(null);
-    const opener = ui.seriesDialogOpenerRef.current?.isConnected
-      ? ui.seriesDialogOpenerRef.current
-      : key
-        ? document.querySelector<HTMLElement>(`[data-group-key="${CSS.escape(key)}"] [data-group-details]`)
-        : null;
-    if (opener) requestAnimationFrame(() => opener.focus());
-  }, [ui.openSeriesKey, ui.setOpenSeriesKey, ui.setSelectedSeasonKey, ui.seriesDialogOpenerRef]);
+  const toggleGroupExpanded = useCallback((key: string) => {
+    ui.setExpandedGroups((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, [ui.setExpandedGroups]);
 
   return {
     toggleSelect, toggleGroupSelect, openDeleteDialog, toggleSelectAll,
-    openSeriesDialog, closeSeriesDialog,
+    toggleGroupExpanded,
   };
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { EpisodeStillImage } from "./episode-card-image";
 import { Tv,X } from "lucide-react";
 import { canFindAnotherSource } from "@/components/releases/find-another-source";
@@ -319,4 +319,4 @@ function EpisodeCardImpl({
 
 export type EpisodeCardProps = Parameters<typeof EpisodeCardImpl>[0];
 
-export const EpisodeCard = EpisodeCardImpl;
+export const EpisodeCard = memo(EpisodeCardImpl);

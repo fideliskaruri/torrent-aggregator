@@ -2,6 +2,7 @@ import { Search } from "lucide-react";
 import { send } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { useStableLoading } from "@/components/ui/use-stable-loading";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
 import { openReleasePicker } from "@/components/releases/release-picker-store";
 import { TfEmptyState } from "@/components/tf/empty-state";
@@ -29,6 +30,7 @@ export function TitleDetail(props: TitleDetailProps) {
     error,
     refetch,
     refreshing,
+    fetching,
     extras,
     visibleProgress,
     extrasLoading,
@@ -43,12 +45,18 @@ export function TitleDetail(props: TitleDetailProps) {
     seasonStatusFor,
     handleSeasonChange,
     runSeasonGrab,
+    runAllSeasonsGrab,
+    allSeasonsGrabbing,
     runAction,
     setFindAnother,
     findAnother,
     findingAnother,
     setFindingAnother,
   } = detail;
+  const pendingInitial = loading && !data;
+  const showSkeleton = useStableLoading(pendingInitial, {
+    terminal: Boolean(error && !data),
+  });
   const pickOwnRelease = () => {
     if (!findAnother || !data?.workKey) return;
     setFindAnother(null);
@@ -70,15 +78,21 @@ export function TitleDetail(props: TitleDetailProps) {
       className="flex min-h-[calc(100dvh_-_var(--header-h)_-_var(--mobile-nav-h)_-_var(--safe-bottom))] min-w-0 flex-col md:min-h-[calc(100dvh_-_var(--header-h)_-_3.5rem)]"
       data-title-detail
     >
-      {loading && !data ? (
-        <TitleDetailSkeleton />
+      {showSkeleton ? (
+        <TitleDetailSkeleton
+          mediaType={props.mediaType}
+          format={props.format}
+          seriesHint={props.seriesHint}
+        />
+      ) : pendingInitial ? (
+        <div className="min-h-[60vh]" aria-busy="true" />
       ) : error && !data ? (
         <div className="container-app py-10">
           <TfErrorState
             title="Could not load this title"
             message={error}
             onRetry={refetch}
-            retrying={refreshing}
+            retrying={fetching}
           />
         </div>
       ) : !data || !data.known ? (
@@ -109,6 +123,8 @@ export function TitleDetail(props: TitleDetailProps) {
           seasonStatusFor={seasonStatusFor}
           onSeasonChange={handleSeasonChange}
           onSeasonGrab={runSeasonGrab}
+          onAllSeasonsGrab={runAllSeasonsGrab}
+          allSeasonsGrabbing={allSeasonsGrabbing}
           onAction={runAction}
           onLibraryChanged={refetch}
           onFindAnother={setFindAnother}

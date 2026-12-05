@@ -1,26 +1,55 @@
-import { CheckCircle2, Download, FolderOpen, Loader2, MoreHorizontal, Search } from "lucide-react";
-import { useState } from "react";
-import { MediaPlayButton } from "@/components/tf/media-play-button";
+import {
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Layers,
+  Loader2,
+  MoreHorizontal,
+  Play,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { TfOpenFileButton } from "@/components/tf/open-file-button";
+import { MediaPlayButton } from "@/components/tf/media-play-button";
+import { ConfirmDialog } from "@/components/tf/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useManualDownloadDestination } from "./manual-download-destination";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { ButtonBody } from "./button-body";
-import { LibraryControls } from "./library-controls";
-import { OwnedQuality } from "./owned-quality";
-import { AudioCheckNotice } from "./audio-check-notice";
 import { audioCheck } from "@/lib/library/audio-check";
-import { WantedActions } from "@/components/wanted/wanted-actions";
 import { FIND_ANOTHER_SOURCE_LABEL } from "@/components/releases/find-another-source";
 import { completedSourceMediaFileId } from "@/components/releases/completed-source";
 import { openReleasePicker } from "@/components/releases/release-picker-store";
+import {
+  stopWanted,
+  tryWantedNow,
+  wantedRemoveDescription,
+} from "@/components/wanted/wanted-actions";
+import { AudioCheckNotice } from "./audio-check-notice";
+import { ButtonBody } from "./button-body";
+import { useLibraryControls } from "./library-controls";
+import { useManualDownloadDestination } from "./manual-download-destination";
+import { OwnedQuality } from "./owned-quality";
+import { canOfferSeasonGrab } from "./season-grab-state";
 import { DOWNLOAD_KEY } from "./title-actions";
 import type { TitleContentViewModel } from "./use-title-content-view-model";
 
 export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
-  const [checkingPlayback, setCheckingPlayback] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tryingWanted, setTryingWanted] = useState(false);
+  const [confirmStopWanted, setConfirmStopWanted] = useState(false);
+  const [stoppingWanted, setStoppingWanted] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+
   const {
     payload,
     title,
@@ -45,225 +74,535 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
     downloadAction,
     titleLooking,
     titleWanted,
-    titleWantedRow,
     metaYear,
     canFindSource,
     findSourceHash,
     onFindAnother,
     seasons,
+    activeSeason,
+    activeSeasonGrabStatus,
+    activeSeasonFullyOwned,
+    requestSeasonGrab,
+    requestAllSeasonsGrab,
+    allSeasonsGrabbing,
     onLibraryChanged,
     titlePending,
   } = model;
-  const manualDownload = useManualDownloadDestination(caps.canDownload ? {
-    workKey: payload.workKey, title, mediaType: payload.mediaType, year: payload.year,
-    format: payload.format, preferredResolution: model.preferredResolution,
-    onAccepted: onLibraryChanged,
-  } : undefined);
-  const offerManualDownload = caps.canDownload && !payload.isSeries && !gated && !ownedFilm &&
-    showDownload && downloadCanRun && !downloadControl.opensDownloads;
+
+  const manualDownload = useManualDownloadDestination(
+    caps.canDownload
+      ? {
+          workKey: payload.workKey,
+          title,
+          mediaType: payload.mediaType,
+          year: payload.year,
+          format: payload.format,
+          preferredResolution: model.preferredResolution,
+          onAccepted: onLibraryChanged,
+        }
+      : undefined,
+  );
+
+  const libraryControls = useLibraryControls({
+    workKey: payload.workKey,
+    library: payload.library,
+    isSeries: payload.isSeries,
+    gated,
+    settled: filmAvailabilitySettled,
+    seasons: seasons.map((s) => s.season),
+    releaseDate: payload.releaseDate,
+    title,
+    onChanged: onLibraryChanged,
+    menuButtonRef,
+    onRequestCloseMenu: () => setMenuOpen(false),
+  });
+
   const playUrl = payload.jellyfin?.playUrl ?? null;
-  const replacementFileId = !payload.isSeries && caps.canDownload && ownedFilm
-    ? completedSourceMediaFileId(payload.owned) : null;
-  // Once Jellyfin has the title, playing it comes first and getting it again is the quieter choice.
-  const getLabel =
-    playUrl && !payload.isSeries && downloadControl.intent === "download" ? "Download anyway" : downloadLabel;
+  const replacementFileId =
+    !payload.isSeries && caps.canDownload && ownedFilm
+      ? completedSourceMediaFileId(payload.owned)
+      : null;
+
+  const realSeasons = seasons
+    .map((s) => s.season)
+    .filter((n) => Number.isInteger(n) && n >= 1);
+
+  // Movie primary CTA flags
+  const moviePlayable = !payload.isSeries && Boolean(playUrl || canOpenFile);
+  const offerManualDownload =
+    caps.canDownload &&
+    !payload.isSeries &&
+    !gated &&
+    !ownedFilm &&
+    showDownload &&
+    downloadCanRun &&
+    !downloadControl.opensDownloads;
+  const offerMoviePickRelease =
+    caps.canDownload && !payload.isSeries && !gated;
+  const offerDownloadAnyway =
+    !payload.isSeries &&
+    moviePlayable &&
+    !ownedFilm &&
+    showDownload &&
+    caps.canDownload &&
+    downloadCanRun;
+
+  // Series primary CTA flags
+  const canGrabActiveSeason =
+    payload.isSeries &&
+    caps.canDownload &&
+    !gated &&
+    activeSeason != null &&
+    canOfferSeasonGrab(activeSeason);
+  const seriesSeasonGrabBusy =
+    activeSeasonGrabStatus.status === "pending" || allSeasonsGrabbing;
+  const seriesSeasonGrabDisabled =
+    seriesSeasonGrabBusy || activeSeasonGrabStatus.status === "done";
+  const seriesPrimaryIsPlay =
+    payload.isSeries && Boolean(playUrl) && (activeSeasonFullyOwned || !canGrabActiveSeason);
+  const offerAllSeasons =
+    payload.isSeries && caps.canDownload && !gated && realSeasons.length > 1;
+
+  const wantedTargetName = metaYear ? `${title} (${metaYear})` : title;
+
+  async function handleTryWantedNow() {
+    if (tryingWanted) return;
+    setTryingWanted(true);
+    try {
+      const ok = await tryWantedNow({
+        workKey: payload.workKey,
+        season: null,
+        episode: null,
+      });
+      if (!ok) throw new Error("refused");
+      toast.success(`Looking for ${wantedTargetName} now.`);
+      setMenuOpen(false);
+      await titleWanted.reload();
+      onLibraryChanged();
+    } catch {
+      toast.error(`Couldn't start a search for ${wantedTargetName}. Try again.`);
+    } finally {
+      setTryingWanted(false);
+    }
+  }
+
+  async function handleStopWanted() {
+    if (stoppingWanted) return;
+    setStoppingWanted(true);
+    try {
+      const ok = await stopWanted({
+        workKey: payload.workKey,
+        season: null,
+        episode: null,
+      });
+      if (!ok) throw new Error("refused");
+      toast.success(`Removed ${wantedTargetName}. TorrentFlow stopped looking for it.`);
+      setConfirmStopWanted(false);
+      await titleWanted.reload();
+      onLibraryChanged();
+    } catch {
+      toast.error(`Couldn't remove ${wantedTargetName}. Try again.`);
+    } finally {
+      setStoppingWanted(false);
+    }
+  }
+
+  const hasActionMenuItems = payload.isSeries
+    ? Boolean(
+        offerAllSeasons ||
+          (seriesPrimaryIsPlay && canGrabActiveSeason) ||
+          canGrabActiveSeason ||
+          (!seriesPrimaryIsPlay && playUrl),
+      )
+    : Boolean(
+        offerDownloadAnyway ||
+          offerManualDownload ||
+          offerMoviePickRelease ||
+          (canFindSource && findSourceHash) ||
+          titleLooking ||
+          canOpenFile,
+      );
+
+  const showOverflowMenu =
+    hasActionMenuItems || (caps.canManage && libraryControls.hasItems);
+
   return (
-              <div
-                className={cn(
-                  "mt-4 flex w-full min-w-0 flex-col gap-4 md:mt-5",
-                  titlePending || heroExtrasPending ? "min-h-10 max-md:min-h-11" : "empty:hidden",
-                )}
-                data-title-acquire
+    <div
+      className={cn(
+        "mt-4 flex w-full min-w-0 flex-col gap-3 md:mt-5",
+        titlePending || heroExtrasPending ? "min-h-11" : "empty:hidden",
+      )}
+      data-title-acquire
+    >
+      {ownedFilm && payload.owned ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <OwnedQuality
+            variant="title"
+            owned={payload.owned}
+            showRecovery={caps.canManage}
+          />
+          {caps.canManage ? (
+            <AudioCheckNotice
+              check={audioCheck(payload.owned)}
+              name={title}
+              onChanged={onLibraryChanged}
+              hideFindAction={replacementFileId != null}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      <div
+        className="flex w-full min-w-0 items-center gap-2"
+        data-title-action-row
+      >
+        {/* ONE Primary CTA */}
+        {!payload.isSeries ? (
+          moviePlayable ? (
+            <MediaPlayButton
+              name={title}
+              jellyfinUrl={playUrl}
+              nativeAvailable={canOpenFile}
+              nativeBusy={openingFile === "play"}
+              onOpenNative={() => openTitleFile("play")}
+              disabled={openingFile !== null && openingFile !== "play"}
+              label={playUrl ? "Play in Jellyfin" : "Play"}
+              size="lg"
+              className="min-h-11 min-w-0 max-md:flex-1"
+              data-title-play-jellyfin={playUrl ? true : undefined}
+              data-title-play-local={!playUrl ? true : undefined}
+            />
+          ) : showDownload && caps.canDownload && downloadControl.opensDownloads ? (
+            <Button
+              asChild
+              size="lg"
+              className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[9rem]"
+            >
+              <Link
+                to="/downloads"
+                data-title-download
+                data-transfer-status={titleTransfer?.status}
+                aria-label={`${downloadLabel}, view ${title} in Downloads`}
               >
-                {ownedFilm && payload.owned ? <OwnedQuality variant="title" owned={payload.owned} showRecovery={caps.canManage} /> : null}
-                <div className={cn("flex w-full min-w-0 flex-wrap items-center gap-2", !ownedFilm && "max-md:[&>button]:w-full")} data-title-action-row>
-                {playUrl || canOpenFile ? <MediaPlayButton name={title} jellyfinUrl={playUrl}
-                  nativeAvailable={canOpenFile} nativeBusy={openingFile === "play"}
-                  onOpenNative={() => openTitleFile("play")} onCheckingChange={setCheckingPlayback}
-                  disabled={openingFile !== null && openingFile !== "play"} label={playUrl ? "Play in Jellyfin" : "Play"}
-                  size="lg" className="min-h-11 min-w-0"
-                  data-title-play-jellyfin={playUrl ? true : undefined} data-title-play-local={!playUrl ? true : undefined} /> : null}
-                {ownedFilm && payload.owned ? (
-                  <>
-                    {caps.canManage ? (
-                      <AudioCheckNotice check={audioCheck(payload.owned)} name={title} onChanged={onLibraryChanged}
-                        hideFindAction={replacementFileId != null} />
-                    ) : null}
-                  </>
-                ) : !caps.canDownload ? null : discoverEpisodes && !gated ? (
-                  <Button
-                    type="button"
-                    size="lg"
-                    data-title-primary
-                    data-action-kind="discover"
-                    aria-label={`Find episodes, ${title}`}
-                    aria-busy={discoveryPending || undefined}
-                    disabled={discoveryPending}
-                    onClick={() => void refetchExtras()}
-                    className="relative w-full min-w-0 md:w-auto md:min-w-[9rem]"
-                  >
-                    <ButtonBody pending={discoveryPending} icon={<Search aria-hidden />}>
-                      Find episodes
-                    </ButtonBody>
-                  </Button>
-                ) : null}
-                {canOpenFile ? (
-                  <>
-                    {playUrl ? <TfOpenFileButton
-                      name={title}
-                      busy={openingFile === "open"}
-                      disabled={openingFile !== null || checkingPlayback}
-                      variant={playUrl ? "secondary" : "default"}
-                      size="lg"
-                      data-title-open
-                      onClick={() => void openTitleFile("open")}
-                      className="min-h-11 min-w-0"
-                    /> : null}
-                    {!ownedFilm ?
-                    <Button
-                      type="button"
-                      size="lg"
-                      variant="secondary"
-                      data-title-reveal
-                      aria-label={`Show ${title} in its folder`}
-                      aria-busy={openingFile === "reveal" || undefined}
-                      disabled={openingFile !== null}
-                      onClick={() => void openTitleFile("reveal")}
-                      className="relative w-full min-w-0 md:w-auto"
-                    >
-                      <ButtonBody pending={openingFile === "reveal"} icon={<FolderOpen aria-hidden />}>
-                        Show in folder
-                      </ButtonBody>
-                    </Button> : null}
-                  </>
-                ) : showDownload && caps.canDownload && !ownedFilm && downloadControl.opensDownloads ? (
-                  <Button
-                    asChild
-                    size="lg"
-                    variant={playUrl ? "secondary" : "default"}
-                    className="relative w-full min-w-0 md:w-auto md:min-w-[8rem]"
-                  >
-                    <Link
-                      to="/downloads"
-                      data-title-download
-                      data-transfer-status={titleTransfer?.status}
-                      aria-label={`${downloadLabel}, view ${title} in Downloads`}
-                    >
-                      {titleTransfer?.status === "downloaded" ? (
-                        <CheckCircle2 aria-hidden />
-                      ) : (
-                        <Download aria-hidden />
-                      )}
-                      {downloadLabel}
-                    </Link>
-                  </Button>
-                ) : showDownload && caps.canDownload && !ownedFilm ? (
-                  <Button
-                    type="button"
-                    size="lg"
-                    variant={playUrl ? "secondary" : "default"}
-                    data-title-download
-                    data-action-kind="get"
-                    data-transfer-status={titleTransfer?.status}
-                    aria-label={`${getLabel}, ${title}`}
-                    title={downloadControl.error ?? undefined}
-                    aria-busy={downloadStatus === "pending" || undefined}
-                    disabled={!downloadCanRun}
-                    onClick={() => {
-                      onAction(downloadAction, DOWNLOAD_KEY, title);
-                    }}
-                    className="relative w-full min-w-0 md:w-auto md:min-w-[8rem]"
-                  >
-                    <ButtonBody
-                      pending={downloadStatus === "pending"}
-                      icon={titleTransfer?.state === "looking" ? <Search aria-hidden /> : <Download aria-hidden />}
-                    >
-                      {getLabel}
-                    </ButtonBody>
-                  </Button>
-                ) : null}
-                {!payload.isSeries && heroExtrasPending && caps.canDownload && !ownedFilm ? (
-                  <div
-                    aria-hidden="true"
-                    className="h-10 w-full animate-pulse rounded-md bg-muted max-md:min-h-11 pointer-coarse:min-h-11 md:w-32"
-                    data-title-acquire-placeholder
-                  />
-                ) : null}
-
-                {titleLooking ? (
-                  <WantedActions
-                    target={{ workKey: payload.workKey, season: null, episode: null }}
-                    name={metaYear ? `${title} (${metaYear})` : title}
-                    pickTitle={title}
-                    looking={titleWantedRow?.looking ?? true}
-                    onChanged={async () => {
-                      await titleWanted.reload();
-                      onLibraryChanged();
-                    }}
-                    size="lg"
-                    className="w-full md:w-auto"
-                  />
-                ) : null}
-
-                {canFindSource && findSourceHash ? (
-                  <Button
-                    type="button"
-                    size="lg"
-                    variant="outline"
-                    data-title-find-source
-                    aria-label={`${FIND_ANOTHER_SOURCE_LABEL} for ${title}`}
-                    onClick={() => onFindAnother({ hash: findSourceHash, label: title })}
-                    className="relative w-full min-w-0 md:w-auto"
-                  >
+                {titleTransfer?.status === "downloaded" ? (
+                  <CheckCircle2 aria-hidden />
+                ) : (
+                  <Download aria-hidden />
+                )}
+                {downloadLabel}
+              </Link>
+            </Button>
+          ) : showDownload && caps.canDownload ? (
+            <Button
+              type="button"
+              size="lg"
+              data-title-download
+              data-action-kind="get"
+              data-transfer-status={titleTransfer?.status}
+              aria-label={`${downloadLabel}, ${title}`}
+              title={downloadControl.error ?? undefined}
+              aria-busy={downloadStatus === "pending" || undefined}
+              disabled={!downloadCanRun}
+              onClick={() => onAction(downloadAction, DOWNLOAD_KEY, title)}
+              className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[9rem]"
+            >
+              <ButtonBody
+                pending={downloadStatus === "pending"}
+                icon={
+                  titleTransfer?.state === "looking" ? (
                     <Search aria-hidden />
-                    {FIND_ANOTHER_SOURCE_LABEL}
-                  </Button>
-                ) : null}
+                  ) : (
+                    <Download aria-hidden />
+                  )
+                }
+              >
+                {downloadLabel}
+              </ButtonBody>
+            </Button>
+          ) : heroExtrasPending && caps.canDownload && !ownedFilm ? (
+            <div
+              aria-hidden="true"
+              className="h-11 flex-1 animate-pulse rounded-md bg-muted md:w-36 md:flex-none"
+              data-title-acquire-placeholder
+            />
+          ) : null
+        ) : seriesPrimaryIsPlay && playUrl ? (
+          <MediaPlayButton
+            name={title}
+            jellyfinUrl={playUrl}
+            nativeAvailable={false}
+            onOpenNative={() => {}}
+            label="Play in Jellyfin"
+            size="lg"
+            className="min-h-11 min-w-0 max-md:flex-1"
+            data-title-play-jellyfin
+          />
+        ) : canGrabActiveSeason && activeSeason != null ? (
+          <Button
+            type="button"
+            size="lg"
+            data-title-primary
+            data-season-hero-grab
+            aria-label={`Download season ${activeSeason}, ${title}`}
+            aria-busy={seriesSeasonGrabBusy || undefined}
+            disabled={seriesSeasonGrabDisabled}
+            onClick={() => requestSeasonGrab(activeSeason)}
+            className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[11rem]"
+          >
+            <ButtonBody
+              pending={seriesSeasonGrabBusy}
+              icon={<Download aria-hidden />}
+            >
+              {activeSeasonGrabStatus.status === "done"
+                ? `Season ${activeSeason} queued`
+                : `Download season ${activeSeason}`}
+            </ButtonBody>
+          </Button>
+        ) : discoverEpisodes && !gated && caps.canDownload ? (
+          <Button
+            type="button"
+            size="lg"
+            data-title-primary
+            data-action-kind="discover"
+            aria-label={`Find episodes, ${title}`}
+            aria-busy={discoveryPending || undefined}
+            disabled={discoveryPending}
+            onClick={() => void refetchExtras()}
+            className="relative min-h-11 min-w-0 max-md:flex-1 md:min-w-[9rem]"
+          >
+            <ButtonBody
+              pending={discoveryPending}
+              icon={<Search aria-hidden />}
+            >
+              Find episodes
+            </ButtonBody>
+          </Button>
+        ) : null}
 
-                {offerManualDownload ? <span className="inline-flex shrink-0">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon-lg"
-                      className="size-11" aria-label={`Download options for ${title}`} data-title-download-options>
-                      <MoreHorizontal aria-hidden />
-                    </Button></DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem data-title-download-to onSelect={() => manualDownload.open({ season: null, episode: null })}>
-                        <FolderOpen aria-hidden />Download to…
+        {/* ONE Overflow (…) DropdownMenu */}
+        {showOverflowMenu ? (
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                ref={menuButtonRef}
+                type="button"
+                variant="outline"
+                size="icon-lg"
+                className="size-11 shrink-0"
+                aria-label={`More actions for ${title}`}
+                data-title-more
+              >
+                <MoreHorizontal aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-52">
+              {!payload.isSeries ? (
+                <>
+                  {offerDownloadAnyway ? (
+                    <DropdownMenuItem
+                      data-title-download-anyway
+                      disabled={downloadStatus === "pending"}
+                      onSelect={() =>
+                        onAction(downloadAction, DOWNLOAD_KEY, title)
+                      }
+                    >
+                      <Download aria-hidden />
+                      Download anyway
+                    </DropdownMenuItem>
+                  ) : null}
+                  {offerManualDownload ? (
+                    <DropdownMenuItem
+                      data-title-download-to
+                      onSelect={() =>
+                        manualDownload.open({ season: null, episode: null })
+                      }
+                    >
+                      <FolderOpen aria-hidden />
+                      Download to…
+                    </DropdownMenuItem>
+                  ) : null}
+                  {offerMoviePickRelease ? (
+                    <DropdownMenuItem
+                      data-title-pick-release
+                      onSelect={() =>
+                        openReleasePicker({
+                          workKey: payload.workKey,
+                          title,
+                          season: null,
+                          episode: null,
+                          replaceMediaFileId: replacementFileId ?? undefined,
+                          onPicked: onLibraryChanged,
+                        })
+                      }
+                    >
+                      <Search aria-hidden />
+                      {replacementFileId ? "Change source…" : "Pick a release…"}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canFindSource && findSourceHash ? (
+                    <DropdownMenuItem
+                      data-title-find-source
+                      onSelect={() =>
+                        onFindAnother({ hash: findSourceHash, label: title })
+                      }
+                    >
+                      <RefreshCw aria-hidden />
+                      {FIND_ANOTHER_SOURCE_LABEL}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {titleLooking ? (
+                    <>
+                      <DropdownMenuItem
+                        data-title-try-now
+                        disabled={tryingWanted}
+                        onSelect={(event) => {
+                          event.preventDefault();
+                          void handleTryWantedNow();
+                        }}
+                      >
+                        {tryingWanted ? (
+                          <Loader2 className="animate-spin" aria-hidden />
+                        ) : (
+                          <Search aria-hidden />
+                        )}
+                        Try searching now
                       </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </span> : null}
-                {caps.canManage ? (
-                  <LibraryControls
-                    key={payload.workKey}
-                    workKey={payload.workKey}
-                    library={payload.library}
-                    isSeries={payload.isSeries}
-                    gated={gated}
-                    settled={filmAvailabilitySettled}
-                    seasons={seasons.map((s) => s.season)}
-                    releaseDate={payload.releaseDate}
-                    title={title}
-                    onChanged={onLibraryChanged}
-                    ownedShown={Boolean(ownedFilm) || seasons.some((s) => (s.downloadedEpisodes ?? 0) > 0)}
-                    compactMenu={Boolean(ownedFilm)}
-                    menuItems={canOpenFile || replacementFileId ? <>
-                    {canOpenFile ? <DropdownMenuItem disabled={openingFile !== null}
-                      data-title-reveal onSelect={(event) => { event.preventDefault(); void openTitleFile("reveal"); }}
-                      aria-busy={openingFile === "reveal"}>
-                      {openingFile === "reveal" ? <Loader2 className="animate-spin" aria-hidden /> : <FolderOpen aria-hidden />}
-                      {openingFile === "reveal" ? "Showing folder…" : "Show in folder"}
-                    </DropdownMenuItem> : null}
-                    {replacementFileId ? <DropdownMenuItem data-title-change-source
-                      onSelect={() => openReleasePicker({ workKey: payload.workKey, title,
-                        replaceMediaFileId: replacementFileId, onPicked: onLibraryChanged })}>
-                      <Search aria-hidden />Change source…
-                    </DropdownMenuItem> : null}
-                    </> : null}
-                  />
-                ) : null}
-                </div>
-                {manualDownload.dialog}
-              </div>
+                      <DropdownMenuItem
+                        data-title-stop-looking
+                        variant="destructive"
+                        onSelect={() => setConfirmStopWanted(true)}
+                      >
+                        <Trash2 aria-hidden />
+                        Stop looking
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                  {canOpenFile && playUrl ? (
+                    <DropdownMenuItem
+                      data-title-open
+                      disabled={openingFile !== null}
+                      onSelect={(event) => {
+                        event.preventDefault();
+                        void openTitleFile("open");
+                      }}
+                    >
+                      {openingFile === "open" ? (
+                        <Loader2 className="animate-spin" aria-hidden />
+                      ) : (
+                        <Play aria-hidden />
+                      )}
+                      {openingFile === "open" ? "Opening…" : "Open file"}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canOpenFile ? (
+                    <DropdownMenuItem
+                      data-title-reveal
+                      disabled={openingFile !== null}
+                      aria-busy={openingFile === "reveal" || undefined}
+                      onSelect={(event) => {
+                        event.preventDefault();
+                        void openTitleFile("reveal");
+                      }}
+                    >
+                      {openingFile === "reveal" ? (
+                        <Loader2 className="animate-spin" aria-hidden />
+                      ) : (
+                        <FolderOpen aria-hidden />
+                      )}
+                      {openingFile === "reveal"
+                        ? "Showing folder…"
+                        : "Show in folder"}
+                    </DropdownMenuItem>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {seriesPrimaryIsPlay &&
+                  canGrabActiveSeason &&
+                  activeSeason != null ? (
+                    <DropdownMenuItem
+                      data-title-download-season
+                      disabled={seriesSeasonGrabDisabled}
+                      onSelect={() => requestSeasonGrab(activeSeason)}
+                    >
+                      <Download aria-hidden />
+                      Download season {activeSeason}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {offerAllSeasons ? (
+                    <DropdownMenuItem
+                      data-title-download-all-seasons
+                      disabled={allSeasonsGrabbing}
+                      onSelect={() => requestAllSeasonsGrab(realSeasons)}
+                    >
+                      {allSeasonsGrabbing ? (
+                        <Loader2 className="animate-spin" aria-hidden />
+                      ) : (
+                        <Layers aria-hidden />
+                      )}
+                      Download all seasons ({realSeasons.length})
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canGrabActiveSeason && activeSeason != null ? (
+                    <DropdownMenuItem
+                      data-title-download-season-to
+                      onSelect={() =>
+                        manualDownload.open({
+                          season: activeSeason,
+                          episode: null,
+                        })
+                      }
+                    >
+                      <FolderOpen aria-hidden />
+                      Download season {activeSeason} to…
+                    </DropdownMenuItem>
+                  ) : null}
+                  {!seriesPrimaryIsPlay && playUrl ? (
+                    <DropdownMenuItem asChild data-title-play-jellyfin-menu>
+                      <a
+                        href={playUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink aria-hidden />
+                        Play in Jellyfin
+                      </a>
+                    </DropdownMenuItem>
+                  ) : null}
+                </>
+              )}
+
+              {hasActionMenuItems && caps.canManage && libraryControls.hasItems ? (
+                <DropdownMenuSeparator />
+              ) : null}
+              {caps.canManage ? libraryControls.menuItems : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </div>
+
+      {caps.canManage ? libraryControls.errorBanner : null}
+      {manualDownload.dialog}
+      {caps.canManage ? libraryControls.dialogs : null}
+      {confirmStopWanted ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !stoppingWanted) setConfirmStopWanted(false);
+          }}
+          title={`Stop looking for ${wantedTargetName}?`}
+          description={wantedRemoveDescription({
+            workKey: payload.workKey,
+            season: null,
+            episode: null,
+          })}
+          variant="destructive"
+          busy={stoppingWanted}
+          icon={<Trash2 className="h-3.5 w-3.5" />}
+          confirmLabel="Remove"
+          onConfirm={() => void handleStopWanted()}
+        />
+      ) : null}
+    </div>
   );
 }
