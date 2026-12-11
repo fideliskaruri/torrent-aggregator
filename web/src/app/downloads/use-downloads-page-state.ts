@@ -99,7 +99,8 @@ export function useDownloadsPageState() {
     DEFAULT_DOWNLOAD_SORT,
     storedOneOf(DOWNLOAD_SORTS),
   );
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  const [openSeriesKey, setOpenSeriesKey] = useState<string | null>(null);
+  const [selectedSeasonKey, setSelectedSeasonKey] = useState<string | null>(null);
   const [rawSendValue, setRawSendValue] = useState("");
   const [sendingRaw, setSendingRaw] = useState(false);
   const [rawSendError, setRawSendError] = useState<SendError | null>(null);
@@ -123,6 +124,8 @@ export function useDownloadsPageState() {
   }
   const deleting = deleteAction !== null;
   const [announcement, setAnnouncement] = useState("");
+  const seriesDialogOpenerRef = useRef<HTMLElement | null>(null);
+  const [openGroupTitle, setOpenGroupTitle] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const downloadLink = useMemo(() => downloadLinkFrom(searchParams), [searchParams]);
   const resolvedLinkRef = useRef<string | null>(null);
@@ -141,10 +144,11 @@ export function useDownloadsPageState() {
     findAnotherTorrent, setFindAnotherTorrent, findingAnother, setFindingAnother,
     selected, setSelected, filter, setFilter,
     statusFilter, setStatusFilter, mediaTab, setMediaTab, sort, setSort,
-    expandedGroups, setExpandedGroups,
+    openSeriesKey, setOpenSeriesKey, selectedSeasonKey, setSelectedSeasonKey,
     rawSendValue, setRawSendValue, sendingRaw, setSendingRaw,
     rawSendError, setRawSendError, titleChoices, setTitleChoices, addPanelOpen, toggleAddPanel, rawSendInputRef,
     deleting, deleteAction, setDeleteAction, finishDeleteAction, isDeletePromptCurrent, announcement, setAnnouncement,
+    seriesDialogOpenerRef, openGroupTitle, setOpenGroupTitle,
     setSearchParams, downloadLink, resolvedLinkRef,
     linkedTransferId, setLinkedTransferId,
   };

@@ -3,12 +3,15 @@ import { isValidTorrentSourceInput, TORRENT_SOURCE_INPUT_HINT } from "@/lib/torr
 import { toast } from "@/lib/toast";
 import {
   groupDownloads,
+  seasonBucketKey,
   statusCounts,
   type SeriesGroup,
 } from "./grouping";
 import { releaseDisplayFacts, pauseResumeTargets, transferLabel } from "./release-display";
 import { filterDownloadsByTab } from "./media-filter";
 import { sortDownloadGroups } from "./sort";
+import { resolveSelectedSeasonKey, seriesGroupByKey } from "./season-selection";
+import { shouldCloseMissingGroup } from "./snapshot-sync";
 import {
   downloadLinkKey,
   findLinkedDownload,
@@ -80,6 +83,37 @@ export function useDownloadsPageView(ui: Ui, data: Data) {
       ui.mediaTab,
     );
   }, [wantedTitles, downloadedWorkKeys, ui.statusFilter, ui.filter, ui.mediaTab]);
+  const openGroup = useMemo(
+    () => ui.openSeriesKey ? seriesGroupByKey(allGroups, ui.openSeriesKey) : null,
+    [allGroups, ui.openSeriesKey],
+  );
+
+  if (openGroup && openGroup.title !== ui.openGroupTitle) ui.setOpenGroupTitle(openGroup.title);
+  if (shouldCloseMissingGroup({
+    openKey: ui.openSeriesKey,
+    groupFound: Boolean(openGroup),
+    authoritative,
+  })) {
+    ui.setOpenSeriesKey(null);
+    ui.setSelectedSeasonKey(null);
+    ui.setAnnouncement(`${ui.openGroupTitle || "This show"}’s downloads are gone. Closed details.`);
+  }
+  if (openGroup) {
+    const wantedSeasons = (wantedByWorkKey.get(openGroup.key) ?? [])
+      .map((wanted) => wanted.season)
+      .filter((season): season is number => season != null);
+    const wantedKeys = new Set(wantedSeasons.map((season) => seasonBucketKey(openGroup.key, season)));
+    const selectedExists = ui.selectedSeasonKey != null &&
+      (openGroup.seasons.some((season) => season.key === ui.selectedSeasonKey) ||
+        wantedKeys.has(ui.selectedSeasonKey));
+    const firstWantedKey = [...new Set(wantedSeasons)].sort((a, b) => a - b)
+      .map((season) => seasonBucketKey(openGroup.key, season))[0] ?? null;
+    const resolved = selectedExists
+      ? ui.selectedSeasonKey
+      : resolveSelectedSeasonKey(openGroup.seasons, null) ?? firstWantedKey;
+    if (resolved !== ui.selectedSeasonKey) ui.setSelectedSeasonKey(resolved);
+  }
+
   useEffect(() => {
     if (!ui.downloadLink) {
       ui.resolvedLinkRef.current = null;
@@ -108,17 +142,16 @@ export function useDownloadsPageView(ui: Ui, data: Data) {
         group.kind === "series" && group.torrents.includes(target),
     );
     if (series) {
-      ui.setExpandedGroups((previous) => {
-        if (previous.has(series.key)) return previous;
-        const next = new Set(previous);
-        next.add(series.key);
-        return next;
-      });
+      ui.seriesDialogOpenerRef.current = null;
+      ui.setOpenSeriesKey(series.key);
+      ui.setSelectedSeasonKey(
+        series.seasons.find((season) => season.entries.includes(target))?.key ?? null,
+      );
     }
   }, [
     ui.downloadLink, ui.resolvedLinkRef, ui.setSearchParams, ui.setAnnouncement,
     ui.setFilter, ui.setStatusFilter, ui.setMediaTab, ui.setLinkedTransferId,
-    ui.setExpandedGroups,
+    ui.seriesDialogOpenerRef, ui.setOpenSeriesKey, ui.setSelectedSeasonKey,
     authoritative, downloadable, filtered, allGroups,
   ]);
 
@@ -152,7 +185,7 @@ export function useDownloadsPageView(ui: Ui, data: Data) {
     : ui.rawSendError?.field === "source" ? ui.rawSendError.message : null;
   const showLoading = useStableLoading(data.loading && !torrents.length && !error);
   return {
-    downloadable, filtered, grouped, sortedGroups, allVisibleSelected, someVisibleSelected, allGroups,
+    downloadable, filtered, grouped, sortedGroups, allVisibleSelected, someVisibleSelected, allGroups, openGroup,
     wantedGroups, wantedByWorkKey, wantedOnly, wantedTitleCount: wantedTitles.length,
     stats, selectedTargets, rawSendTrimmed, rawSendInvalid,
     rawSendAnyError: rawSendClientError || ui.rawSendError?.message || null,

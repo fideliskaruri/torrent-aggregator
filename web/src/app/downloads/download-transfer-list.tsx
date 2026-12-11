@@ -44,8 +44,8 @@ export function DownloadTransferList({ page }: { page: Model }) {
   const handleToggleGroupSelect = useCallback((transferIds: string[]) => {
     pageRef.current.toggleGroupSelect(transferIds);
   }, []);
-  const handleToggleGroupExpanded = useCallback((key: string) => {
-    pageRef.current.toggleGroupExpanded(key);
+  const handleOpenDetails = useCallback((key: string, opener?: EventTarget | null) => {
+    pageRef.current.openSeriesDialog(key, opener);
   }, []);
   const handleDeleteRequest = useCallback((torrents: ClientTorrent[]) => {
     pageRef.current.openDeleteDialog(torrents);
@@ -82,19 +82,10 @@ export function DownloadTransferList({ page }: { page: Model }) {
             <div className="divide-y divide-white/[0.07]">
               {page.sortedGroups.map((group) => group.kind === "series" ? (
                 <DownloadGroupRow key={group.key} group={group}
-                  expanded={page.expandedGroups.has(group.key)}
                   selected={page.selected} pendingActions={page.pendingActions}
-                  highlightedTransferId={page.linkedTransferId}
-                  openingHash={page.openingHash}
-                  onToggleExpand={handleToggleGroupExpanded}
+                  onOpenDetails={handleOpenDetails}
                   onToggleGroupSelect={handleToggleGroupSelect}
-                  onToggleSelect={handleToggleSelect}
-                  onAction={handleAction}
                   onActionMany={handleActionMany}
-                  onOpenFolder={handleOpenFolder}
-                  onOpenFile={handleOpenFile}
-                  onCopyPath={handleCopyPath}
-                  onCopyMagnet={handleCopyMagnet}
                   onDeleteRequest={handleDeleteRequest}
                   wantedGroups={page.wantedByWorkKey.get(group.key) ?? EMPTY_WANTED} wantedState={page.wanted} />
               ) : (

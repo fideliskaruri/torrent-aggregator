@@ -30,7 +30,7 @@ export default function DownloadsPage() {
         </DownloadFilters>
         </>
       ) : null}
-      {(page.authoritative || page.hasDeleteTask || (!page.error || page.torrents.length > 0) && (page.findAnotherTorrent || page.pendingDelete)) ? (
+      {(page.authoritative || page.hasDeleteTask || (!page.error || page.torrents.length > 0) && (page.openGroup || page.findAnotherTorrent || page.pendingDelete)) ? (
         <DownloadDialogs page={page} />
       ) : null}
     </div>

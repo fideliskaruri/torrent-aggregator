@@ -196,8 +196,39 @@ internal static class JellyfinEndpoints
             _ => null,
         };
         var playUrl = PlayUrl(settings, itemId);
+        // Jellyfin is connected but has not indexed this title yet: Play still goes to Jellyfin (its search page for the
+        // title) and a library scan is started so the next visit deep-links to the item. The device's own player is
+        // only the fallback when Jellyfin is not configured or unreachable.
+        if (itemId is null && playUrl is null && state is not null && !files.IsDefaultOrEmpty &&
+            (settings.PublicUrl ?? settings.ServerUrl) is { } baseUrl)
+        {
+            var title = work.Names.FirstOrDefault(n => n.Label == NameLabel.English)?.Value
+                ?? work.Names.FirstOrDefault()?.Value ?? work.Work.WorkKey;
+            playUrl = $"{baseUrl.TrimEnd('/')}/web/#/search?query={Uri.EscapeDataString(title)}&serverId={Uri.EscapeDataString(settings.ServerId ?? "")}";
+            StartScanSoon(settings, SecretFiles.Read(HostPaths.DataDirectory(
+                h.RequestServices.GetRequiredService<IConfiguration>()), settings.Credential));
+            return new(state, new { itemId = (string?)null, playUrl });
+        }
+        playUrl ??= PlayUrl(settings, itemId);
         var playback = itemId is null || playUrl is null ? null : new { itemId, playUrl };
         return new(state, playback);
+    }
+
+    private static long lastScanTicks;
+
+    // At most one fire-and-forget library scan every two minutes, however many title pages are opened.
+    private static void StartScanSoon(JellyfinSettings settings, string? token)
+    {
+        if (settings.ServerUrl is null || token is null) return;
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref lastScanTicks);
+        if (last != 0 && now - last < 120_000) return;
+        if (Interlocked.CompareExchange(ref lastScanTicks, now, last) != last) return;
+        _ = Task.Run(async () =>
+        {
+            try { await Client.RefreshLibrary(settings.ServerUrl, token); }
+            catch (Exception ex) when (ex is JellyfinException or OperationCanceledException or HttpRequestException) { }
+        });
     }
 
     // Jellyfin's own page for an item, on the address people open Jellyfin with.

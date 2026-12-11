@@ -3,7 +3,7 @@ import { EpisodeStillImage } from "./episode-card-image";
 import { Tv } from "lucide-react";
 import { canFindAnotherSource } from "@/components/releases/find-another-source";
 import { Badge } from "@/components/ui/badge";
-import { WatchStateChip, jellyfinItemHref } from "./watch-state";
+import { WatchStateChip, jellyfinEpisodePlayHref } from "./watch-state";
 import { ownedAvailability, ownedLabel } from "./owned-state";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -247,7 +247,7 @@ function EpisodeCardImpl({
 
         {!unaired ? (
           <EpisodeCardActions
-            jellyfinUrl={jellyfinItemHref(jellyfinUrl, episode.jellyfinItemId)}
+            jellyfinUrl={jellyfinEpisodePlayHref(jellyfinUrl, episode.jellyfinItemId)}
             episode={episode}
             scopeIdentity={manualDownload?.workKey}
             onDownloadTo={onDownloadTo}

@@ -4,6 +4,8 @@ import { LoadingGlyph } from "@/components/ui/loading";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
 import { CurrentFilesConsent, useCurrentFilesConsent } from "@/components/tf/current-files-consent";
 import { openReleasePicker } from "@/components/releases/release-picker-store";
+import { SeriesDownloadDialog } from "./series-download-dialog";
+import { downloadTitleHref } from "./download-links";
 import { transferLabel, transfersLabel } from "./release-display";
 import type { useDownloadsPage } from "./use-downloads-page";
 
@@ -15,6 +17,23 @@ export function DownloadDialogs({ page }: { page: Model }) {
   const retryMode = page.deletePrompt?.mode;
   return (
     <>
+      {page.openGroup ? (
+        <SeriesDownloadDialog group={page.openGroup} open
+          onOpenChange={(next) => { if (!next) page.closeSeriesDialog(); }}
+          titleHref={downloadTitleHref(page.openGroup.torrents[0])}
+          selectedSeasonKey={page.selectedSeasonKey} onSelectSeason={page.setSelectedSeasonKey}
+          pendingActions={page.pendingActions} selected={page.selected} onToggleSelect={page.toggleSelect}
+          onToggleManySelect={page.toggleGroupSelect} highlightedTransferId={page.linkedTransferId}
+          openingHash={page.openingHash}
+          onAction={(act, torrent) => void page.action(act, torrent)}
+          onActionMany={(act, rows) => void page.actionMany(act, rows)}
+          onOpenFolder={(torrent) => void page.openDownloadFolder(torrent)}
+          onOpenFile={(torrent, mode) => void page.openFinishedFile(torrent, mode)}
+          onCopyPath={page.copyFolderPath} onCopyMagnet={(torrent) => void page.copyMagnet(torrent)}
+          onDeleteRequest={page.openDeleteDialog}
+          wantedGroups={page.wantedByWorkKey.get(page.openGroup.key) ?? []}
+          wantedState={page.wanted} />
+      ) : null}
       {page.findAnotherTorrent ? (
         <ConfirmDialog open onOpenChange={(open) => {
           if (!open && !page.findingAnother) page.setFindAnotherTorrent(null);

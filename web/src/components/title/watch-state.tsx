@@ -56,3 +56,8 @@ export function jellyfinItemHref(playUrl: string | null | undefined, itemId: str
   if (!playUrl || !itemId) return null;
   return playUrl.replace(/([?&])id=[^&]*/, `$1id=${encodeURIComponent(itemId)}`);
 }
+
+/** Play target for an episode: its own Jellyfin page, else the title's Jellyfin page (never the device player while Jellyfin is connected). */
+export function jellyfinEpisodePlayHref(playUrl: string | null | undefined, itemId: string | null | undefined): string | null {
+  return jellyfinItemHref(playUrl, itemId) ?? playUrl ?? null;
+}
