@@ -99,7 +99,7 @@ export function EpisodeStrip({
         <>
           <ul
             data-episode-strip
-            className="mt-2 grid grid-cols-1 border-t border-white/[0.07] md:grid-cols-2 md:gap-x-7"
+            className="mt-3 grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 xl:grid-cols-3"
           >
             {episodes.map((episode) => (
               <EpisodeCard
@@ -151,24 +151,16 @@ function EpisodeSkeletonGrid({
       aria-label={label}
     >
       <ul
-        className="grid grid-cols-1 border-t border-white/[0.07] md:grid-cols-2 md:gap-x-7"
+        className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 xl:grid-cols-3"
         aria-label={label}
       >
         {Array.from({ length: count }, (_, i) => (
-          <li
-            key={i}
-            className={cn(
-              "flex items-center gap-3 border-b border-white/[0.07] py-3.5 px-1",
-              CARD_WIDTH,
-            )}
-            data-episode-skeleton
-          >
-            <Skeleton className="aspect-video w-24 shrink-0 rounded-md sm:w-28" />
-            <span className="min-w-0 flex-1 space-y-2">
+          <li key={i} className={cn("flex flex-col gap-2.5", CARD_WIDTH)} data-episode-skeleton>
+            <Skeleton className="aspect-video w-full rounded-xl" />
+            <span className="space-y-2 px-0.5">
               <Skeleton className="h-4 w-3/4 rounded" />
               <Skeleton className="h-3 w-1/2 rounded" />
             </span>
-            <Skeleton className="size-9 shrink-0 rounded-lg" />
           </li>
         ))}
       </ul>

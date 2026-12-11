@@ -18,7 +18,7 @@ import type { WantedAction } from "@/components/wanted/wanted-actions";
 import type { EpisodeRowModel } from "./merge-extras";
 import type { TitleAction,TitleActionStatus } from "./title-actions";
 import type { TitleDownloadPresentation } from "./title-download-state";
-import { CARD_ACTION_PILL,CARD_ACTION_SLOT } from "./episode-card-layout";
+import { CARD_ACTION_PILL,CARD_ACTION_SLOT,CARD_OVERLAY_BUTTON,CARD_STATUS_SLOT } from "./episode-card-layout";
 import { useAudioCheckActions } from "./audio-check-notice";
 import type { AudioCheck } from "@/lib/library/audio-check";
 
@@ -57,7 +57,7 @@ function MoreMenu({ label, identity, items }: { label: string; identity: string;
           data-episode-more
           aria-busy={pending !== null || undefined}
           onClick={(event) => event.stopPropagation()}
-          className={cn(CARD_ACTION_PILL, "w-11 md:w-9 pointer-coarse:w-11")}
+          className={cn(CARD_ACTION_PILL, "absolute right-1.5 top-1.5 z-20 w-11 md:w-9 pointer-coarse:w-11 pointer-events-auto bg-black/55 text-foreground backdrop-blur-sm hover:bg-black/75")}
         >
           {pending ? <LoaderCircle aria-hidden className="animate-spin" /> : <MoreHorizontal aria-hidden />}
         </Button>
@@ -234,12 +234,12 @@ export function EpisodeCardActions({
             data-episode-action
             data-action="play"
             onOpenNative={openEpisodeFile}
-            className={cn(CARD_ACTION_PILL, "w-auto px-2.5 text-[13px] text-foreground")}
+            className={cn(CARD_ACTION_PILL, CARD_OVERLAY_BUTTON, "h-12 w-auto px-4 text-[14px] md:h-11")}
           />
           {moreMenu}
         </span>
       ) : ownedText && episode.owned ? (
-        <span className={CARD_ACTION_SLOT}>
+        <span className={CARD_STATUS_SLOT}>
           <OwnedQuality
             variant="row"
             owned={episode.owned}
@@ -262,7 +262,7 @@ export function EpisodeCardActions({
               event.stopPropagation();
               onPickRelease?.(episode.season, episode.episode);
             }}
-            className={cn(CARD_ACTION_PILL, "w-auto border border-border px-2.5 text-[12px] text-foreground")}
+            className={cn(CARD_ACTION_PILL, CARD_OVERLAY_BUTTON, "w-auto px-3 text-[12px]")}
           >
             <Search aria-hidden />
             Pick
@@ -287,9 +287,10 @@ export function EpisodeCardActions({
             }}
             className={cn(
               CARD_ACTION_PILL,
+              CARD_OVERLAY_BUTTON,
               transfer?.status === "downloading"
-                ? "w-auto px-2 text-info"
-                : "w-11 md:w-9 pointer-coarse:w-11 text-foreground",
+                ? "w-auto px-3 text-info"
+                : "w-12 md:w-11 pointer-coarse:w-12",
             )}
           >
             <DownloadGlyph presentation={presentation} />
@@ -297,7 +298,7 @@ export function EpisodeCardActions({
           {moreMenu}
         </span>
       ) : available ? (
-        <span className={CARD_ACTION_SLOT}>
+        <span className={CARD_STATUS_SLOT}>
           <AvailabilityChip state="ready" data-episode-available />
         </span>
       ) : null}

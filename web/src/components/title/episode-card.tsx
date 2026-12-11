@@ -5,7 +5,6 @@ import { canFindAnotherSource } from "@/components/releases/find-another-source"
 import { Badge } from "@/components/ui/badge";
 import { WatchStateChip, jellyfinEpisodePlayHref } from "./watch-state";
 import { ownedAvailability, ownedLabel } from "./owned-state";
-import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { formatRuntimeMinutes } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -123,9 +122,7 @@ function EpisodeCardImpl({
     : progressPercent(episode.downloadFraction ?? downloadingProgress);
   const episodeName = meta?.name?.trim() || `Episode ${episode.episode}`;
   const episodeCode = formatEpisodeCode(episode.season, episode.episode);
-  const [synopsisOpen, setSynopsisOpen] = useState(false);
   const overview = meta?.overview?.trim() || null;
-  const overviewClamped = overview != null && overview.length > 90;
   const runtime = formatRuntimeMinutes(meta?.runtimeMin ?? null);
   const metaTail = [airDate, runtime].filter(Boolean).join(" · ");
 
@@ -163,88 +160,36 @@ function EpisodeCardImpl({
       data-episode-row
       data-episode={episode.episode}
       data-availability={ownedState?.state ?? episode.availability ?? "unresolved"}
-      className={cn(
-        "cv-episode-row group relative border-b border-white/[0.07] py-3.5 px-1 transition-colors hover:bg-white/[0.025]",
-        CARD_WIDTH,
-      )}
+      className={cn("cv-episode-row group relative flex min-w-0 flex-col gap-2.5", CARD_WIDTH)}
     >
-      <div className="flex min-w-0 items-center gap-3">
-        <div
-          data-episode-still
-          className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-md border border-white/[0.07] bg-muted sm:w-28"
-        >
-          {meta?.stillUrl ? (
-            <EpisodeStillImage src={meta.stillUrl} title={episodeName} />
-          ) : (
-            <span aria-hidden className="absolute inset-0 flex items-center justify-center text-muted-foreground/50">
-              <Tv className="size-5" />
-            </span>
-          )}
-          {progressPct > 0 ? (
-            <Progress
-              data-episode-progress
-              value={progressPct}
-              aria-hidden
-              className="absolute inset-x-0 bottom-0 h-[3px] rounded-none bg-background/60"
-              indicatorClassName="bg-info"
-            />
-          ) : null}
-        </div>
-
-        <div className="min-w-0 flex-1 space-y-1">
-          <strong
-            data-episode-name
-            title={episodeName}
-            className="block truncate text-[14px] font-medium leading-snug text-foreground"
+      <div
+        data-episode-still
+        className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/[0.07] bg-muted"
+      >
+        {meta?.stillUrl ? (
+          <EpisodeStillImage src={meta.stillUrl} title={episodeName} />
+        ) : (
+          <span aria-hidden className="absolute inset-0 flex items-center justify-center text-muted-foreground/50">
+            <Tv className="size-8" />
+          </span>
+        )}
+        {overview ? (
+          <p
+            data-episode-overview
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] line-clamp-4 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-3 pb-2.5 pt-12 text-[12px] leading-snug text-white/90 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:hidden"
           >
-            {episodeName}
-          </strong>
-          <p className="flex flex-wrap items-center gap-x-1.5 text-[12px] text-muted-foreground">
-            <span data-episode-badge className="font-mono tabular-nums text-foreground/80">
-              {episodeCode}
-            </span>
-            {metaTail ? (
-              <>
-                <span aria-hidden className="text-subtle-foreground">·</span>
-                <span className="tabular-nums">{metaTail}</span>
-              </>
-            ) : null}
+            {overview}
           </p>
-          {overview ? (
-            <div className="flex items-baseline gap-1.5">
-              <p
-                data-episode-overview
-                className={cn(
-                  "min-w-0 flex-1 text-[12px] leading-snug text-subtle-foreground",
-                  !synopsisOpen && "line-clamp-1",
-                )}
-              >
-                {overview}
-              </p>
-              {overviewClamped ? (
-                <Button
-                  type="button"
-                  variant="link"
-                  size="xs"
-                  data-episode-synopsis-toggle
-                  aria-expanded={synopsisOpen}
-                  aria-label={synopsisOpen ? `Hide synopsis of ${episodeName}` : `Read synopsis of ${episodeName}`}
-                  onClick={() => setSynopsisOpen((open) => !open)}
-                  className="h-auto shrink-0 px-0 text-[12px] text-muted-foreground hover:text-foreground"
-                >
-                  {synopsisOpen ? "Less" : "More"}
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-          {statusPill || episode.watchState ? (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {statusPill}
-              <WatchStateChip state={episode.watchState} />
-            </div>
-          ) : null}
-        </div>
-
+        ) : null}
+        {progressPct > 0 ? (
+          <Progress
+            data-episode-progress
+            value={progressPct}
+            aria-hidden
+            className="absolute inset-x-0 bottom-0 z-[6] h-[3px] rounded-none bg-background/60"
+            indicatorClassName="bg-info"
+          />
+        ) : null}
         {!unaired ? (
           <EpisodeCardActions
             jellyfinUrl={jellyfinEpisodePlayHref(jellyfinUrl, episode.jellyfinItemId)}
@@ -277,6 +222,38 @@ function EpisodeCardImpl({
             audio={audio}
             onFilesChanged={onFilesChanged}
           />
+        ) : null}
+      </div>
+
+      <div className="min-w-0 space-y-1 px-0.5">
+        <strong
+          data-episode-name
+          title={episodeName}
+          className="block truncate text-[14px] font-medium leading-snug text-foreground"
+        >
+          {episodeName}
+        </strong>
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[12px] text-muted-foreground">
+          <span data-episode-badge className="font-mono tabular-nums text-foreground/80">
+            {episodeCode}
+          </span>
+          {metaTail ? (
+            <>
+              <span aria-hidden className="text-subtle-foreground">·</span>
+              <span className="tabular-nums">{metaTail}</span>
+            </>
+          ) : null}
+        </p>
+        {overview ? (
+          <p className="line-clamp-2 hidden text-[12px] leading-snug text-subtle-foreground pointer-coarse:block">
+            {overview}
+          </p>
+        ) : null}
+        {statusPill || episode.watchState ? (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {statusPill}
+            <WatchStateChip state={episode.watchState} />
+          </div>
         ) : null}
       </div>
     </li>

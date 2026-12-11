@@ -43,6 +43,7 @@ type SeasonSwitcherProps =
       itemClassName?: string;
       align?: "start" | "center" | "end";
       placeholder?: string;
+      disabled?: boolean;
     }
   | {
       variant: "pills";
@@ -68,7 +69,7 @@ export function SeasonSwitcher(props: SeasonSwitcherProps) {
     );
   }
   return (
-    <Select value={props.value ?? undefined} onValueChange={props.onValueChange}>
+    <Select value={props.value ?? undefined} onValueChange={props.onValueChange} disabled={props.disabled}>
       <SelectTrigger aria-label="Season" className={props.triggerClassName} {...props.triggerAttrs}>
         <SelectValue placeholder={props.placeholder ?? "Season"} />
       </SelectTrigger>

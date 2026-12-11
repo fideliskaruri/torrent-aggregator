@@ -9,5 +9,12 @@ export const CARD_ACTION_PILL = cn(
   "disabled:cursor-default disabled:opacity-50",
 );
 
+// Actions sit on the episode thumbnail: the primary action centered, the more-menu top-right, status chips bottom-left.
 export const CARD_ACTION_SLOT =
-  "flex shrink-0 items-center justify-end gap-1";
+  "pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1 [&>*]:pointer-events-auto";
+
+export const CARD_STATUS_SLOT =
+  "pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1 [&>*]:pointer-events-auto";
+
+export const CARD_OVERLAY_BUTTON =
+  "rounded-full bg-black/60 text-foreground ring-1 ring-white/20 backdrop-blur-sm hover:bg-black/75 hover:text-foreground";

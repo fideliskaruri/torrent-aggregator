@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SeasonSwitcher } from "@/components/tf/season-switcher";
 import { ButtonBody } from "@/components/title/button-body";
 import { useApiQuery } from "@/hooks/use-api-query";
 import { usePreferredQuality } from "@/components/title/use-preferred-quality";
@@ -65,7 +69,6 @@ export function SearchDownloadOptions({ title, pending, onDownload, onCancel }: 
   const selectedCount = selection?.length ?? eligible.length;
   const ready = loaded && (!title.isSeries || (!fetching && !readError && activeSeason !== null &&
     (selection === null || selectedCount > 0)));
-  const fieldClass = "min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm";
   const downloadLabel = title.isSeries && selection !== null
     ? `Download ${selectedCount} episode${selectedCount === 1 ? "" : "s"}` : "Download";
   async function submit() {
@@ -89,23 +92,31 @@ export function SearchDownloadOptions({ title, pending, onDownload, onCancel }: 
       }
     }}>
     <div className="grid gap-3 sm:grid-cols-2">
-      {title.isSeries && <label htmlFor={`${id}-season`} className="space-y-1 text-sm">
-        <span>Season</span>
-        <select id={`${id}-season`} aria-label={`Season for ${title.name}`} className={fieldClass}
-          value={activeSeason ?? ""} disabled={pending || !seasons.length}
-          onChange={(event) => { setSeason(Number(event.target.value)); setSelection(null); setError(null); }}>
-          {!seasons.length && <option value="">Loading seasons…</option>}
-          {seasons.map((number) => <option key={number} value={number}>{number === 0 ? "Specials" : `Season ${number}`}</option>)}
-        </select>
-      </label>}
-      <label htmlFor={`${id}-quality`} className="space-y-1 text-sm">
-        <span>Quality</span>
-        <select id={`${id}-quality`} aria-label={`Quality for ${title.name}`} className={fieldClass}
-          value={quality ?? preferredResolution} disabled={pending || !loaded}
-          onChange={(event) => setQuality(Number(event.target.value))}>
-          {QUALITY_CHOICES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-        </select>
-      </label>
+      {title.isSeries && (
+        <FormField label="Season" htmlFor={`${id}-season`}>
+          <SeasonSwitcher variant="select"
+            value={activeSeason === null ? null : String(activeSeason)}
+            onValueChange={(value) => { setSeason(Number(value)); setSelection(null); setError(null); }}
+            disabled={pending || !seasons.length}
+            placeholder={seasons.length ? "Choose a season" : "Loading seasons\u2026"}
+            triggerAttrs={{ id: `${id}-season`, "aria-label": `Season for ${title.name}` }}
+            triggerClassName="min-h-11 w-full" itemClassName="min-h-11"
+            options={seasons.map((number) => ({ value: String(number), label: number === 0 ? "Specials" : `Season ${number}` }))} />
+        </FormField>
+      )}
+      <FormField label="Quality" htmlFor={`${id}-quality`}>
+        <Select value={String(quality ?? preferredResolution)} onValueChange={(value) => setQuality(Number(value))}
+          disabled={pending || !loaded}>
+          <SelectTrigger id={`${id}-quality`} aria-label={`Quality for ${title.name}`} className="min-h-11 w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            {QUALITY_CHOICES.map((item) => (
+              <SelectItem key={item.value} value={String(item.value)} className="min-h-11">{item.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </FormField>
     </div>
     {title.isSeries && <>
       {fetching && <p role="status" className="text-sm text-muted-foreground">Loading episodes…</p>}
@@ -114,17 +125,17 @@ export function SearchDownloadOptions({ title, pending, onDownload, onCancel }: 
         <Button variant="ghost" onClick={() => { detail.refetch(); extras.refetch(); }}>Try again</Button>
       </div>}
       {!fetching && !readError && activeSeason !== null && <div className="space-y-1">
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+        <Label className="min-h-11 cursor-pointer gap-3 text-sm font-normal">
           <Checkbox checked={selection === null} disabled={pending}
             onCheckedChange={(checked) => setSelection(checked === true ? null : [])} />
           Whole season
-        </label>
+        </Label>
         {episodeNumbers.length > 0 && <div className="max-h-56 overflow-y-auto rounded-md border border-border"
           aria-label="Episodes">
           {episodeNumbers.map((number) => {
             const meta = episodeMeta.get(number);
             const available = eligible.includes(number);
-            return <label key={number} className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-sm">
+            return <Label key={number} className="min-h-11 cursor-pointer gap-3 px-3 py-2 text-sm font-normal">
               <Checkbox checked={available && (selection === null || selection.includes(number))}
                 disabled={pending || !available} onCheckedChange={(checked) => setSelection((previous) => {
                   const next = new Set(previous ?? eligible);
@@ -134,7 +145,7 @@ export function SearchDownloadOptions({ title, pending, onDownload, onCancel }: 
               <span className="min-w-0 break-words">
                 Episode {number}{meta?.name ? ` · ${meta.name}` : ""}{!available ? " · Not aired" : ""}
               </span>
-            </label>;
+            </Label>;
           })}
         </div>}
         {!episodeNumbers.length && <p className="text-xs text-muted-foreground">

@@ -469,7 +469,7 @@ body:has([role="alertdialog"][data-state="open"]) .mobile-search-dock { visibili
 
 .cv-episode-row {
   content-visibility: auto;
-  contain-intrinsic-size: auto 92px;
+  contain-intrinsic-size: auto 250px;
 }
 
 .cv-download-row {
