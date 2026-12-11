@@ -229,6 +229,8 @@ export interface TitleEpisodeMeta {
 
 /** One neighbour of this work, for the rail under the hero. */
 export interface TitleSimilar extends CatalogCardData {
+  /** ISO release date when the catalog knows one; without it a card cannot say "Date not announced". */
+  releaseDate?: string | null;
   workKey: string;
   /** Ready-made `/title/...` link, with the identity hints already attached. */
   href: string;
@@ -251,6 +253,8 @@ export interface TitleExtrasPayload {
   airedEpisodes?: Record<string, number>;
   episodes: TitleEpisodeMeta[];
   moreLikeThis: TitleSimilar[];
+  /** Further related-content rows after "More like this": franchise, similar titles, popular in genre. */
+  relatedRails?: { id: string; title: string; items: TitleSimilar[] }[];
   /** Recommendation read facts are independent from episode/detail resolution. */
   moreLikeThisProvider?: string | null;
   moreLikeThisSupported?: boolean;

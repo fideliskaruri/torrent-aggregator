@@ -1,4 +1,5 @@
 import { useParams, useSearchParams } from "react-router";
+import { CollectionView } from "@/components/title/collection-view";
 import { TitleDetail } from "@/components/title/title-detail";
 import {
   readRememberedSeason,
@@ -24,6 +25,10 @@ export default function TitlePage() {
     readCookie(REMEMBERED_SEASON_COOKIE_NAME),
     workKey,
   );
+
+  // A franchise is a list of films, not a title: it has its own view instead of the work page.
+  if (workKey.startsWith("tmdbcollection:"))
+    return <CollectionView key={workKey} collectionId={workKey.slice("tmdbcollection:".length)} fallbackName={sp.get("t")} />;
 
   return (
     <TitleDetail

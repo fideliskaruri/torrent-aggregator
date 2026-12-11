@@ -37,6 +37,7 @@ internal static class CatalogEndpoints
         app.MapGet("/api/recommendations", Recommend);
         app.MapGet("/api/title/{workKey}", Detail);
         app.MapGet("/api/title/{workKey}/extras", Extras);
+        app.MapGet("/api/collection/{id}", Collection);
         app.MapGet("/api/title/{workKey}/links", Links);
         app.MapDelete("/api/title/{workKey}/links/{provider}/{externalId}", Unlink);
         TitleReleases.Map(app);
@@ -373,6 +374,8 @@ internal static class CatalogEndpoints
         var similarWorks = extras?.Similar ?? [];
         var relatedWorks = similarWorks.AsEnumerable();
         if (extras?.PartOf is { } partOf) relatedWorks = relatedWorks.Append(partOf);
+        var rails = extras?.RelatedRails ?? [];
+        relatedWorks = relatedWorks.Concat(rails.SelectMany(r => r.Works)).DistinctBy(item => item.Work.Id);
         var actions = await CardAction.ResolveAsync(db, relatedWorks, ActorId(h), CanDownload(h), ct);
         var seasonId = w?.Seasons.FirstOrDefault(s => s.Number == season)?.Id;
         var payload = new
@@ -388,6 +391,7 @@ internal static class CatalogEndpoints
                 runtimeMin = e.RuntimeMinutes, e.StillUrl, airStamp = e.AirAt,
             }).ToArray() ?? [],
             moreLikeThis = similarWorks.Select(item => Similar(item, actions[item.Work.Id])).ToArray(),
+            relatedRails = rails.Select(r => new { r.Id, r.Title, items = r.Works.Select(item => Similar(item, actions[item.Work.Id])).ToArray() }).ToArray(),
             moreLikeThisProvider = extras?.SimilarProvider,
             moreLikeThisSupported = extras?.SimilarSupported ?? false,
             moreLikeThisComplete = extras?.SimilarComplete ?? false,
@@ -416,10 +420,23 @@ internal static class CatalogEndpoints
             if (episode!["airStamp"] is null) episode.AsObject().Remove("airStamp");
         return Json(node);
     }
+    private static async Task<IResult> Collection(string id, HttpContext h, TorrentFlowDbContext db, IMetadata metadata, CancellationToken ct)
+    {
+        var read = await metadata.CollectionAsync(id, ct);
+        var actions = await CardAction.ResolveAsync(db, read.Parts, ActorId(h), CanDownload(h), ct);
+        return Json(new
+        {
+            read.Id, read.Name, read.Overview, posterUrl = read.PosterUrl, backdropUrl = read.BackdropUrl,
+            items = read.Parts.Select(item => Similar(item, actions[item.Work.Id])).ToArray(),
+            failure = read.Failure is null ? null : new { read.Failure.Code, read.Failure.Message },
+        });
+    }
+
     private static object Similar(WorkSnapshot w, CatalogCardAction action) => new
     {
         w.Work.WorkKey, href = CatalogProjection.Href(w), title = CatalogProjection.Title(w),
         w.Work.Year, mediaType = CatalogProjection.TitleType(w), w.Work.PosterUrl, w.Work.Rating,
+        releaseDate = CatalogProjection.Release(w),
         action,
     };
 

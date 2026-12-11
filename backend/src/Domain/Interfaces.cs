@@ -24,6 +24,7 @@ public interface IMetadata
     Task<BrowseResult> BrowseAsync(BrowseQuery query, CancellationToken cancellationToken);
     Task<MetadataExtras?> ExtrasAsync(MetadataQuery query, int? season, CancellationToken cancellationToken);
     Task<BrowseRail?> RecommendAsync(ImmutableArray<string> seedWorkIds, CancellationToken cancellationToken);
+    Task<CollectionRead> CollectionAsync(string collectionId, CancellationToken cancellationToken);
     Task<MetadataResult> ChangeLinkAsync(LinkCommand command, CancellationToken cancellationToken);
     Task RefreshAsync(DateTimeOffset now, CancellationToken cancellationToken);
 }

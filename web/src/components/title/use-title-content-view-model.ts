@@ -51,6 +51,7 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
 
   const seasonCount = extras?.seasonCount ?? null;
   const similar = extras?.moreLikeThis ?? [];
+  const relatedRails = extras?.relatedRails ?? [];
   const extrasPending = extrasRequestPending({
     activeSeason,
     requestedSeason: extrasSeason,
@@ -250,6 +251,7 @@ export function useTitleContentViewModel(state: ReturnType<typeof useTitleConten
     hint,
     similar,
     similarLoading,
+  relatedRails,
     similarError,
     similarStale: extras?.moreLikeThisStale,
     similarSupported: extras?.moreLikeThisSupported,

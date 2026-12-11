@@ -179,6 +179,32 @@ internal sealed partial class Browse(IDbContextFactory<TorrentFlowDbContext> dbs
             .SelectMany(r => r.Rail!.Works).Where(NeedsHomeRelease)
             .Select(w => w.Links.First(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified).ExternalId),
             cancellationToken);
+        // A film inside its 21-day "assumed in cinemas" window with no cached release_dates would be labelled
+        // "In cinemas" by a guess even when it is already out on digital. Read those few details now (bounded,
+        // short deadline, background lane) so the label is evidence, not assumption; later loads hit the cache.
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-21);
+        var missing = presentations.Values.Where(NeedsHomeRelease).Where(w => w.Work.TheatricalAt > cutoff)
+            .Select(w => w.Links.First(l => l.Provider == "tmdb" && l.Status == LinkStatus.Verified).ExternalId)
+            .Where(id => !releaseDetails.ContainsKey(id)).Distinct().Take(12).ToArray();
+        if (missing.Length > 0)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(3));
+            var background = ProviderHttp.Background.Value;
+            try
+            {
+                ProviderHttp.Background.Value = true;
+                var fetched = await Task.WhenAll(missing.Select(async id =>
+                {
+                    try { return (Id: id, Json: (await tmdb.DetailAsync(id, WorkKind.Film, deadline.Token, false)).Json); }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    { return (Id: id, Json: (System.Text.Json.JsonElement?)null); }
+                }));
+                foreach (var (id, json) in fetched)
+                    if (json is { ValueKind: System.Text.Json.JsonValueKind.Object } read) releaseDetails[id] = read;
+            }
+            finally { ProviderHttp.Background.Value = background; }
+        }
         for (var i = 0; i < rails.Length; i++)
             if (rails[i].Rail is { } native)
                 rails[i] = (native with { Works = [.. native.Works.Select(w =>

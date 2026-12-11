@@ -106,13 +106,13 @@ internal sealed partial class Browse
         return new([], null, false, true, false, null);
     }
 
-    private static RecommendationRead ParseRecommendations(string provider, WorkKind kind, ProviderAnswer answer)
+    private static RecommendationRead ParseRecommendations(string provider, WorkKind kind, ProviderAnswer answer, string tmdbProperty = "results")
     {
         var failure = answer.Failure;
         if (provider == "anilist" && answer.Json?.Obj("errors").Items().Any() == true && failure is null)
             failure = new("invalid_recommendations", "The catalog could not complete its recommendations. Try again.", null, false);
         var container = provider == "tmdb" ? answer.Json : answer.Json?.Obj("data").Obj("Media").Obj("recommendations");
-        var property = provider == "tmdb" ? "results" : "nodes";
+        var property = provider == "tmdb" ? tmdbProperty : "nodes";
         var valid = container is { ValueKind: JsonValueKind.Object } root &&
             root.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array;
         if (!valid)
@@ -156,6 +156,7 @@ internal sealed partial class Browse
         ImmutableArray<string> directors = [];
         ImmutableArray<string> cast = [];
         WorkSnapshot? partOf = null;
+        var relatedRails = ImmutableArray<RelatedRail>.Empty;
         // Title similarity is provider-backed only. Home's generic fallback is a different task.
         var recommendationsTask = ProviderRecommendationsAsync(work, cancellationToken);
         var detailTask = primary?.Provider == "tmdb"
@@ -213,6 +214,8 @@ internal sealed partial class Browse
                     partOf = b.Build();
                 }
             }
+            if (primary is not null && work.Work.Anime != true)
+                relatedRails = await RelatedRailsAsync(work, primary.ExternalId, detail.Json, similar, cancellationToken);
         }
         var now = DateTimeOffset.UtcNow;
         var home = new[] { work.Work.DigitalAt, work.Work.PhysicalAt }.OfType<DateTimeOffset>().Order().Cast<DateTimeOffset?>().FirstOrDefault();
@@ -228,7 +231,61 @@ internal sealed partial class Browse
             Status = status,
             Directors = directors,
             Cast = cast,
+            RelatedRails = relatedRails,
         };
+    }
+
+    // Rows after "More like this": the franchise (TMDB collection), similar titles, then popular in the first genre.
+    // Two rows at most, so the page shows three rows of related content in total; titles never repeat across rows.
+    private async Task<ImmutableArray<RelatedRail>> RelatedRailsAsync(WorkSnapshot work, string tmdbId,
+        JsonElement? detail, ImmutableArray<WorkSnapshot> shown, CancellationToken ct)
+    {
+        var seedIds = ImmutableArray.Create(work.Work.Id);
+        var kind = JsonFacts.Kind(work.Work.Kind);
+        async Task<ImmutableArray<WorkSnapshot>> ReadAsync(string path, string query, string property)
+        {
+            var answer = await tmdb.GetAsync(path, query, ct, ttl: TimeSpan.FromDays(1));
+            return await StoreRecommendationsAsync(ParseRecommendations("tmdb", work.Work.Kind, answer, property).Works, seedIds, 20, ct);
+        }
+        string? collectionId = null, collectionName = null;
+        if (detail?.Obj("belongs_to_collection") is { ValueKind: JsonValueKind.Object } part)
+        {
+            collectionId = part.Text("id");
+            collectionName = part.Text("name");
+        }
+        var genre = detail?.Obj("genres").Items().FirstOrDefault();
+        var genreId = genre?.Text("id");
+        var franchiseTask = collectionId is null ? null : ReadAsync("/collection/" + collectionId, "", "parts");
+        var similarTask = ReadAsync("/" + kind + "/" + tmdbId + "/similar", "", "results");
+        var genreTask = genreId is null ? null : ReadAsync("/discover/" + kind,
+            "with_genres=" + genreId + "&sort_by=popularity.desc&vote_count.gte=300&include_adult=false", "results");
+        var seen = new HashSet<string>(shown.Select(w => w.Work.WorkKey), StringComparer.Ordinal);
+        var rails = new List<RelatedRail>();
+        void Add(string id, string title, ImmutableArray<WorkSnapshot> works)
+        {
+            var fresh = works.Where(w => seen.Add(w.Work.WorkKey)).ToImmutableArray();
+            if (!fresh.IsEmpty) rails.Add(new(id, title, fresh));
+        }
+        if (franchiseTask is not null) Add("franchise", collectionName ?? "Same franchise", await franchiseTask);
+        Add("similar", "Similar titles", await similarTask);
+        if (genreTask is not null) Add("genre", "Popular " + (genre?.Text("name") ?? "picks"), await genreTask);
+        return [.. rails.Take(2)];
+    }
+
+    internal async Task<CollectionRead> CollectionAsync(string id, CancellationToken ct)
+    {
+        if (!await tmdb.EnabledAsync(ct))
+            return new(id, "", null, null, null, [],
+                new Failure("tmdb_disabled", "Collections need a TMDB key. Add one in Settings.", null, false));
+        var answer = await tmdb.GetAsync("/collection/" + Uri.EscapeDataString(id), "", ct, ttl: TimeSpan.FromDays(1));
+        if (answer.Json is not { ValueKind: JsonValueKind.Object } root)
+            return new(id, "", null, null, null, [], answer.Failure ??
+                new Failure("collection_unavailable", "This collection could not be loaded. Try again.", null, false));
+        var read = ParseRecommendations("tmdb", WorkKind.Film, answer, "parts");
+        var parts = await StoreRecommendationsAsync(read.Works, [], 60, ct);
+        return new(id, root.Text("name") ?? "Collection", root.Text("overview"),
+            JsonFacts.Image(root.Text("poster_path"), "w500"), JsonFacts.Image(root.Text("backdrop_path"), "w1280"),
+            [.. parts.OrderBy(w => w.Work.TheatricalAt ?? DateTimeOffset.MaxValue)], read.Failure);
     }
 
     private async Task<ImmutableArray<WorkSnapshot>> LocalSimilarAsync(WorkSnapshot seed, int limit, CancellationToken ct)

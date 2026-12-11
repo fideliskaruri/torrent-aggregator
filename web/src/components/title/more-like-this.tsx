@@ -10,6 +10,16 @@ import type { TitleSimilar } from "./types";
 // Ephemeral return context, not a catalogue/history store. Bound retained entries.
 const relatedReturns = new Map<string, { href: string; left: number }>();
 
+/** The catalogue card for a related title (also used by the collection page). */
+export function similarToRailItem(item: TitleSimilar): RailItem {
+  return {
+    ...item, id: item.workKey, workKey: item.workKey,
+    subtitle: [item.year, item.mediaType].filter((value) => value != null).join(" · ") || null,
+    backdropUrl: null, availability: item.action.kind === "local" ? "ready" : null,
+    infoHash: null, watchListItemId: null, season: null, episode: null,
+  };
+}
+
 /** Provider recommendations reuse the catalogue card; title navigation has no acquisition side effect. */
 export function MoreLikeThis({
   items,
@@ -130,13 +140,7 @@ export function MoreLikeThis({
       {hasCards || pending && !needsRecovery ? <RailStrip id="title-similar" title={heading}
         itemCount={hasCards ? items.length : 10} className="py-0 sm:py-0">
         {hasCards ? items.map((item) => {
-          const card: RailItem = {
-            ...item, id: item.workKey, workKey: item.workKey,
-            subtitle: [item.year, item.mediaType].filter((value) => value != null).join(" · ") || null,
-            backdropUrl: null, availability: item.action.kind === "local" ? "ready" : null,
-            infoHash: null, watchListItemId: null, season: null, episode: null,
-          };
-          return <TitleCard key={item.workKey} item={card} presentation="artwork" actions="none" />;
+          return <TitleCard key={item.workKey} item={similarToRailItem(item)} presentation="artwork" actions="none" />;
         }) : Array.from({length: 10}, (_, index) => <TitleCardSkeleton key={index} presentation="artwork" />)}
       </RailStrip> : <h2 className="text-base font-semibold tracking-tight">{heading}</h2>}
       {recovery}

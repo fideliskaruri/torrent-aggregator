@@ -40,6 +40,7 @@ internal sealed partial class Catalog(IDbContextFactory<TorrentFlowDbContext> db
 
     public Task<BrowseResult> BrowseAsync(BrowseQuery query, CancellationToken cancellationToken) => browse.BrowseAsync(query, cancellationToken);
     public Task<MetadataExtras?> ExtrasAsync(MetadataQuery query, int? season, CancellationToken cancellationToken) => browse.ExtrasAsync(query, season, cancellationToken, ResolveAsync);
+    public Task<CollectionRead> CollectionAsync(string collectionId, CancellationToken cancellationToken) => browse.CollectionAsync(collectionId, cancellationToken);
     public Task<BrowseRail?> RecommendAsync(ImmutableArray<string> seedWorkIds, CancellationToken cancellationToken) => browse.RecommendAsync(seedWorkIds, cancellationToken);
 
     public async Task<MetadataResult> ResolveAsync(MetadataQuery query, CancellationToken cancellationToken)

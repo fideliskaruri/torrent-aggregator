@@ -1,6 +1,10 @@
+import { Download, FolderOpen, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ButtonBody } from "./button-body";
+import { canOfferSeasonGrab, type SeasonGrabStatus } from "./season-grab-state";
 import { episodeWindow } from "./episode-window";
 import { useManualDownloadDestination, type ManualDownloadContext } from "./manual-download-destination";
 import { Button } from "@/components/ui/button";
@@ -28,8 +32,10 @@ export interface EpisodeListProps {
   loadState: EpisodeListLoadState;
   busy: boolean;
   statusFor: (key: string) => TitleActionStatus;
+  seasonGrabStatus: SeasonGrabStatus;
   gated?: boolean;
   onSeasonChange: (season: number) => void;
+  onSeasonGrab: (season: number) => void;
   onAction: (action: TitleAction, label: string, resolution?: number) => void;
   onFindAnother?: (hash: string, episodeLabel: string, season: number, episode: number, packed: boolean) => void;
   onPickRelease?: (season: number, episode: number, replaceMediaFileId?: string) => void;
@@ -50,8 +56,10 @@ export function EpisodeList({
   loadState,
   busy,
   statusFor,
+  seasonGrabStatus,
   gated = false,
   onSeasonChange,
+  onSeasonGrab,
   onAction,
   onFindAnother,
   onPickRelease,
@@ -64,6 +72,9 @@ export function EpisodeList({
   const window = episodeWindow(episodes, range.season === season ? range.page : 0);
 
   const view = episodeListView(loadState, episodes.length);
+  const showSeasonGrab = !gated && canOfferSeasonGrab(season);
+  const seasonDownloadCanRun =
+    showSeasonGrab && seasonGrabStatus.status !== "pending" && seasonGrabStatus.status !== "done";
   const totalEpisodes = Math.max(episodeTotal ?? 0, episodes.length);
   const ownedCount = episodes.filter((ep) =>
     isTitleOnDisk({
@@ -87,7 +98,7 @@ export function EpisodeList({
 
   return (
     <section aria-labelledby="title-episodes-heading" data-title-episodes>
-      {seasons.length > 1 || season != null ? (
+      {seasons.length > 1 || showSeasonGrab || season != null ? (
         <div
           data-season-toolbar
           className="sticky top-[calc(var(--header-h)+var(--mobile-tabs-h))] z-20 flex flex-wrap items-center gap-x-3 gap-y-2 bg-background py-2 md:top-[var(--header-h)]"
@@ -159,6 +170,42 @@ export function EpisodeList({
                   className="h-1.5 w-16 bg-muted"
                   indicatorClassName="bg-brand"
                 />
+              ) : null}
+            </div>
+          ) : null}
+
+          {showSeasonGrab && canDownload && season != null ? (
+            <div className="ml-auto flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                data-season-grab
+                data-action="download"
+                aria-busy={seasonGrabStatus.status === "pending" || undefined}
+                disabled={!seasonDownloadCanRun}
+                onClick={() => {
+                  if (season != null) onSeasonGrab(season);
+                }}
+                className="relative min-h-[44px] w-auto lg:min-h-0"
+              >
+                <ButtonBody pending={seasonGrabStatus.status === "pending"} icon={<Download aria-hidden />}>
+                  Download season
+                </ButtonBody>
+              </Button>
+              {manualDownload && seasonDownloadCanRun ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="icon-lg" className="size-11"
+                      aria-label={`Download options for season ${season}`} data-season-download-options>
+                      <MoreHorizontal aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem data-season-download-to onSelect={() => manual.open({ season, episode: null })}>
+                      <FolderOpen aria-hidden />Download season to…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ) : null}
             </div>
           ) : null}

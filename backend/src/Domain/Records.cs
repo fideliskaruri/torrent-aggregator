@@ -557,6 +557,9 @@ public sealed record CatalogResult(ImmutableArray<WorkSnapshot> Works, bool Part
 public sealed record BrowseQuery(string Type, string? Genre, string? UserId);
 public sealed record BrowseRail(string Id, string Title, ImmutableArray<WorkSnapshot> Works);
 public sealed record BrowseResult(ImmutableArray<BrowseRail> Rails, bool Stale);
+public sealed record RelatedRail(string Id, string Title, ImmutableArray<WorkSnapshot> Works);
+public sealed record CollectionRead(string Id, string Name, string? Overview, string? PosterUrl, string? BackdropUrl,
+    ImmutableArray<WorkSnapshot> Parts, Failure? Failure);
 public sealed record MetadataExtras(WorkSnapshot Work, string? SeasonId,
     ImmutableArray<WorkSnapshot> Similar, WorkSnapshot? PartOf, int? VoteCount,
     string? Certification, bool Resolved, bool InTheatricalWindow,
@@ -571,6 +574,8 @@ public sealed record MetadataExtras(WorkSnapshot Work, string? SeasonId,
     public string? Status { get; init; }
     public ImmutableArray<string> Directors { get; init; } = [];
     public ImmutableArray<string> Cast { get; init; } = [];
+    /// <summary>Extra "similar content" rows after the recommendations: franchise, similar titles, popular in genre.</summary>
+    public ImmutableArray<RelatedRail> RelatedRails { get; init; } = [];
 }
 public sealed record LinkCommand(string WorkId, string LinkId, bool Reject, long ExpectedWorkVersion);
 public sealed record RawRelease(string Name, string Hash, long? Bytes, int? ListedSeeders,
