@@ -8,6 +8,7 @@ import { ownedAvailability, ownedLabel } from "./owned-state";
 import { Progress } from "@/components/ui/progress";
 import { formatRuntimeMinutes } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { PROGRESS_GLIDE } from "@/app/downloads/transfer-progress";
 import { useCapabilities } from "@/lib/capabilities";
 import { useFeatures } from "@/lib/features";
 import { openMediaFile } from "@/lib/open-download";
@@ -185,7 +186,7 @@ function EpisodeCardImpl({
             value={progressPct}
             aria-hidden
             className="absolute inset-x-0 bottom-0 z-[6] h-[3px] rounded-none bg-background/60"
-            indicatorClassName="bg-info"
+            indicatorClassName={cn("bg-info", PROGRESS_GLIDE)}
           />
         ) : null}
         {!unaired ? (

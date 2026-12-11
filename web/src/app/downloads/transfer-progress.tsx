@@ -2,6 +2,9 @@ import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 import type { DownloadStatus } from "./types";
 
+/** Updates arrive about once a second: glide linearly across that second instead of jumping in 200 ms then idling, and fade colour changes. */
+export const PROGRESS_GLIDE = "transition-[transform,background-color] duration-1000 ease-linear motion-reduce:transition-none";
+
 /** The fill colour of every transfer bar: done, failed, waiting or moving. */
 export function transferBarTone(status: DownloadStatus, failing = false): string {
   return status === "ready"
@@ -45,7 +48,7 @@ export function TransferProgress({
           size === "mini" ? "h-[3px] w-10 shrink-0 bg-white/[0.1]" : "h-[3px] min-w-24 flex-1 bg-white/[0.1]",
           barClassName,
         )}
-        indicatorClassName={tone}
+        indicatorClassName={cn(tone, PROGRESS_GLIDE)}
       />
       {showPercent ? (
         <span className="shrink-0 text-[12px] tabular-nums text-subtle-foreground">{percent}%</span>
