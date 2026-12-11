@@ -17,7 +17,7 @@ import { formatAirDate, isUnaired, type EpisodeRowModel } from "./merge-extras";
 import { type TitleAction, type TitleActionStatus } from "./title-actions";
 import { EpisodeCardActions } from "./episode-card-actions";
 import type { ManualDownloadContext } from "./manual-download-destination";
-import { CARD_WIDTH } from "./episode-card-layout";
+import { CARD_CAPTION, CARD_WIDTH } from "./episode-card-layout";
 import { titleDownloadPresentation, titlePlayableMediaFileId } from "./title-download-state";
 import { audioCheck, audioCheckLabel } from "@/lib/library/audio-check";
 
@@ -175,8 +175,9 @@ function EpisodeCardImpl({
           </span>
         )}
         {overview ? (
-          <div className="pointer-events-none absolute inset-0 z-[5] flex items-end overflow-hidden bg-gradient-to-t from-black/90 via-black/55 to-black/25 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:hidden">
-            <p data-episode-overview className="line-clamp-2 px-3 pb-3 text-[12px] leading-snug text-white/90 sm:line-clamp-3">
+          <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden bg-gradient-to-t from-black/90 via-black/55 to-black/25 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:hidden">
+            {/* Anchored to a fixed band under the centred action, so every description starts on the same line and long ones are cut off. */}
+            <p data-episode-overview className="absolute inset-x-0 bottom-0 h-[35%] overflow-hidden px-3 pt-1 text-[12px] leading-snug text-white/90 line-clamp-2 sm:line-clamp-3">
               {overview}
             </p>
           </div>
@@ -224,7 +225,7 @@ function EpisodeCardImpl({
         ) : null}
       </div>
 
-      <div className="min-w-0 space-y-1 p-3">
+      <div className={cn("min-w-0 space-y-1 p-3", CARD_CAPTION)}>
         <strong
           data-episode-name
           title={episodeName}
@@ -248,12 +249,10 @@ function EpisodeCardImpl({
             {overview}
           </p>
         ) : null}
-        {statusPill || episode.watchState ? (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {statusPill}
-            <WatchStateChip state={episode.watchState} />
-          </div>
-        ) : null}
+        <div className="flex min-h-6 flex-wrap items-center gap-1.5 pt-0.5">
+          {statusPill}
+          <WatchStateChip state={episode.watchState} />
+        </div>
       </div>
     </li>
   );

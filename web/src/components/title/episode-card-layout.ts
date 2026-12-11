@@ -3,6 +3,9 @@ import { cn } from "@/lib/utils";
 // Rail card: a phone shows most of one card (the next peeks in), larger screens a fixed 340px card.
 export const CARD_WIDTH = "w-[85%] shrink-0 snap-start sm:w-[340px]";
 
+// The caption box under the thumbnail has one fixed height (taller on touch, where the description shows inline), so a card is the same size loading, loaded, with or without a badge.
+export const CARD_CAPTION = "h-24 overflow-hidden pointer-coarse:h-36";
+
 export const CARD_ACTION_PILL = cn(
   "h-11 gap-1 rounded-full border-foreground/14 dark:border-foreground/14",
   "bg-background/86 text-foreground shadow-sm backdrop-blur-sm dark:bg-background/86",

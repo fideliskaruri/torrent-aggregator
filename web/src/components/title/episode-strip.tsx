@@ -9,7 +9,7 @@ import { type TitleAction, type TitleActionStatus } from "./title-actions";
 import { EpisodeCard } from "./episode-card";
 import type { ManualDownloadContext } from "./manual-download-destination";
 import { episodeIntentKey } from "./episode-key";
-import { CARD_WIDTH } from "./episode-card-layout";
+import { CARD_CAPTION, CARD_WIDTH } from "./episode-card-layout";
 
 export function EpisodeStrip({
   jellyfinUrl,
@@ -142,27 +142,20 @@ function EpisodeSkeletonGrid({
   count: number;
   label: string;
 }) {
+  // Same RailStrip wrapper and the same card box as a real EpisodeCard (see CARD_CAPTION), so nothing moves when episodes load.
   return (
-    <div
-      className="mt-3"
-      data-episode-skeletons
-      aria-busy="true"
-      aria-label={label}
-    >
-      <ul
-        className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 xl:grid-cols-3"
-        aria-label={label}
-      >
+    <div data-episode-skeletons aria-busy="true" aria-label={label}>
+      <RailStrip id="episodes" title={<span className="sr-only">Episodes</span>} itemCount={count} className="py-0 sm:py-0">
         {Array.from({ length: count }, (_, i) => (
-          <li key={i} className={cn("flex flex-col gap-2.5", CARD_WIDTH)} data-episode-skeleton>
-            <Skeleton className="aspect-video w-full rounded-xl" />
-            <span className="space-y-2 px-0.5">
+          <li key={i} className={cn("surface relative flex min-w-0 flex-col overflow-hidden p-0", CARD_WIDTH)} data-episode-skeleton>
+            <Skeleton className="aspect-video w-full rounded-none" />
+            <span className={cn("block space-y-2 p-3", CARD_CAPTION)}>
               <Skeleton className="h-4 w-3/4 rounded" />
               <Skeleton className="h-3 w-1/2 rounded" />
             </span>
           </li>
         ))}
-      </ul>
+      </RailStrip>
     </div>
   );
 }
