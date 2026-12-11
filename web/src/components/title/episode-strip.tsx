@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { RailStrip } from "@/components/browse/rail";
 import type { WantedAction } from "@/components/wanted/wanted-actions";
 import { type EpisodeRowModel } from "./merge-extras";
 import { EMPTY_EPISODES_COPY, type EpisodeListView } from "./episode-list-state";
@@ -97,10 +98,8 @@ export function EpisodeStrip({
         </p>
       ) : (
         <>
-          <ul
-            data-episode-strip
-            className="mt-3 grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 xl:grid-cols-3"
-          >
+          <RailStrip id="episodes" title={<span className="sr-only">Episodes</span>} itemCount={episodes.length}
+            className="py-0 sm:py-0">
             {episodes.map((episode) => (
               <EpisodeCard
                 jellyfinUrl={jellyfinUrl}
@@ -119,7 +118,7 @@ export function EpisodeStrip({
                 onFilesChanged={onFilesChanged}
               />
             ))}
-          </ul>
+          </RailStrip>
           {truncated ? (
             <p className="mt-2 text-[12px] text-subtle-foreground">
               Some episodes could not be loaded.

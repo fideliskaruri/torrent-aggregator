@@ -160,11 +160,11 @@ function EpisodeCardImpl({
       data-episode-row
       data-episode={episode.episode}
       data-availability={ownedState?.state ?? episode.availability ?? "unresolved"}
-      className={cn("cv-episode-row group relative flex min-w-0 flex-col gap-2.5", CARD_WIDTH)}
+      className={cn("group surface relative flex min-w-0 flex-col overflow-hidden p-0", CARD_WIDTH)}
     >
       <div
         data-episode-still
-        className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/[0.07] bg-muted"
+        className="relative aspect-video w-full overflow-hidden bg-muted"
       >
         {meta?.stillUrl ? (
           <EpisodeStillImage src={meta.stillUrl} title={episodeName} />
@@ -225,7 +225,7 @@ function EpisodeCardImpl({
         ) : null}
       </div>
 
-      <div className="min-w-0 space-y-1 px-0.5">
+      <div className="min-w-0 space-y-1 p-3">
         <strong
           data-episode-name
           title={episodeName}
