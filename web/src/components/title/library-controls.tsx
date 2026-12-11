@@ -7,6 +7,7 @@ import {
   stopTitleAutomation,
   type SavedMembershipReply,
 } from "@/lib/api/watchlist";
+import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { toast } from "@/lib/toast";
 import { ConfirmDialog } from "@/components/tf/confirm-dialog";
@@ -455,6 +456,48 @@ export function useLibraryControls({
     </>
   ) : null;
 
+  // The same two actions as the menu items, as always-visible icon buttons (series heroes have no "..." menu).
+  // The spinner takes the icon's place, so a button never changes size while it works.
+  const iconActions = available ? (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="icon-lg"
+        className="size-11 shrink-0"
+        data-title-save={!saved || undefined}
+        data-title-remove={saved || undefined}
+        disabled={membershipDisabled}
+        aria-busy={membershipBusy || undefined}
+        aria-label={saved ? "Remove from Watchlist" : "Save to Watchlist"}
+        title={saved ? "Remove from Watchlist" : "Save to Watchlist"}
+        onClick={() => {
+          if (saved) chooseRemoval();
+          else save();
+        }}
+      >
+        {membershipBusy ? <Loader2 className="animate-spin" aria-hidden /> : membershipIcon}
+      </Button>
+      {canOfferAutomation ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-lg"
+          className="size-11 shrink-0"
+          data-title-enable={!facts.enabled || undefined}
+          data-title-stop={facts.enabled || undefined}
+          disabled={automationDisabled}
+          aria-busy={automationBusy || undefined}
+          aria-label={automationLabel}
+          title={facts.enabled ? "Stops new automatic downloads. Queued downloads and files are kept." : automationLabel}
+          onClick={() => chooseAutomation()}
+        >
+          {automationBusy ? <Loader2 className="animate-spin" aria-hidden /> : automationIcon}
+        </Button>
+      ) : null}
+    </>
+  ) : null;
+
   const dialogs = (
     <>
       <LibraryAddDialog
@@ -508,5 +551,5 @@ export function useLibraryControls({
       </p>
     ) : null;
 
-  return { hasItems: available, menuItems, dialogs, errorBanner };
+  return { hasItems: available, menuItems, iconActions, dialogs, errorBanner };
 }

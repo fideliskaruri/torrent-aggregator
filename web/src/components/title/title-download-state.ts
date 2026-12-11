@@ -14,6 +14,11 @@ export function storageWaitLabel(
   return null;
 }
 
+/** Every short label the main Download button shows; it is sized to the longest so changing state never resizes it. */
+export const DOWNLOAD_BUTTON_LABELS = [
+  "Download", "Retry download", "Checking files", "Downloading 100%", "Looking", "Queued #99", "Pick a source", "Downloaded",
+] as const;
+
 export type TitleDownloadVisualState =
   | "download"
   | "retry"

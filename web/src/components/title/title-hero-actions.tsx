@@ -1,3 +1,4 @@
+import { DOWNLOAD_BUTTON_LABELS } from "./title-download-state";
 import {
   CheckCircle2,
   Download,
@@ -306,7 +307,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
               onClick={() => onAction(downloadAction, DOWNLOAD_KEY, title)}
               className="relative min-h-11 min-w-0 flex-1 md:min-w-[9rem] md:flex-none"
             >
-              <ButtonBody
+              <ButtonBody reserve={DOWNLOAD_BUTTON_LABELS}
                 pending={downloadStatus === "pending"}
                 icon={
                   titleTransfer?.state === "looking" ? (
@@ -337,27 +338,6 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
             className="min-h-11 min-w-0 flex-1 md:flex-none"
             data-title-play-jellyfin
           />
-        ) : canGrabActiveSeason && activeSeason != null ? (
-          <Button
-            type="button"
-            size="lg"
-            data-title-primary
-            data-season-hero-grab
-            aria-label={`Download season ${activeSeason}, ${title}`}
-            aria-busy={seriesSeasonGrabBusy || undefined}
-            disabled={seriesSeasonGrabDisabled}
-            onClick={() => requestSeasonGrab(activeSeason)}
-            className="relative min-h-11 min-w-0 flex-1 md:min-w-[11rem] md:flex-none"
-          >
-            <ButtonBody
-              pending={seriesSeasonGrabBusy}
-              icon={<Download aria-hidden />}
-            >
-              {activeSeasonGrabStatus.status === "done"
-                ? `Season ${activeSeason} queued`
-                : `Download season ${activeSeason}`}
-            </ButtonBody>
-          </Button>
         ) : discoverEpisodes && !gated && caps.canDownload ? (
           <Button
             type="button"
@@ -379,8 +359,51 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
           </Button>
         ) : null}
 
+        {/* Series: the actions that used to hide in the "..." menu are visible icon buttons. */}
+        {payload.isSeries ? (
+          <div className="flex shrink-0 items-center gap-2" data-title-series-actions>
+            {offerAllSeasons ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-lg"
+                className="size-11 shrink-0"
+                data-title-download-all-seasons
+                disabled={allSeasonsGrabbing}
+                aria-busy={allSeasonsGrabbing || undefined}
+                aria-label={`Download all seasons (${realSeasons.length})`}
+                title={`Download all seasons (${realSeasons.length})`}
+                onClick={() => requestAllSeasonsGrab(realSeasons)}
+              >
+                {allSeasonsGrabbing ? <Loader2 className="animate-spin" aria-hidden /> : <Layers aria-hidden />}
+              </Button>
+            ) : null}
+            {canGrabActiveSeason && activeSeason != null ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-lg"
+                className="size-11 shrink-0"
+                data-title-download-season-to
+                aria-label={`Download season ${activeSeason} to a folder`}
+                title={`Download season ${activeSeason} to a folder\u2026`}
+                onClick={() => manualDownload.open({ season: activeSeason, episode: null })}
+              >
+                <FolderOpen aria-hidden />
+              </Button>
+            ) : null}
+            {!seriesPrimaryIsPlay && playUrl ? (
+              <Button asChild variant="outline" size="icon-lg" className="size-11 shrink-0" data-title-play-jellyfin-menu>
+                <a href={playUrl} target="_blank" rel="noopener noreferrer" aria-label="Play in Jellyfin" title="Play in Jellyfin">
+                  <ExternalLink aria-hidden />
+                </a>
+              </Button>
+            ) : null}
+            {caps.canManage ? libraryControls.iconActions : null}
+          </div>
+        ) : null}
         {/* ONE Overflow (…) DropdownMenu */}
-        {showOverflowMenu ? (
+        {showOverflowMenu && !payload.isSeries ? (
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
               <Button
