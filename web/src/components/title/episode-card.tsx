@@ -174,14 +174,12 @@ function EpisodeCardImpl({
           </span>
         )}
         {overview ? (
-          <p
-            data-episode-overview
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] line-clamp-4 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-3 pb-2.5 pt-12 text-[12px] leading-snug text-white/90 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:hidden"
-          >
-            {overview}
-          </p>
-        ) : null}
-        {progressPct > 0 ? (
+          <div className="pointer-events-none absolute inset-0 z-[5] flex items-end overflow-hidden bg-gradient-to-t from-black/90 via-black/55 to-black/25 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:hidden">
+            <p data-episode-overview className="line-clamp-2 px-3 pb-3 text-[12px] leading-snug text-white/90 sm:line-clamp-3">
+              {overview}
+            </p>
+          </div>
+        ) : null}        {progressPct > 0 ? (
           <Progress
             data-episode-progress
             value={progressPct}
