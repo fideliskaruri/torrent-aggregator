@@ -1,7 +1,6 @@
-import { Download, FolderOpen, MoreHorizontal } from "lucide-react";
+import { Download, FolderOpen, Layers, Loader2, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Progress } from "@/components/ui/progress";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ButtonBody } from "./button-body";
 import { canOfferSeasonGrab, type SeasonGrabStatus } from "./season-grab-state";
@@ -36,6 +35,8 @@ export interface EpisodeListProps {
   gated?: boolean;
   onSeasonChange: (season: number) => void;
   onSeasonGrab: (season: number) => void;
+  onAllSeasonsGrab?: (seasons: number[]) => void;
+  allSeasonsGrabbing?: boolean;
   onAction: (action: TitleAction, label: string, resolution?: number) => void;
   onFindAnother?: (hash: string, episodeLabel: string, season: number, episode: number, packed: boolean) => void;
   onPickRelease?: (season: number, episode: number, replaceMediaFileId?: string) => void;
@@ -60,6 +61,8 @@ export function EpisodeList({
   gated = false,
   onSeasonChange,
   onSeasonGrab,
+  onAllSeasonsGrab,
+  allSeasonsGrabbing = false,
   onAction,
   onFindAnother,
   onPickRelease,
@@ -75,6 +78,8 @@ export function EpisodeList({
   const showSeasonGrab = !gated && canOfferSeasonGrab(season);
   const seasonDownloadCanRun =
     showSeasonGrab && seasonGrabStatus.status !== "pending" && seasonGrabStatus.status !== "done";
+  const realSeasons = seasons.map((s) => s.season).filter((n) => Number.isInteger(n) && n >= 1);
+  const offerAllSeasons = canDownload && !gated && realSeasons.length > 1 && onAllSeasonsGrab != null;
   const totalEpisodes = Math.max(episodeTotal ?? 0, episodes.length);
   const ownedCount = episodes.filter((ep) =>
     isTitleOnDisk({
@@ -85,10 +90,6 @@ export function EpisodeList({
   ).length;
   const seasonMeta = season != null ? seasons.find((s) => s.season === season) : null;
   const effectiveOwned = Math.max(ownedCount, seasonMeta?.downloadedEpisodes ?? 0);
-  const ownedPct =
-    totalEpisodes > 0
-      ? Math.min(100, Math.round((effectiveOwned / totalEpisodes) * 100))
-      : 0;
   const seasonCountLabel =
     season != null
       ? totalEpisodes > 0 && loadState.status === "ready"
@@ -137,7 +138,7 @@ export function EpisodeList({
               value={String(window.page)}
               onValueChange={(value) => setRange({ season, page: Number(value) })}
             >
-              <SelectTrigger aria-label="Episode range" data-episode-range className="min-h-11 w-auto shrink-0 bg-card">
+              <SelectTrigger aria-label="Episode range" data-episode-range className="w-auto shrink-0 bg-card">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="start">
@@ -163,14 +164,6 @@ export function EpisodeList({
               >
                 {seasonCountLabel}
               </p>
-              {totalEpisodes > 0 && loadState.status === "ready" && effectiveOwned > 0 ? (
-                <Progress
-                  value={ownedPct}
-                  aria-label={`Season ${season ?? ""} progress: ${effectiveOwned} of ${totalEpisodes} owned`}
-                  className="h-1.5 w-16 bg-muted"
-                  indicatorClassName="bg-brand"
-                />
-              ) : null}
             </div>
           ) : null}
 
@@ -178,7 +171,6 @@ export function EpisodeList({
             <div className="ml-auto flex items-center justify-end gap-2">
               <Button
                 type="button"
-                size="sm"
                 data-season-grab
                 data-action="download"
                 aria-busy={seasonGrabStatus.status === "pending" || undefined}
@@ -186,24 +178,32 @@ export function EpisodeList({
                 onClick={() => {
                   if (season != null) onSeasonGrab(season);
                 }}
-                className="relative min-h-[44px] w-auto lg:min-h-0"
+                className="relative w-auto"
               >
                 <ButtonBody pending={seasonGrabStatus.status === "pending"} icon={<Download aria-hidden />}>
                   Download season
                 </ButtonBody>
               </Button>
-              {manualDownload && seasonDownloadCanRun ? (
+              {(manualDownload && seasonDownloadCanRun) || offerAllSeasons ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" size="icon-lg" className="size-11"
+                    <Button type="button" variant="outline" size="icon"
                       aria-label={`Download options for season ${season}`} data-season-download-options>
                       <MoreHorizontal aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
+                    {offerAllSeasons ? (
+                      <DropdownMenuItem data-season-download-all disabled={allSeasonsGrabbing} onSelect={() => onAllSeasonsGrab?.(realSeasons)}>
+                        {allSeasonsGrabbing ? <Loader2 className="animate-spin" aria-hidden /> : <Layers aria-hidden />}
+                        Download all seasons ({realSeasons.length})
+                      </DropdownMenuItem>
+                    ) : null}
+                    {manualDownload && seasonDownloadCanRun ? (
                     <DropdownMenuItem data-season-download-to onSelect={() => manual.open({ season, episode: null })}>
                       <FolderOpen aria-hidden />Download season to…
                     </DropdownMenuItem>
+                    ) : null}
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}

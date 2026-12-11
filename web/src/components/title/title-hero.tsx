@@ -82,6 +82,23 @@ export function TitleHero({ model }: { model: TitleContentViewModel }) {
                     priority
                   />
                 )}
+                {/* Every status for the title lives on the poster: release gate, airing status, watch state. */}
+                <div
+                  className="pointer-events-none absolute left-1.5 top-1.5 z-[1] flex max-w-[calc(100%-0.75rem)] flex-col items-start gap-1 [&>*]:pointer-events-auto"
+                  data-title-poster-chips
+                >
+                  {gated ? <ReleaseGateChip gate={releaseGate} data-title-coming className="bg-card/90 backdrop-blur-sm" /> : null}
+                  {payload.isSeries ? (
+                    <AiringStatusBadge
+                      status={extras?.status}
+                      hasUpcomingEpisode={hasUpcomingEpisode}
+                      className="h-6 bg-card/90 px-2 text-[11px] backdrop-blur-sm"
+                    />
+                  ) : null}
+                  <WatchStateChip state={payload.watchState} nextUp={payload.jellyfinNextUp}
+                    href={nextUpHref(payload.jellyfin?.playUrl, payload.jellyfinNextUp)}
+                    className="h-6 rounded-full bg-card/90 px-2 backdrop-blur-sm" />
+                </div>
               </div>
             </div>
 
@@ -110,9 +127,6 @@ export function TitleHero({ model }: { model: TitleContentViewModel }) {
                   "mt-3 flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-2",
                 )}
               >
-                {gated ? (
-                  <ReleaseGateChip gate={releaseGate} data-title-coming />
-                ) : null}
                 <RatingMetaLine
                   rating={metaScore.rating}
                   voteCount={metaScore.voteCount}
@@ -122,15 +136,6 @@ export function TitleHero({ model }: { model: TitleContentViewModel }) {
                   seasonCount={seasonCount}
                   runtimeLabel={runtimeLabel}
                 />
-                {payload.isSeries ? (
-                  <AiringStatusBadge
-                    status={extras?.status}
-                    hasUpcomingEpisode={hasUpcomingEpisode}
-                  />
-                ) : null}
-                <WatchStateChip state={payload.watchState} nextUp={payload.jellyfinNextUp}
-                  href={nextUpHref(payload.jellyfin?.playUrl, payload.jellyfinNextUp)}
-                  className="mt-2 h-7 rounded-full bg-background/60 px-2.5" />
               </div>
 
 

@@ -18,7 +18,7 @@ import type { WantedAction } from "@/components/wanted/wanted-actions";
 import type { EpisodeRowModel } from "./merge-extras";
 import type { TitleAction,TitleActionStatus } from "./title-actions";
 import type { TitleDownloadPresentation } from "./title-download-state";
-import { CARD_ACTION_PILL,CARD_ACTION_SLOT,CARD_STATUS_SLOT } from "./episode-card-layout";
+import { CARD_ACTION_PILL,CARD_ACTION_SLOT,CARD_CORNER_SLOT,CARD_STATUS_SLOT } from "./episode-card-layout";
 import { useAudioCheckActions } from "./audio-check-notice";
 import type { AudioCheck } from "@/lib/library/audio-check";
 
@@ -128,6 +128,7 @@ export function EpisodeCardActions({
   presentation,
   audio,
   onFilesChanged,
+  chips,
 }: {
   jellyfinUrl?: string | null;
   scopeIdentity?: string;
@@ -155,6 +156,8 @@ export function EpisodeCardActions({
   presentation: TitleDownloadPresentation;
   audio: AudioCheck;
   onFilesChanged?: () => void;
+  /** Status badges shown in the top-left corner beside the acquire action. */
+  chips?: ReactNode;
 }) {
   const audioActions = useAudioCheckActions(audio, episode.label, onFilesChanged ?? (() => undefined));
   const panels = useContextPanels();
@@ -220,9 +223,53 @@ export function EpisodeCardActions({
   const menuIdentity = `${scopeIdentity ?? episode.label}:${episode.season}:${episode.episode}:${episode.owned?.mediaFileId ?? "unowned"}`;
   const moreMenu = <MoreMenu label={episode.label} identity={menuIdentity} items={menuItems} />;
 
+  const mode = canOpen || jellyfinUrl ? "play"
+    : ownedText && episode.owned ? "owned"
+    : canDownload && canPickRelease ? "pick"
+    : canDownload ? "download"
+    : available ? "available" : "none";
+  const acquire = mode === "pick" ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-lg"
+      data-episode-action
+      data-action="pick-release"
+      aria-label={`${PICK_RELEASE_LABEL}, ${episode.label}`}
+      title={downloadDisplayLabel}
+      onClick={(event) => {
+        event.stopPropagation();
+        onPickRelease?.(episode.season, episode.episode);
+      }}
+      className={cn(CARD_ACTION_PILL, "w-auto px-3.5 text-[12px]")}
+    >
+      <Search aria-hidden />
+      Pick
+    </Button>
+  ) : mode === "download" ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-lg"
+      data-episode-action
+      data-action="download"
+      data-action-kind={downloadAction.kind}
+      aria-label={`${downloadDisplayLabel}, ${episode.label}`}
+      aria-busy={downloadStatus === "pending" || undefined}
+      disabled={!downloadCanRun}
+      onClick={(event) => {
+        event.stopPropagation();
+        onAction(downloadAction, episode.label);
+      }}
+      className={cn(CARD_ACTION_PILL, transfer?.status === "downloading" ? "w-auto px-3 text-info" : "w-11")}
+    >
+      <DownloadGlyph presentation={presentation} />
+    </Button>
+  ) : null;
+
   return (
     <>
-      {canOpen || jellyfinUrl ? (
+      {mode === "play" ? (
         <span className={CARD_ACTION_SLOT}>
           <MediaPlayButton
             name={episode.label}
@@ -238,67 +285,25 @@ export function EpisodeCardActions({
           />
           {moreMenu}
         </span>
-      ) : ownedText && episode.owned ? (
-        <span className={CARD_STATUS_SLOT}>
-          <OwnedQuality
-            variant="row"
-            owned={episode.owned}
-            showRecovery={canDownload}
-            pillClassName={CARD_ACTION_PILL}
-          />
-          {moreMenu}
-        </span>
-      ) : canDownload && canPickRelease ? (
-        <span className={CARD_ACTION_SLOT}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-lg"
-            data-episode-action
-            data-action="pick-release"
-            aria-label={`${PICK_RELEASE_LABEL}, ${episode.label}`}
-            title={downloadDisplayLabel}
-            onClick={(event) => {
-              event.stopPropagation();
-              onPickRelease?.(episode.season, episode.episode);
-            }}
-            className={cn(CARD_ACTION_PILL, "w-auto px-3.5 text-[12px]")}
-          >
-            <Search aria-hidden />
-            Pick
-          </Button>
-          {moreMenu}
-        </span>
-      ) : canDownload ? (
-        <span className={CARD_ACTION_SLOT}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-lg"
-            data-episode-action
-            data-action="download"
-            data-action-kind={downloadAction.kind}
-            aria-label={`${downloadDisplayLabel}, ${episode.label}`}
-            aria-busy={downloadStatus === "pending" || undefined}
-            disabled={!downloadCanRun}
-            onClick={(event) => {
-              event.stopPropagation();
-              onAction(downloadAction, episode.label);
-            }}
-            className={cn(
-              CARD_ACTION_PILL,
-              transfer?.status === "downloading"
-                ? "w-auto px-3 text-info"
-                : "w-12",
-            )}
-          >
-            <DownloadGlyph presentation={presentation} />
-          </Button>
-          {moreMenu}
-        </span>
-      ) : available ? (
+      ) : null}
+      {mode === "owned" && episode.owned ? (
+        <>
+          <span className={CARD_STATUS_SLOT}>
+            <OwnedQuality variant="row" owned={episode.owned} showRecovery={canDownload} pillClassName={CARD_ACTION_PILL} />
+          </span>
+          <span className={CARD_ACTION_SLOT}>{moreMenu}</span>
+        </>
+      ) : null}
+      {mode === "pick" || mode === "download" ? <span className={CARD_ACTION_SLOT}>{moreMenu}</span> : null}
+      {mode === "available" ? (
         <span className={CARD_STATUS_SLOT}>
           <AvailabilityChip state="ready" data-episode-available />
+        </span>
+      ) : null}
+      {acquire || chips ? (
+        <span className={CARD_CORNER_SLOT}>
+          {acquire}
+          {chips}
         </span>
       ) : null}
       {audioActions.dialog}

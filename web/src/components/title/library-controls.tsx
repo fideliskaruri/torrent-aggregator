@@ -1,6 +1,6 @@
 /** Saved membership, optional automation and owned files are independent facts. */
 import { useLayoutEffect, useRef, useState } from "react";
-import { BellPlus, Bookmark, BookmarkCheck, Loader2, Pause } from "lucide-react";
+import { BookmarkCheck, BookmarkPlus, CloudDownload, CloudOff, Loader2 } from "lucide-react";
 import { send as apiSend, type ApiResponse } from "@/lib/api";
 import {
   removeSavedWatchlistItem,
@@ -398,12 +398,12 @@ export function useLibraryControls({
   const membershipIcon = saved ? (
     <BookmarkCheck aria-hidden />
   ) : (
-    <Bookmark aria-hidden />
+    <BookmarkPlus aria-hidden />
   );
   const automationIcon = facts.enabled ? (
-    <Pause aria-hidden />
+    <CloudOff aria-hidden />
   ) : (
-    <BellPlus aria-hidden />
+    <CloudDownload aria-hidden />
   );
   const membershipBusy =
     action === "save" || (action === "remove" && !confirmingRemove);
@@ -464,7 +464,7 @@ export function useLibraryControls({
         type="button"
         variant="outline"
         size="icon-lg"
-        className="size-11 shrink-0"
+        className="shrink-0"
         data-title-save={!saved || undefined}
         data-title-remove={saved || undefined}
         disabled={membershipDisabled}
@@ -483,7 +483,7 @@ export function useLibraryControls({
           type="button"
           variant="outline"
           size="icon-lg"
-          className="size-11 shrink-0"
+          className="shrink-0"
           data-title-enable={!facts.enabled || undefined}
           data-title-stop={facts.enabled || undefined}
           disabled={automationDisabled}

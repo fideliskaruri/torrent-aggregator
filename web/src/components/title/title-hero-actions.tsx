@@ -362,38 +362,8 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
         {/* Series: the actions that used to hide in the "..." menu are visible icon buttons. */}
         {payload.isSeries ? (
           <div className="flex shrink-0 items-center gap-2" data-title-series-actions>
-            {offerAllSeasons ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-lg"
-                className="size-11 shrink-0"
-                data-title-download-all-seasons
-                disabled={allSeasonsGrabbing}
-                aria-busy={allSeasonsGrabbing || undefined}
-                aria-label={`Download all seasons (${realSeasons.length})`}
-                title={`Download all seasons (${realSeasons.length})`}
-                onClick={() => requestAllSeasonsGrab(realSeasons)}
-              >
-                {allSeasonsGrabbing ? <Loader2 className="animate-spin" aria-hidden /> : <Layers aria-hidden />}
-              </Button>
-            ) : null}
-            {canGrabActiveSeason && activeSeason != null ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-lg"
-                className="size-11 shrink-0"
-                data-title-download-season-to
-                aria-label={`Download season ${activeSeason} to a folder`}
-                title={`Download season ${activeSeason} to a folder\u2026`}
-                onClick={() => manualDownload.open({ season: activeSeason, episode: null })}
-              >
-                <FolderOpen aria-hidden />
-              </Button>
-            ) : null}
             {!seriesPrimaryIsPlay && playUrl ? (
-              <Button asChild variant="outline" size="icon-lg" className="size-11 shrink-0" data-title-play-jellyfin-menu>
+              <Button asChild variant="outline" size="icon-lg" className="shrink-0" data-title-play-jellyfin-menu>
                 <a href={playUrl} target="_blank" rel="noopener noreferrer" aria-label="Play in Jellyfin" title="Play in Jellyfin">
                   <ExternalLink aria-hidden />
                 </a>
@@ -411,7 +381,7 @@ export function TitleHeroActions({ model }: { model: TitleContentViewModel }) {
                 type="button"
                 variant="outline"
                 size="icon-lg"
-                className="size-11 shrink-0"
+                className="shrink-0"
                 aria-label={`More actions for ${title}`}
                 data-title-more
               >

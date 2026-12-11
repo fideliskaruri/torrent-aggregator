@@ -15,6 +15,7 @@
  *    order). The month table below is fixed, so "2023-05-04" is always
  *    "May 4, 2023" on both sides.
  */
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Star } from "lucide-react";
 import { formatWhen } from "@/lib/format";
@@ -222,9 +223,11 @@ export function normalizeAiringStatus(
 export function AiringStatusBadge({
   status,
   hasUpcomingEpisode,
+  className,
 }: {
   status: string | null | undefined;
   hasUpcomingEpisode: boolean;
+  className?: string;
 }) {
   const badge = normalizeAiringStatus(status, hasUpcomingEpisode);
   if (!badge) return null;
@@ -232,11 +235,12 @@ export function AiringStatusBadge({
     <Badge
       variant="outline"
       data-title-airing-status={badge.active ? "active" : "ended"}
-      className={
+      className={cn(
         badge.active
           ? "h-7 rounded-full border-brand/35 bg-brand/10 px-2.5 font-medium text-brand"
-          : "h-7 rounded-full bg-background/60 px-2.5 font-normal text-muted-foreground"
-      }
+          : "h-7 rounded-full bg-background/60 px-2.5 font-normal text-muted-foreground",
+        className,
+      )}
     >
       {badge.label}
     </Badge>
